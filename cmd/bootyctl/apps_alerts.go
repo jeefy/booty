@@ -350,7 +350,7 @@ func newPlatformCmd(opts *cliOptions) *cobra.Command {
 			}, &out); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Platform bootstrap completed.")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Platform bootstrap started; follow progress with `bootyctl platform status` or the web UI.")
 			return nil
 		},
 	}

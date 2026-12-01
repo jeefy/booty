@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jeefy/booty/pkg/alerts"
@@ -135,17 +136,19 @@ func uiFileSystem(o Options) http.FileSystem {
 // globals. NewHandler returns one as its http.Handler.
 type Server struct {
 	// ctx is Options.Context, for work that outlives a request.
-	ctx             context.Context
-	pilot           *autopilot.Autopilot
-	powerTracker    *power.Tracker
-	clusterManager  *cluster.Manager
-	platformManager *platform.Manager
-	catalogManager  *catalog.Manager
-	alertsManager   *alerts.Manager
-	monitorService  *monitor.Monitor
-	joinMinter      *kubeadm.Minter
-	nowFunc         func() time.Time
-	handler         http.Handler
+	ctx context.Context
+	// bootstrapRunning single-flights POST /platform/bootstrap.
+	bootstrapRunning atomic.Bool
+	pilot            *autopilot.Autopilot
+	powerTracker     *power.Tracker
+	clusterManager   *cluster.Manager
+	platformManager  *platform.Manager
+	catalogManager   *catalog.Manager
+	alertsManager    *alerts.Manager
+	monitorService   *monitor.Monitor
+	joinMinter       *kubeadm.Minter
+	nowFunc          func() time.Time
+	handler          http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -204,11 +204,19 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		BootyImage:       req.BootyImage,
 		ArgoCDInstallURL: strings.TrimSpace(os.Getenv("BOOTY_ARGOCD_INSTALL_URL")),
 	}
-	if err := platform.RunBootstrap(r.Context(), cfg); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+	// Bootstrap takes minutes; run it on the server context (not the request,
+	// which a browser/proxy timeout would cancel mid-step) and single-flight it.
+	if !s.bootstrapRunning.CompareAndSwap(false, true) {
+		writeError(w, http.StatusConflict, "platform bootstrap already running")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.platformManager.State())
+	go func() {
+		defer s.bootstrapRunning.Store(false)
+		if err := platform.RunBootstrap(s.ctx, cfg); err != nil {
+			slog.Error("platform bootstrap failed", "error", err)
+		}
+	}()
+	writeJSON(w, http.StatusAccepted, s.platformManager.State())
 }
 
 type backupConfigPatch struct {

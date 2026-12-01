@@ -313,7 +313,10 @@ func ensureGiteaAdminSecret(ctx context.Context, client *k8s.Client) (username, 
 
 func ensureArgoCDInstalled(ctx context.Context, cfg BootstrapConfig) error {
 	hasCRD, err := cfg.K8s.HasCRD(ctx, "applications.argoproj.io")
-	if err == nil && hasCRD {
+	if err != nil {
+		return fmt.Errorf("checking Argo CD CRD: %w", err)
+	}
+	if hasCRD && argoControllerPresent(ctx, cfg) == nil {
 		return nil
 	}
 	manifest := cfg.ArgoCDInstallManifest
@@ -360,8 +363,35 @@ func ensureArgoCDInstalled(ctx context.Context, cfg BootstrapConfig) error {
 		if !ok {
 			return errors.New("waiting for applications.argoproj.io CRD")
 		}
-		return nil
+		return argoControllerPresent(ctx, cfg)
 	})
+}
+
+// argoControllerPresent reports whether the Argo CD application controller
+// and repo server exist and have ready replicas; a CRD alone (e.g. left by a
+// partial install) cannot reconcile the root Application.
+func argoControllerPresent(ctx context.Context, cfg BootstrapConfig) error {
+	for _, w := range []struct{ kind, name string }{
+		{"StatefulSet", "argocd-application-controller"},
+		{"Deployment", "argocd-repo-server"},
+	} {
+		path, err := k8s.ResourcePath("apps/v1", w.kind, "argocd", w.name)
+		if err != nil {
+			return err
+		}
+		var obj struct {
+			Status struct {
+				ReadyReplicas int `json:"readyReplicas"`
+			} `json:"status"`
+		}
+		if err := cfg.K8s.GetResource(ctx, path, &obj); err != nil {
+			return fmt.Errorf("waiting for %s: %w", w.name, err)
+		}
+		if obj.Status.ReadyReplicas < 1 {
+			return fmt.Errorf("waiting for %s to become ready", w.name)
+		}
+	}
+	return nil
 }
 
 func giteaBootstrapManifest() []byte {

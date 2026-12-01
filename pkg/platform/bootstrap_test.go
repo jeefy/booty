@@ -86,6 +86,10 @@ func TestRunBootstrapIdempotentAndNoSecretsInGit(t *testing.T) {
 	}))
 	defer giteaSrv.Close()
 
+	ready := []byte(`{"status":{"readyReplicas":1}}`)
+	api.Set("/apis/apps/v1/namespaces/argocd/statefulsets/argocd-application-controller", ready)
+	api.Set("/apis/apps/v1/namespaces/argocd/deployments/argocd-repo-server", ready)
+
 	pm, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
 	if err != nil {
 		t.Fatal(err)
