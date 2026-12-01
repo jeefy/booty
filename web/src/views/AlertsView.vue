@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { apiDelete, apiGet, apiPost, apiPut, errorMessage } from '@/api'
+import { apiDelete, apiGet, apiPost, apiPut, errorMessage, postPlatformConfig } from '@/api'
 import type {
   ActiveAlert,
   AlertReceiver,
@@ -77,7 +77,7 @@ async function setMonitoringProfile(profile: MonitoringProfile) {
   error.value = ''
   notice.value = ''
   try {
-    await apiPost('/platform/config', { monitoring: profile })
+    await postPlatformConfig({ monitoring: profile })
     monitoring.value = profile
     notice.value =
       profile === 'prometheus'

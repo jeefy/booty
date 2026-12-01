@@ -152,6 +152,14 @@ export async function apiGetText(path: string): Promise<string> {
   return response.text()
 }
 
+/** Throws when POST /platform/config saved settings but could not sync them. */
+export async function postPlatformConfig(body: unknown): Promise<void> {
+  const res = await apiPost<{ warnings?: string[] }>('/platform/config', body)
+  if (res?.warnings?.length) {
+    throw new Error(`Settings saved, but not applied to the cluster: ${res.warnings.join('; ')}`)
+  }
+}
+
 export function apiPost<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, {
     method: 'POST',

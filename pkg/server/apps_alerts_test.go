@@ -100,4 +100,16 @@ func TestAppsAndAlertsHTTPAPI(t *testing.T) {
 	if rec.Code != http.StatusOK || pm.State().Monitoring != platform.MonitoringPrometheus {
 		t.Fatalf("POST /platform/config = %d, monitoring=%s", rec.Code, pm.State().Monitoring)
 	}
+
+	// Unknown fields are rejected, not silently dropped.
+	for _, body := range []string{`{"monitring":"lite"}`, `{"addons":{"kured":{"enable":true}}}`} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte("unknown field")) {
+			t.Fatalf("POST /platform/config %s = %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	if pm.State().Monitoring != platform.MonitoringPrometheus {
+		t.Fatal("rejected request changed state")
+	}
 }

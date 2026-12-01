@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -170,7 +171,7 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 	}
 	var req platformBootstrapRequest
 	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		if err := decodeStrict(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 			return
 		}
@@ -324,7 +325,7 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req platformConfigRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
+	if err := decodeStrict(http.MaxBytesReader(w, r.Body, 256<<10), &req); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 		return
 	}
@@ -519,21 +520,29 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Sync changes to Gitea + AlertmanagerConfig if bootstrapped.
+	// Sync changes to Gitea + AlertmanagerConfig if bootstrapped. The new
+	// settings are saved either way; sync failures are reported as warnings
+	// so clients do not claim the cluster was updated.
+	var warnings []string
 	if err := platform.SyncConfigToGitOps(r.Context(), platform.BootstrapConfig{
 		Manager:          s.platformManager,
 		GiteaExternalURL: serverGiteaURL(),
 		BootyURL:         persistedBootyURL(),
 	}, "chore(booty): update platform settings"); err != nil {
 		slog.Warn("GitOps sync after platform config update failed", "error", err)
+		warnings = append(warnings, "committing to the GitOps repo failed: "+err.Error())
 	}
 	if s.alertsManager != nil {
 		client, _ := s.k8sClient()
 		if err := s.alertsManager.SyncAlertmanager(r.Context(), client); err != nil {
 			slog.Warn("Alertmanager sync after platform config update failed", "error", err)
+			warnings = append(warnings, "syncing Alertmanager failed: "+err.Error())
 		}
 	}
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, struct {
+		platform.State
+		Warnings []string `json:"warnings,omitempty"`
+	}{st, warnings})
 }
 
 func (s *Server) handleClusterKubeconfigRequest(w http.ResponseWriter, r *http.Request) {
@@ -930,4 +939,12 @@ func bootyBaseURL(r *http.Request) string {
 		return "http://" + strings.TrimSpace(r.Host)
 	}
 	return "http://127.0.0.1:8080"
+}
+
+// decodeStrict decodes one JSON value and rejects unknown fields, so a
+// client/server field-name mismatch fails loudly instead of being ignored.
+func decodeStrict(r io.Reader, dst any) error {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }

@@ -9,7 +9,8 @@ import {
   getClusterInfo,
   getInfo,
   apiPost,
-  errorMessage
+  errorMessage,
+  postPlatformConfig
 } from '@/api'
 import {
   normalizeBootyData,
@@ -179,7 +180,7 @@ async function saveAddonPatch(patch: Record<string, unknown>, message: string) {
   addonsError.value = ''
   addonsNotice.value = ''
   try {
-    await apiPost('/platform/config', { addons: patch })
+    await postPlatformConfig({ addons: patch })
     addonsNotice.value = message
     await loadPlatform()
   } catch (err) {
