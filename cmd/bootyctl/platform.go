@@ -1,0 +1,458 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+func newPlatformCmd(opts *cliOptions) *cobra.Command {
+	platCmd := &cobra.Command{
+		Use:   "platform",
+		Short: "Bootstrap and configure homelab platform settings (monitoring, ingress, Gitea DB)",
+	}
+	platCmd.AddCommand(
+		newPlatformStatusCmd(opts),
+		newPlatformBootstrapCmd(opts),
+		newPlatformConfigCmd(opts),
+		newPlatformAddonsCmd(opts),
+		newPlatformBackupsCmd(opts),
+		newPlatformKuredCmd(opts),
+		newPlatformDeschedulerCmd(opts),
+		newPlatformSpegelCmd(opts),
+		newPlatformDNSCmd(opts),
+	)
+	return platCmd
+}
+
+func newPlatformStatusCmd(opts *cliOptions) *cobra.Command {
+	var (
+		watch    bool
+		interval time.Duration
+		asJSON   bool
+	)
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show platform mode and Day-0 bootstrap progress",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c := newAPIClient(opts.serverURL)
+			out := cmd.OutOrStdout()
+			for {
+				st, raw, err := c.platformStatus(cmd.Context())
+				if err != nil {
+					return err
+				}
+				b := st.State.Bootstrap
+				if asJSON {
+					_, _ = out.Write(raw)
+					_, _ = fmt.Fprintln(out)
+				} else {
+					printPlatformStatus(out, st)
+				}
+				done := b.Phase != "running"
+				if !watch || done {
+					if b.Phase == "failed" {
+						return fmt.Errorf("platform bootstrap failed: %s", b.LastError)
+					}
+					return nil
+				}
+				select {
+				case <-cmd.Context().Done():
+					return cmd.Context().Err()
+				case <-time.After(interval):
+				}
+				_, _ = fmt.Fprintln(out)
+			}
+		},
+	}
+	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Poll until the bootstrap is no longer running; exits non-zero if it failed")
+	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Poll interval for --watch")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the raw /platform/status JSON")
+	return cmd
+}
+
+func printPlatformStatus(out io.Writer, st *platformStatusAPI) {
+	s := st.State
+	b := s.Bootstrap
+	_, _ = fmt.Fprintf(out, "Mode:        %s\n", s.Mode)
+	_, _ = fmt.Fprintf(out, "Monitoring:  %s\n", s.Monitoring)
+	_, _ = fmt.Fprintf(out, "Gitea DB:    %s\n", s.GiteaDB)
+	_, _ = fmt.Fprintf(out, "Bootstrap:   %s\n", nonEmpty(b.Phase, "pending"))
+	if b.StartedAt != "" {
+		_, _ = fmt.Fprintf(out, "Started:     %s\n", b.StartedAt)
+	}
+	if b.CompletedAt != "" {
+		_, _ = fmt.Fprintf(out, "Completed:   %s\n", b.CompletedAt)
+	}
+	if b.LastError != "" {
+		_, _ = fmt.Fprintf(out, "Last error:  %s\n", b.LastError)
+	}
+	if len(b.Steps) > 0 {
+		_, _ = fmt.Fprintf(out, "\n%-28s %-9s %s\n", "STEP", "STATUS", "MESSAGE")
+		for _, step := range b.Steps {
+			_, _ = fmt.Fprintf(out, "%-28s %-9s %s\n", step.Name, step.Status, step.Message)
+		}
+	}
+}
+
+func newPlatformBootstrapCmd(opts *cliOptions) *cobra.Command {
+	var (
+		repo, image string
+		watch       bool
+	)
+	cmd := &cobra.Command{
+		Use:   "bootstrap",
+		Short: "Trigger idempotent Day-0 platform bootstrap (storage, Gitea, GitOps repo, Argo CD)",
+		Long: "Starts the Day-0 bootstrap in the background on the Booty server. The Gitea URL Booty\n" +
+			"uses is a server setting (BOOTY_GITEA_URL), not a client flag.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			body := map[string]string{}
+			if repo != "" {
+				body["repo"] = repo
+			}
+			if image != "" {
+				body["bootyImage"] = image
+			}
+			c := newAPIClient(opts.serverURL)
+			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/platform/bootstrap", body, nil); err != nil {
+				return err
+			}
+			if !watch {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Platform bootstrap started; follow progress with `bootyctl platform status --watch` or the web UI.")
+				return nil
+			}
+			status := newPlatformStatusCmd(opts)
+			status.SetOut(cmd.OutOrStdout())
+			status.SetContext(cmd.Context())
+			_ = status.Flags().Set("watch", "true")
+			return status.RunE(status, nil)
+		},
+	}
+	cmd.Flags().StringVar(&repo, "repo", "", "GitOps repository in Gitea as owner/name (default homelab/homelab)")
+	cmd.Flags().StringVar(&image, "booty-image", "", "Booty container image used by in-cluster jobs (pr-gate, deploy-watchdog)")
+	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Wait and show progress until the bootstrap finishes")
+	return cmd
+}
+
+// patchBuilder turns explicitly-set flags into a JSON patch. Only flags the
+// user passed are sent, so unset flags never overwrite server state, and an
+// explicit empty value clears a string or list.
+type patchBuilder struct {
+	flags *pflag.FlagSet
+	m     map[string]any
+}
+
+func newPatch(cmd *cobra.Command) *patchBuilder {
+	return &patchBuilder{flags: cmd.Flags(), m: map[string]any{}}
+}
+
+func (p *patchBuilder) str(flag, key string) {
+	if p.flags.Changed(flag) {
+		v, _ := p.flags.GetString(flag)
+		p.m[key] = strings.TrimSpace(v)
+	}
+}
+
+func (p *patchBuilder) list(flag, key string) {
+	if p.flags.Changed(flag) {
+		v, _ := p.flags.GetString(flag)
+		p.m[key] = splitList(v)
+	}
+}
+
+func (p *patchBuilder) integer(flag, key string) {
+	if p.flags.Changed(flag) {
+		v, _ := p.flags.GetInt(flag)
+		p.m[key] = v
+	}
+}
+
+func (p *patchBuilder) boolean(flag, key string) {
+	if p.flags.Changed(flag) {
+		v, _ := p.flags.GetBool(flag)
+		p.m[key] = v
+	}
+}
+
+func (p *patchBuilder) enableDisable() {
+	if p.flags.Changed("enable") {
+		p.m["enabled"] = true
+	}
+	if p.flags.Changed("disable") {
+		p.m["enabled"] = false
+	}
+}
+
+func splitList(v string) []string {
+	out := []string{}
+	for _, item := range strings.Split(v, ",") {
+		if t := strings.TrimSpace(item); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var errNoChanges = errors.New("no settings given; pass at least one flag (see --help)")
+
+func addEnableDisable(cmd *cobra.Command, what string) {
+	cmd.Flags().Bool("enable", false, "Enable "+what)
+	cmd.Flags().Bool("disable", false, "Disable "+what)
+	cmd.MarkFlagsMutuallyExclusive("enable", "disable")
+}
+
+// sendPlatformConfig posts a config change and surfaces any server-side
+// warning (e.g. the GitOps commit failed) as an error: the setting was
+// saved, but has not reached the cluster.
+func sendPlatformConfig(ctx context.Context, opts *cliOptions, out io.Writer, body map[string]any, done string) error {
+	var resp struct {
+		Warnings []string `json:"warnings"`
+	}
+	c := newAPIClient(opts.serverURL)
+	if _, err := c.doJSON(ctx, http.MethodPost, "/platform/config", body, &resp); err != nil {
+		return err
+	}
+	if len(resp.Warnings) > 0 {
+		return fmt.Errorf("settings saved, but not applied to the cluster: %s", strings.Join(resp.Warnings, "; "))
+	}
+	_, _ = fmt.Fprintln(out, done)
+	return nil
+}
+
+func addonCommand(opts *cliOptions, use, short, addon, done string, build func(*cobra.Command, *patchBuilder) error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := newPatch(cmd)
+			if err := build(cmd, p); err != nil {
+				return err
+			}
+			if len(p.m) == 0 {
+				return errNoChanges
+			}
+			return sendPlatformConfig(cmd.Context(), opts, cmd.OutOrStdout(), map[string]any{
+				"addons": map[string]any{addon: p.m},
+			}, done)
+		},
+	}
+}
+
+func newPlatformConfigCmd(opts *cliOptions) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "config",
+		Short: "Update monitoring profile, exposure, TLS and Gitea database settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := newPatch(cmd)
+			p.str("monitoring", "monitoring")
+			p.str("exposure", "exposure")
+			p.str("domain", "domain")
+			p.str("metallb-pool", "metallbPool")
+			p.str("tls", "tls")
+			p.str("gitea-db", "giteaDB")
+			if len(p.m) == 0 {
+				return errNoChanges
+			}
+			return sendPlatformConfig(cmd.Context(), opts, cmd.OutOrStdout(), p.m, "Platform configuration updated.")
+		},
+	}
+	cmd.Flags().String("monitoring", "", "Monitoring profile: lite or prometheus")
+	cmd.Flags().String("exposure", "", "Ingress exposure: simple or custom")
+	cmd.Flags().String("domain", "", "Custom base domain (when exposure=custom); empty clears it")
+	cmd.Flags().String("metallb-pool", "", "MetalLB IP pool CIDR or range; empty clears it")
+	cmd.Flags().String("tls", "", "TLS mode: local-ca or acme")
+	cmd.Flags().String("gitea-db", "", "Gitea database: sqlite or postgres")
+	return cmd
+}
+
+func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "addons",
+		Short: "Show status and configuration of built-in platform addons",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c := newAPIClient(opts.serverURL)
+			st, _, err := c.platformStatus(cmd.Context())
+			if err != nil {
+				return err
+			}
+			a := st.State.Addons
+			out := cmd.OutOrStdout()
+			row := func(name string, on bool, summary string) {
+				_, _ = fmt.Fprintf(out, "%-14s %-8s %s\n", name, onOff(on), summary)
+			}
+			_, _ = fmt.Fprintf(out, "%-14s %-8s %s\n", "ADDON", "STATE", "SUMMARY")
+			row("backups", a.Backups.Enabled, fmt.Sprintf("provider=%s bucket=%s creds=%v daily=%q weekly=%q",
+				nonEmpty(string(a.Backups.Provider), "s3"), nonEmpty(a.Backups.Bucket, "<unset>"), a.Backups.HasCredentials, a.Backups.DailySchedule, a.Backups.WeeklySchedule))
+			row("kured", a.Kured.Enabled, fmt.Sprintf("window=%s-%s (%s) period=%s safety-net=%s",
+				a.Kured.StartTime, a.Kured.EndTime, a.Kured.TimeZone, a.Kured.Period, onOff(a.Kured.UncordonSafetyNet)))
+			row("descheduler", a.Descheduler.Enabled, fmt.Sprintf("schedule=%q pods=%d%%/%d%%",
+				a.Descheduler.Schedule, a.Descheduler.LowNodePodThreshold, a.Descheduler.TargetPodThreshold))
+			row("spegel", a.Spegel.Enabled, fmt.Sprintf("ports=%d/%d registries=%d",
+				a.Spegel.HostPort, a.Spegel.NodePort, len(a.Spegel.MirroredRegistries)))
+			row("coredns", a.DNS.CoreDNSEnabled, "upstreams="+strings.Join(a.DNS.Upstreams, ","))
+			row("adguard", a.DNS.AdGuardEnabled, fmt.Sprintf("replicas=%d ip=%s rewrites=%d",
+				a.DNS.AdGuardReplicas, nonEmpty(a.DNS.AdGuardIP, "auto"), len(a.DNS.Rewrites)))
+			return nil
+		},
+	}
+}
+
+func newPlatformBackupsCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "backups", "Configure Velero backups (S3/MinIO/R2/GCP/Azure) and cloud credentials",
+		"backups", "Velero backup configuration updated.", func(cmd *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("provider", "provider")
+			p.str("bucket", "bucket")
+			p.str("region", "region")
+			p.str("endpoint", "endpoint")
+			p.str("prefix", "prefix")
+			p.str("daily-schedule", "dailySchedule")
+			p.str("weekly-schedule", "weeklySchedule")
+			p.str("daily-ttl", "dailyTTL")
+			p.str("weekly-ttl", "weeklyTTL")
+			p.list("namespaces", "includedNamespaces")
+			if f, _ := cmd.Flags().GetString("credentials-file"); f != "" {
+				raw, err := os.ReadFile(f)
+				if err != nil {
+					return err
+				}
+				p.m["credentials"] = string(raw)
+			}
+			p.str("access-key", "accessKey")
+			if cmd.Flags().Changed("secret-key") {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: --secret-key is visible in shell history and the process list; prefer BOOTY_BACKUP_SECRET_KEY or --credentials-file")
+				p.str("secret-key", "secretKey")
+			} else if v := os.Getenv("BOOTY_BACKUP_SECRET_KEY"); v != "" {
+				p.m["secretKey"] = v
+			}
+			if _, ok := p.m["accessKey"]; !ok {
+				if v := os.Getenv("BOOTY_BACKUP_ACCESS_KEY"); v != "" {
+					p.m["accessKey"] = v
+				}
+			}
+			return nil
+		})
+	addEnableDisable(cmd, "Velero backups")
+	f := cmd.Flags()
+	f.String("provider", "", "Backup provider: s3, gcp, azure")
+	f.String("bucket", "", "Object storage bucket/container name")
+	f.String("region", "", "S3 region (server default us-east-1)")
+	f.String("endpoint", "", "S3-compatible endpoint URL (MinIO, R2, B2); empty clears it")
+	f.String("prefix", "", "Object prefix inside the bucket; empty clears it")
+	f.String("daily-schedule", "", "Cron for the daily-critical backup")
+	f.String("weekly-schedule", "", "Cron for the weekly full backup")
+	f.String("daily-ttl", "", "Retention of daily backups (e.g. 168h)")
+	f.String("weekly-ttl", "", "Retention of weekly backups (e.g. 720h)")
+	f.String("namespaces", "", "Comma-separated namespaces for the daily-critical backup; empty clears the list")
+	f.String("access-key", "", "S3 access key (or BOOTY_BACKUP_ACCESS_KEY); stored only in Secret velero/cloud-credentials")
+	f.String("secret-key", "", "S3 secret key (prefer BOOTY_BACKUP_SECRET_KEY); stored only in Secret velero/cloud-credentials")
+	f.String("credentials-file", "", "Path to a raw Velero cloud credentials file (stored in the K8s Secret only)")
+	cmd.MarkFlagsMutuallyExclusive("credentials-file", "access-key")
+	cmd.MarkFlagsMutuallyExclusive("credentials-file", "secret-key")
+	return cmd
+}
+
+func newPlatformKuredCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "kured", "Configure Kured automated node reboots and uncordon safety net",
+		"kured", "Kured configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("start-time", "startTime")
+			p.str("end-time", "endTime")
+			p.str("timezone", "timeZone")
+			p.str("period", "period")
+			p.list("reboot-days", "rebootDays")
+			p.boolean("uncordon-safety-net", "uncordonSafetyNet")
+			return nil
+		})
+	addEnableDisable(cmd, "Kured")
+	f := cmd.Flags()
+	f.String("start-time", "", "Reboot window start (HH:MM)")
+	f.String("end-time", "", "Reboot window end (HH:MM)")
+	f.String("timezone", "", "IANA time zone (e.g. America/Detroit, UTC)")
+	f.String("period", "", "Sentinel poll period (e.g. 15m)")
+	f.String("reboot-days", "", "Comma-separated days (mon,...,sun); empty clears the list (every day)")
+	f.Bool("uncordon-safety-net", false, "Run the 10m uncordon safety-net CronJob (--uncordon-safety-net=false disables)")
+	return cmd
+}
+
+func newPlatformDeschedulerCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "descheduler", "Configure Kubernetes Descheduler pod rebalancing",
+		"descheduler", "Descheduler configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("schedule", "schedule")
+			p.integer("low-pods", "lowNodePodThreshold")
+			p.integer("target-pods", "targetPodThreshold")
+			return nil
+		})
+	addEnableDisable(cmd, "Descheduler")
+	f := cmd.Flags()
+	f.String("schedule", "", "Cron schedule (server default '*/10 * * * *')")
+	f.Int("low-pods", 0, "LowNodeUtilization pod percentage threshold (server default 40)")
+	f.Int("target-pods", 0, "LowNodeUtilization target pod percentage (server default 65)")
+	return cmd
+}
+
+func newPlatformSpegelCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "spegel", "Configure Spegel peer-to-peer OCI image mirror",
+		"spegel", "Spegel configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.list("registries", "mirroredRegistries")
+			p.integer("host-port", "hostPort")
+			p.integer("node-port", "nodePort")
+			return nil
+		})
+	addEnableDisable(cmd, "Spegel")
+	f := cmd.Flags()
+	f.String("registries", "", "Comma-separated mirrored registry URLs; empty clears the list")
+	f.Int("host-port", 0, "Host registry mirror port (server default 30020)")
+	f.Int("node-port", 0, "NodePort for the registry mirror (server default 30021)")
+	return cmd
+}
+
+func newPlatformDNSCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "dns", "Configure split-horizon CoreDNS and AdGuard Home",
+		"dns", "DNS (CoreDNS/AdGuard) configuration updated.", func(cmd *cobra.Command, p *patchBuilder) error {
+			p.boolean("coredns", "corednsEnabled")
+			p.boolean("adguard", "adguardEnabled")
+			p.integer("adguard-replicas", "adguardReplicas")
+			p.str("adguard-ip", "adguardIP")
+			p.str("adguard-secondary-ip", "adguardSecondaryIP")
+			p.list("upstreams", "upstreams")
+			if cmd.Flags().Changed("rewrite") {
+				raw, _ := cmd.Flags().GetStringArray("rewrite")
+				list := make([]map[string]string, 0, len(raw))
+				for _, r := range raw {
+					if strings.TrimSpace(r) == "" {
+						continue // --rewrite "" clears all rewrites
+					}
+					d, a, ok := strings.Cut(r, "=")
+					if !ok || strings.TrimSpace(d) == "" || strings.TrimSpace(a) == "" {
+						return fmt.Errorf("invalid --rewrite %q: expected domain=ip", r)
+					}
+					list = append(list, map[string]string{"domain": strings.TrimSpace(d), "answer": strings.TrimSpace(a)})
+				}
+				p.m["rewrites"] = list
+			}
+			return nil
+		})
+	f := cmd.Flags()
+	f.Bool("coredns", false, "Booty-managed split-horizon CoreDNS Corefile (--coredns=false disables)")
+	f.Bool("adguard", false, "AdGuard Home (--adguard=false disables)")
+	f.Int("adguard-replicas", 0, "AdGuard Home replica count, 1-5 (2+ enables HA + adguardhome-sync)")
+	f.String("adguard-ip", "", "Static MetalLB IP for primary AdGuard DNS; empty = auto")
+	f.String("adguard-secondary-ip", "", "Static MetalLB IP for secondary AdGuard DNS; empty = auto")
+	f.String("upstreams", "", "Comma-separated fallback DNS servers (e.g. 1.1.1.1,9.9.9.9)")
+	f.StringArray("rewrite", nil, "DNS rewrite as domain=ip (repeatable). Replaces the whole list; --rewrite \"\" clears it")
+	return cmd
+}

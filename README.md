@@ -50,7 +50,7 @@ Turn any fresh Linux machine (Ubuntu, Debian, Fedora, Arch, etc.) into a GitOps-
 sudo bootyctl up
 
 # 2. Bootstrap Day-0 GitOps (Gitea, Argo CD, Envoy Gateway, cert-manager, Renovate, Kured, Descheduler, Spegel, CoreDNS, AdGuard)
-bootyctl platform bootstrap
+bootyctl platform bootstrap --watch       # or: bootyctl platform status --watch
 
 # 3. Install apps from the curated catalog, Artifact Hub, or any Helm repo
 bootyctl app catalog
@@ -62,8 +62,10 @@ bootyctl alert add --type discord --name homelab --webhook "https://discord.com/
 bootyctl alert test
 
 # 5. Optional: configure backups (Velero), DNS rewrites (CoreDNS/AdGuard), or addons
-bootyctl backup configure --provider s3 --bucket homelab-backups --endpoint https://s3.example.com --access-key ... --secret-key ...
-bootyctl dns rewrite add nas.home.lan 192.168.50.5
+export BOOTY_BACKUP_ACCESS_KEY=... BOOTY_BACKUP_SECRET_KEY=...   # kept out of shell history
+bootyctl platform backups --enable --provider s3 --bucket homelab-backups --endpoint https://s3.example.com
+bootyctl platform dns --rewrite nas.home.lan=192.168.50.5   # replaces the rewrite list
+bootyctl platform addons
 
 # 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes
 bootyctl fleet promote --endpoint 192.168.50.10 --yes
