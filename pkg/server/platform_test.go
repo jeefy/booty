@@ -64,7 +64,7 @@ func setupPlatformServer(t *testing.T, mode platform.Mode) (http.Handler, *platf
 }
 
 func TestPlatformEndpointsSoloToFleetAndEnrollment(t *testing.T) {
-	h, _, dir := setupPlatformServer(t, platform.ModeSolo)
+	h, pm, dir := setupPlatformServer(t, platform.ModeSolo)
 
 	// /data/platform/state.json must be denied.
 	rec := httptest.NewRecorder()
@@ -187,8 +187,18 @@ func TestPlatformEndpointsSoloToFleetAndEnrollment(t *testing.T) {
 	}
 
 	// Enrolling an arm64 worker when only amd64 k0s is cached must return arm64 upstream URL (not amd64 binary).
+	// Tokens are single-use: replaying the first one must fail.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/fleet/enroll", bytes.NewReader(enrollBody)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed token = %d, want 401", rec.Code)
+	}
+	armTok, _, err := pm.MintEnrollmentToken(0, "arm")
+	if err != nil {
+		t.Fatal(err)
+	}
 	armBody, _ := json.Marshal(fleetEnrollRequest{
-		Token:    promoted.EnrollmentToken,
+		Token:    armTok,
 		MAC:      "AA:BB:CC:DD:EE:02",
 		Hostname: "pi-worker-1",
 		Arch:     "arm64",
@@ -207,8 +217,12 @@ func TestPlatformEndpointsSoloToFleetAndEnrollment(t *testing.T) {
 	}
 
 	// Invalid hostname on enroll is rejected.
+	badTok, _, err := pm.MintEnrollmentToken(0, "bad")
+	if err != nil {
+		t.Fatal(err)
+	}
 	badHostBody, _ := json.Marshal(fleetEnrollRequest{
-		Token:    promoted.EnrollmentToken,
+		Token:    badTok,
 		MAC:      "AA:BB:CC:DD:EE:03",
 		Hostname: "bad;rm -rf /",
 	})

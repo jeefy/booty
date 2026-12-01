@@ -325,7 +325,7 @@ onMounted(() => {
             </button>
           </div>
           <div class="small text-secondary mt-1">
-            Expires at {{ mintedToken.expiresAt }} (single-use)
+            Expires at {{ mintedToken.expiresAt }} (single-use; consumed on successful enrollment)
           </div>
         </div>
       </div>

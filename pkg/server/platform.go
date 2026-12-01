@@ -759,6 +759,11 @@ func (s *Server) handleFleetEnrollRequest(w http.ResponseWriter, r *http.Request
 		k0sURL = base + "/fleet/k0s?arch=" + arch
 	}
 
+	if err := s.platformManager.ConsumeEnrollmentToken(req.Token); err != nil {
+		// Lost a race with a concurrent enrollment using the same token.
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 	slog.Info("Enrolled Linux worker into fleet", "mac", mac, "hostname", hostname, "ip", saved.IP, "arch", arch)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, fleetEnrollResponse{

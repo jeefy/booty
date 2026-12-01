@@ -20,6 +20,8 @@ const (
 	// DefaultEnrollmentTTL is the default lifetime of a fleet enrollment token
 	// handed to `bootyctl join`.
 	DefaultEnrollmentTTL = 24 * time.Hour
+	// MaxEnrollmentTTL bounds caller-requested token lifetimes.
+	MaxEnrollmentTTL = 7 * 24 * time.Hour
 
 	enrollmentTokenBytes = 24
 	enrollmentPrefix     = "btj_"
@@ -56,6 +58,9 @@ func (m *Manager) MintEnrollmentToken(ttl time.Duration, note string) (string, t
 }
 
 func (m *Manager) mintEnrollmentTokenLocked(ttl time.Duration, note string) (string, time.Time, error) {
+	if ttl > MaxEnrollmentTTL {
+		ttl = MaxEnrollmentTTL
+	}
 	if ttl <= 0 {
 		ttl = DefaultEnrollmentTTL
 	}
@@ -101,6 +106,33 @@ func (m *Manager) ValidateEnrollmentToken(raw string) error {
 		}
 		if subtle.ConstantTimeCompare([]byte(rec.Hash), []byte(want)) == 1 {
 			return nil
+		}
+	}
+	return ErrInvalidEnrollmentToken
+}
+
+// ConsumeEnrollmentToken validates raw and removes it, making tokens
+// single-use. Only one concurrent caller can consume a given token.
+func (m *Manager) ConsumeEnrollmentToken(raw string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state.Mode != ModeFleet {
+		return ErrNotFleetMode
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ErrInvalidEnrollmentToken
+	}
+	want := hashToken(raw)
+	now := m.nowFunc().UTC()
+	for i, rec := range m.tokens {
+		exp, err := time.Parse(time.RFC3339, rec.ExpiresAt)
+		if err != nil || !now.Before(exp) {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(rec.Hash), []byte(want)) == 1 {
+			m.tokens = append(m.tokens[:i:i], m.tokens[i+1:]...)
+			return m.saveTokensLocked()
 		}
 	}
 	return ErrInvalidEnrollmentToken
