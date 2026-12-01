@@ -71,6 +71,12 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 		files["envoy-gateway/routes/adguard.yaml"] = []byte(RenderHTTPRoute("adguard", "adguard", "adguard-http", 3000, st.ServiceHost("adguard")))
 	}
 
+	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard"} {
+		key := "argocd-apps/" + name + ".yaml"
+		if app, ok := files[key]; ok {
+			files[key] = withCascadeDelete(string(app))
+		}
+	}
 	return files
 }
 

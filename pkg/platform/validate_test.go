@@ -1,6 +1,11 @@
 package platform
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
 
 func TestValidateRepo(t *testing.T) {
 	for _, ok := range []string{"homelab/homelab", "me/my-repo.x", "A_b/c"} {
@@ -38,4 +43,34 @@ func TestRenderGitOpsRepoRejectsInjection(t *testing.T) {
 	if _, err := RenderGitOpsRepo(TemplateOptions{BootyURL: "http://x\n  evil: true"}); err == nil {
 		t.Fatal("expected error for injected booty URL")
 	}
+}
+
+func TestCascadeFinalizerOnlyOnOptionalApps(t *testing.T) {
+	st := DefaultState(ModeSolo, "10.0.0.1")
+	st.Monitoring = MonitoringPrometheus
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(p string) bool { return strings.Contains(string(files[p]), cascadeFinalizer) }
+	if !has("argocd-apps/monitoring.yaml") {
+		t.Error("monitoring Application lacks cascade finalizer")
+	}
+	for _, p := range []string{"argocd-apps/bootstrap.yaml", "argocd-apps/argocd.yaml", "argocd-apps/gitea.yaml"} {
+		if _, ok := files[p]; !ok {
+			t.Fatalf("%s not rendered", p)
+		}
+		if has(p) {
+			t.Errorf("%s must not cascade-delete", p)
+		}
+	}
+	if _, err := yamlDecode(files["argocd-apps/monitoring.yaml"]); err != nil {
+		t.Errorf("monitoring Application invalid YAML: %v", err)
+	}
+}
+
+func yamlDecode(b []byte) (map[string]any, error) {
+	var out map[string]any
+	err := yaml.Unmarshal(b, &out)
+	return out, err
 }

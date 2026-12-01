@@ -178,7 +178,7 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 // and default homelab PrometheusRule packs for kube-prometheus-stack.
 func RenderMonitoringFiles(repoURL string, st State) map[string][]byte {
 	return map[string][]byte{
-		"argocd-apps/monitoring.yaml":        []byte(renderMultiSourceWithDirApp("monitoring", "monitoring", "https://prometheus-community.github.io/helm-charts", "kube-prometheus-stack", KubePromStackChartVersion, repoURL, "monitoring/values.yaml", "monitoring", "{rules/*.yaml,alertmanager-config.yaml}", true)),
+		"argocd-apps/monitoring.yaml":        withCascadeDelete(renderMultiSourceWithDirApp("monitoring", "monitoring", "https://prometheus-community.github.io/helm-charts", "kube-prometheus-stack", KubePromStackChartVersion, repoURL, "monitoring/values.yaml", "monitoring", "{rules/*.yaml,alertmanager-config.yaml}", true)),
 		"monitoring/values.yaml":             []byte(renderPrometheusValues(st)),
 		"envoy-gateway/routes/grafana.yaml":  []byte(RenderHTTPRoute("grafana", "monitoring", "monitoring-grafana", 80, st.ServiceHost("grafana"))),
 		"monitoring/rules/core-cluster.yaml": []byte(renderCoreClusterRules()),
@@ -1026,4 +1026,19 @@ spec:
           annotations:
             summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} was OOMKilled"
 `
+}
+
+// cascadeFinalizer makes Argo CD delete an Application's workloads when the
+// Application itself is removed (addon disabled, monitoring switched off).
+const cascadeFinalizer = "resources-finalizer.argocd.argoproj.io"
+
+// withCascadeDelete adds cascadeFinalizer to a rendered Application. Only
+// optional, non-foundational apps use it: core apps (root, argocd, gitea,
+// cloudnative-pg, coredns) must never cascade-delete their resources.
+func withCascadeDelete(app string) []byte {
+	const anchor = "\n  namespace: argocd\n"
+	if strings.Contains(app, cascadeFinalizer) || !strings.Contains(app, anchor) {
+		return []byte(app)
+	}
+	return []byte(strings.Replace(app, anchor, anchor+"  finalizers:\n    - "+cascadeFinalizer+"\n", 1))
 }

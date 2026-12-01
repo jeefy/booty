@@ -393,6 +393,12 @@ func (m *Manager) Update(ctx context.Context, name string, req UpdateRequest) (I
 		return InstalledApp{}, os.ErrNotExist
 	}
 
+	// Renovate (or an operator) may have bumped the chart version or values
+	// in Git since apps.json was written; start from Git so an unrelated edit
+	// does not downgrade the app.
+	if err := m.refreshFromGit(ctx, &app, req.Version == "", req.ValuesYAML == nil); err != nil {
+		return InstalledApp{}, err
+	}
 	if req.Version != "" {
 		ver := strings.TrimSpace(req.Version)
 		if strings.ContainsAny(ver, "\r\n \t") {
@@ -509,11 +515,13 @@ func (m *Manager) RenderAppFiles(app InstalledApp) map[string][]byte {
 	argoApp := fmt.Sprintf(`apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: %s
+  name: %q
   namespace: argocd
   labels:
     booty.homelab/managed: "true"
     booty.homelab/stateful: "%t"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   sources:
@@ -521,7 +529,7 @@ spec:
       chart: %q
       targetRevision: %q
       helm:
-        releaseName: %s
+        releaseName: %q
         valueFiles:
           - $values/apps/%s/values.yaml
     - repoURL: %q
@@ -529,7 +537,7 @@ spec:
       ref: values
   destination:
     server: https://kubernetes.default.svc
-    namespace: %s
+    namespace: %q
   syncPolicy:
     automated:
       prune: true
@@ -578,8 +586,23 @@ func (m *Manager) UpsertAppSecret(ctx context.Context, client *k8s.Client, appNa
 	if err := client.ApplyYAML(ctx, []byte(fmt.Sprintf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n", app.Namespace)), "booty"); err != nil {
 		return err
 	}
-	raw := make(map[string][]byte, len(data))
+	// Merge with existing keys: the upsert replaces the whole Secret, so
+	// saving one key must not drop the others. An empty value deletes a key.
+	raw := map[string][]byte{}
+	existing, err := client.GetSecret(ctx, app.Namespace, secretName)
+	switch {
+	case err == nil:
+		for k, v := range existing.Data {
+			raw[k] = v
+		}
+	case !k8s.IsNotFound(err):
+		return fmt.Errorf("reading secret %s/%s: %w", app.Namespace, secretName, err)
+	}
 	for k, v := range data {
+		if v == "" {
+			delete(raw, k)
+			continue
+		}
 		raw[k] = []byte(v)
 	}
 	return client.UpsertSecret(ctx, k8s.Secret{
@@ -689,6 +712,75 @@ func (m *Manager) ListWithStatus(ctx context.Context, client *k8s.Client) []AppR
 	}
 
 	return out
+}
+
+// refreshFromGit overwrites app.Version and/or app.ValuesYAML with the
+// current contents of the GitOps repo, when present.
+func (m *Manager) refreshFromGit(ctx context.Context, app *InstalledApp, version, values bool) error {
+	gc := m.giteaClient()
+	if gc == nil || (!version && !values) {
+		return nil
+	}
+	if version {
+		entry, err := gc.GetFile(ctx, m.giteaRepo(), fmt.Sprintf("argocd-apps/%s.yaml", app.Name), "main")
+		switch {
+		case errors.Is(err, gitea.ErrNotFound):
+		case err != nil:
+			return fmt.Errorf("reading %s Application from Git: %w", app.Name, err)
+		default:
+			raw, err := entry.Decoded()
+			if err != nil {
+				return err
+			}
+			if v := chartTargetRevision(raw, app.Chart); v != "" {
+				app.Version = v
+			}
+		}
+	}
+	if values {
+		entry, err := gc.GetFile(ctx, m.giteaRepo(), fmt.Sprintf("apps/%s/values.yaml", app.Name), "main")
+		switch {
+		case errors.Is(err, gitea.ErrNotFound):
+		case err != nil:
+			return fmt.Errorf("reading %s values from Git: %w", app.Name, err)
+		default:
+			raw, err := entry.Decoded()
+			if err != nil {
+				return err
+			}
+			app.ValuesYAML = string(raw)
+		}
+	}
+	return nil
+}
+
+// chartTargetRevision returns spec.sources[].targetRevision for the source
+// whose chart matches, or "" when it cannot be determined.
+func chartTargetRevision(appYAML []byte, chart string) string {
+	var doc struct {
+		Spec struct {
+			Source  *argoSource  `yaml:"source"`
+			Sources []argoSource `yaml:"sources"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(appYAML, &doc); err != nil {
+		return ""
+	}
+	srcs := doc.Spec.Sources
+	if doc.Spec.Source != nil {
+		srcs = append(srcs, *doc.Spec.Source)
+	}
+	for _, s := range srcs {
+		if s.Chart != "" && s.Chart == chart {
+			return strings.TrimSpace(s.TargetRevision)
+		}
+	}
+	return ""
+}
+
+type argoSource struct {
+	Chart          string `yaml:"chart"`
+	TargetRevision string `yaml:"targetRevision"`
 }
 
 func (m *Manager) commitApp(ctx context.Context, app InstalledApp, deletes []string, message string) (string, error) {

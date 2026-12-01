@@ -284,6 +284,11 @@ func ensureGiteaAdminSecret(ctx context.Context, client *k8s.Client) (username, 
 		return "", "", err
 	}
 	existing, err := client.GetSecret(ctx, "gitea", "gitea-admin")
+	if err != nil && !k8s.IsNotFound(err) {
+		// Never regenerate on transient errors: Gitea already holds the old
+		// password and would reject the new one.
+		return "", "", fmt.Errorf("reading gitea-admin secret: %w", err)
+	}
 	if err == nil && len(existing.Data["username"]) > 0 && len(existing.Data["password"]) > 0 {
 		return string(existing.Data["username"]), string(existing.Data["password"]), nil
 	}
