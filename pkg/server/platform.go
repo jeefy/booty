@@ -709,6 +709,17 @@ func (s *Server) handleFleetEnrollRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	arch := k0s.NormalizeArch(req.Arch)
+	if arch != "amd64" && arch != "arm64" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported architecture %q (supported: amd64, arm64)", req.Arch))
+		return
+	}
+	// Never let an enrollment overwrite an existing non-worker host record
+	// (e.g. the control plane) by presenting its MAC (K20).
+	if existing, ok := hardware.Get(mac); ok && existing != nil && existing.Role != "" && existing.Role != hardware.RoleWorker {
+		writeError(w, http.StatusConflict, fmt.Sprintf("host %s is already registered with role %q", mac, existing.Role))
+		return
+	}
 	hostRec := hardware.Host{
 		MAC:      mac,
 		Hostname: hostname,
@@ -742,11 +753,6 @@ func (s *Server) handleFleetEnrollRequest(w http.ResponseWriter, r *http.Request
 	k0sVer := s.clusterManager.Settings.K0sVersion
 	if k0sVer == "" {
 		k0sVer = config.DefaultK0sVersion
-	}
-	arch := k0s.NormalizeArch(req.Arch)
-	if arch != "amd64" && arch != "arm64" {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported architecture %q (supported: amd64, arm64)", req.Arch))
-		return
 	}
 	k0sURL := k0s.DownloadURLForArch(k0sVer, arch)
 	if cachedK0sExistsForArch(arch) {
