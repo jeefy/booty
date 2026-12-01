@@ -754,6 +754,10 @@ metadata:
   namespace: adguard
 data:
   AdGuardHome.yaml: |
+    # Without schema_version AdGuard runs every legacy migration (from v0)
+    # against this modern-layout file and corrupts it. 28 matches the
+    # http.address / filtering.* layout; newer images migrate forward from it.
+    schema_version: 28
     http:
       address: 0.0.0.0:3000
     dns:
