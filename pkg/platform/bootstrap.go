@@ -388,7 +388,9 @@ spec:
       initContainers:
         - name: init-admin
           image: %s
-          command:
+          # args, not command: the rootless image entrypoint must run first to
+          # write /etc/gitea/app.ini, or "gitea migrate" exits on MustInstalled.
+          args:
             - /bin/sh
             - -ec
             - |
