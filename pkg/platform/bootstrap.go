@@ -184,8 +184,21 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 			return err
 		}
 		adminUser, adminPass = u, p
-		if err := cfg.K8s.ApplyYAML(ctx, giteaBootstrapManifest(), "booty"); err != nil {
+		// Apply only when absent: once Argo CD owns gitea/gitea.yaml, a
+		// bootstrap re-run must not fight it (e.g. revert Postgres to SQLite).
+		depPath, err := k8s.ResourcePath("apps/v1", "Deployment", "gitea", "gitea")
+		if err != nil {
 			return err
+		}
+		var dep struct{}
+		switch err := cfg.K8s.GetResource(ctx, depPath, &dep); {
+		case err == nil:
+		case k8s.IsNotFound(err):
+			if err := cfg.K8s.ApplyYAML(ctx, RenderGiteaManifest(dayZeroGiteaState(cfg.Manager.State())), "booty"); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("checking Gitea deployment: %w", err)
 		}
 		gc := gitea.NewBasic(cfg.GiteaExternalURL, adminUser, adminPass)
 		return pollUntil(ctx, cfg.WaitTimeout, cfg.PollInterval, func() error {
@@ -355,6 +368,11 @@ func ensureArgoCDInstalled(ctx context.Context, cfg BootstrapConfig) error {
 	if err := cfg.K8s.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: argocd\n"), "booty"); err != nil {
 		return fmt.Errorf("ensuring argocd namespace: %w", err)
 	}
+	// Separate field manager: the install.yaml apply below must not strip
+	// the data Booty layers on (see argoCDConfigPatches).
+	if err := cfg.K8s.ApplyYAML(ctx, []byte(argoCDConfigPatches(cfg.Manager.State())), "booty-argocd-config"); err != nil {
+		return fmt.Errorf("applying Argo CD config: %w", err)
+	}
 	if err := cfg.K8s.ApplyYAMLInNamespace(ctx, manifest, "argocd", "booty"); err != nil {
 		return fmt.Errorf("applying Argo CD install manifest: %w", err)
 	}
@@ -395,114 +413,6 @@ func argoControllerPresent(ctx context.Context, cfg BootstrapConfig) error {
 		}
 	}
 	return nil
-}
-
-func giteaBootstrapManifest() []byte {
-	return []byte(fmt.Sprintf(`---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: gitea-data
-  namespace: gitea
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 5Gi
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: gitea
-  namespace: gitea
-  labels:
-    app.kubernetes.io/name: gitea
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: gitea
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: gitea
-    spec:
-      initContainers:
-        - name: init-admin
-          image: %s
-          # args, not command: the rootless image entrypoint must run first to
-          # write /etc/gitea/app.ini, or "gitea migrate" exits on MustInstalled.
-          args:
-            - /bin/sh
-            - -ec
-            - |
-              gitea migrate
-              if ! gitea admin user list --admin | awk '{print $2}' | grep -Fxq "$GITEA_ADMIN_USER"; then
-                gitea admin user create --admin \
-                  --username "$GITEA_ADMIN_USER" \
-                  --password "$GITEA_ADMIN_PASSWORD" \
-                  --email "admin@homelab.local" \
-                  --must-change-password=false
-              fi
-          env:
-            - name: GITEA_WORK_DIR
-              value: /var/lib/gitea
-            - name: GITEA__database__DB_TYPE
-              value: sqlite3
-            - name: GITEA__security__INSTALL_LOCK
-              value: "true"
-            - name: GITEA_ADMIN_USER
-              valueFrom:
-                secretKeyRef:
-                  name: gitea-admin
-                  key: username
-            - name: GITEA_ADMIN_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: gitea-admin
-                  key: password
-          volumeMounts:
-            - name: data
-              mountPath: /var/lib/gitea
-      containers:
-        - name: gitea
-          image: %s
-          ports:
-            - name: http
-              containerPort: 3000
-          env:
-            - name: GITEA_WORK_DIR
-              value: /var/lib/gitea
-            - name: GITEA__database__DB_TYPE
-              value: sqlite3
-            - name: GITEA__security__INSTALL_LOCK
-              value: "true"
-            - name: GITEA__service__DISABLE_REGISTRATION
-              value: "true"
-          volumeMounts:
-            - name: data
-              mountPath: /var/lib/gitea
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: gitea-data
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: gitea-http
-  namespace: gitea
-spec:
-  type: NodePort
-  selector:
-    app.kubernetes.io/name: gitea
-  ports:
-    - name: http
-      port: 3000
-      targetPort: 3000
-      nodePort: %d
-`, GiteaBootstrapImage, GiteaBootstrapImage, DefaultGiteaNodePort))
 }
 
 // SyncConfigToGitOps re-renders the platform GitOps manifests after a config
@@ -556,6 +466,11 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 			"metallb/values.yaml",
 			"metallb/crs/pool.yaml",
 		)
+	}
+	// Helm-era files replaced by the adopted Day-0 manifests (K7).
+	deletes = append(deletes, "argocd/values.yaml", "gitea/values.yaml")
+	if st.Monitoring != MonitoringPrometheus {
+		deletes = append(deletes, "argocd/servicemonitors.yaml")
 	}
 	if st.GiteaDB != GiteaDBPostgres {
 		deletes = append(deletes,
@@ -651,4 +566,12 @@ func RequireLoadBalancer(st State) error {
 		return ErrLoadBalancerRequired
 	}
 	return nil
+}
+
+// dayZeroGiteaState is the state Gitea is first started with: the CNPG
+// database does not exist before Argo CD deploys it, so Day-0 always starts
+// on SQLite.
+func dayZeroGiteaState(st State) State {
+	st.GiteaDB = GiteaDBSQLite
+	return st
 }

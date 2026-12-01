@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"gopkg.in/yaml.v3"
 	"strings"
 	"testing"
 )
@@ -108,8 +109,42 @@ func TestRenderGitOpsRepoModes(t *testing.T) {
 	if _, ok := fleetFiles["gitea/db-cluster.yaml"]; !ok {
 		t.Fatalf("postgres gitea mode must render gitea/db-cluster.yaml CNPG Cluster")
 	}
-	if !strings.Contains(string(fleetFiles["argocd-apps/gitea.yaml"]), "db-cluster.yaml") {
-		t.Fatalf("postgres gitea Application must sync gitea/db-cluster.yaml")
+	if !strings.Contains(string(fleetFiles["argocd-apps/gitea.yaml"]), "path: gitea") {
+		t.Fatalf("gitea Application must sync the gitea/ directory (manifest + db-cluster.yaml)")
+	}
+	if !strings.Contains(string(fleetFiles["gitea/gitea.yaml"]), "gitea-db-app") {
+		t.Fatalf("postgres gitea manifest must read CNPG credentials")
+	}
+}
+
+// K7: Argo CD adopts the Day-0 objects, so the GitOps renders must be the
+// same manifests Booty applies (no Helm releases for argocd/gitea).
+func TestCoreAppsAdoptDayZeroManifests(t *testing.T) {
+	st := DefaultState(ModeSolo, "10.0.0.1")
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(files["gitea/gitea.yaml"]) != string(RenderGiteaManifest(dayZeroGiteaState(st))) {
+		t.Fatal("gitea/gitea.yaml differs from the Day-0 Gitea manifest")
+	}
+	k := string(files["argocd/kustomization.yaml"])
+	if !strings.Contains(k, DefaultArgoCDInstallURL) || !strings.Contains(k, "server.insecure") {
+		t.Fatalf("argocd kustomization must wrap the Day-0 install manifest:\n%s", k)
+	}
+	for _, p := range []string{"argocd-apps/argocd.yaml", "argocd-apps/gitea.yaml"} {
+		if strings.Contains(string(files[p]), "chart:") {
+			t.Fatalf("%s must not be a Helm release", p)
+		}
+	}
+	for p := range files {
+		if strings.HasSuffix(p, "values.yaml") && (strings.HasPrefix(p, "argocd/") || strings.HasPrefix(p, "gitea/")) {
+			t.Fatalf("stale Helm values rendered: %s", p)
+		}
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(k), &doc); err != nil {
+		t.Fatalf("kustomization invalid YAML: %v", err)
 	}
 }
 

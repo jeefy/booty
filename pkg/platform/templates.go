@@ -43,8 +43,6 @@ func ValidateHTTPURL(u string) error {
 
 // Pinned platform Helm chart versions and images seeded into homelab/homelab.
 const (
-	ArgoCDChartVersion          = "7.8.2"
-	GiteaChartVersion           = "10.6.0"
 	EnvoyGatewayChartVersion    = "v1.3.2"
 	CertManagerChartVersion     = "v1.17.1"
 	MetalLBChartVersion         = "0.14.9"
@@ -123,21 +121,19 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 		return nil, err
 	}
 
-	giteaApp := renderMultiSourceApp("gitea", "gitea", "https://dl.gitea.com/charts/", "gitea", GiteaChartVersion, repoURL, "gitea/values.yaml")
-	if opts.State.GiteaDB == GiteaDBPostgres {
-		giteaApp = renderMultiSourceWithDirApp("gitea", "gitea", "https://dl.gitea.com/charts/", "gitea", GiteaChartVersion, repoURL, "gitea/values.yaml", "gitea", "db-cluster.yaml", false)
-	}
-
 	files := map[string][]byte{
-		"renovate.json":                         renovateJSON,
-		"argocd-apps/bootstrap.yaml":            []byte(renderArgoBootstrapApp(repoURL)),
-		"argocd-apps/argocd.yaml":               []byte(renderMultiSourceApp("argocd", "argocd", "https://argoproj.github.io/argo-helm", "argo-cd", ArgoCDChartVersion, repoURL, "argocd/values.yaml")),
-		"argocd-apps/gitea.yaml":                []byte(giteaApp),
+		"renovate.json":              renovateJSON,
+		"argocd-apps/bootstrap.yaml": []byte(renderArgoBootstrapApp(repoURL)),
+		// Argo CD and Gitea are rendered from the very manifests Booty applies
+		// on Day-0, so Argo CD adopts the running objects instead of
+		// colliding with a Helm release (immutable selectors, Service type).
+		"argocd-apps/argocd.yaml":               []byte(renderDirectoryApp("argocd", "argocd", repoURL, "argocd")),
+		"argocd-apps/gitea.yaml":                []byte(renderDirectoryApp("gitea", "gitea", repoURL, "gitea")),
 		"argocd-apps/envoy-gateway.yaml":        []byte(renderEnvoyGatewayApp(repoURL)),
 		"argocd-apps/cert-manager.yaml":         []byte(renderMultiSourceWithDirApp("cert-manager", "cert-manager", "https://charts.jetstack.io", "cert-manager", CertManagerChartVersion, repoURL, "cert-manager/values.yaml", "cert-manager", "clusterissuers.yaml", false)),
 		"argocd-apps/renovate.yaml":             []byte(renderDirectoryApp("renovate", "renovate", repoURL, "renovate")),
-		"argocd/values.yaml":                    []byte(renderArgoCDValues(opts.State)),
-		"gitea/values.yaml":                     []byte(renderGiteaValues(opts.State)),
+		"argocd/kustomization.yaml":             []byte(renderArgoCDKustomization(opts.State)),
+		"gitea/gitea.yaml":                      RenderGiteaManifest(opts.State),
 		"envoy-gateway/values.yaml":             []byte(renderEnvoyGatewayValues(opts.State)),
 		"envoy-gateway/gateway.yaml":            []byte(renderGatewayManifest(opts.State)),
 		"envoy-gateway/routes/argocd.yaml":      []byte(RenderHTTPRoute("argocd", "argocd", "argocd-server", 80, opts.State.ServiceHost("argocd"))),
@@ -153,6 +149,10 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 		files["argocd-apps/metallb.yaml"] = []byte(renderMultiSourceWithDirApp("metallb", "metallb-system", "https://metallb.github.io/metallb", "metallb", MetalLBChartVersion, repoURL, "metallb/values.yaml", "metallb/crs", "", false))
 		files["metallb/values.yaml"] = []byte("speaker:\n  tolerateMaster: true\n")
 		files["metallb/crs/pool.yaml"] = []byte(renderMetalLBPool(opts.State.Networking.MetalLBPool))
+	}
+
+	if opts.State.Monitoring == MonitoringPrometheus {
+		files["argocd/servicemonitors.yaml"] = []byte(renderArgoCDServiceMonitors())
 	}
 
 	if opts.State.GiteaDB == GiteaDBPostgres {
@@ -275,8 +275,8 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		},
 		{
 			"description":       "Core infrastructure charts stay hands-on.",
-			"matchDatasources":  []string{"helm"},
-			"matchPackageNames": []string{"argo-cd", "cilium", "metallb", "cloudnative-pg"},
+			"matchDatasources":  []string{"helm", "github-releases"},
+			"matchPackageNames": []string{"argoproj/argo-cd", "cilium", "metallb", "cloudnative-pg"},
 			"addLabels":         []string{"needs-plan"},
 			"prPriority":        -10,
 			"automerge":         false,
@@ -320,16 +320,24 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		"prConcurrentLimit":        30,
 		"branchPrefix":             "renovate/",
 		"labels":                   []string{"renovate"},
-		"enabledManagers":          []string{"kubernetes", "argocd", "helm-values", "dockerfile", "github-actions"},
-		"kubernetes":               map[string]any{"fileMatch": []string{`\.ya?ml$`}},
-		"argocd":                   map[string]any{"fileMatch": []string{`^argocd-apps/.+\.ya?ml$`}},
-		"helm-values":              map[string]any{"fileMatch": []string{`^[^/]+/values[^/]*\.ya?ml$`}},
-		"packageRules":             rules,
-		"minimumReleaseAge":        "3 days",
-		"automerge":                false,
-		"automergeType":            "pr",
-		"automergeStrategy":        "squash",
-		"platformAutomerge":        false,
+		"enabledManagers":          []string{"kubernetes", "argocd", "helm-values", "dockerfile", "github-actions", "regex"},
+		"customManagers": []map[string]any{{
+			"customType":         "regex",
+			"description":        "Argo CD install manifest version (argocd/kustomization.yaml).",
+			"fileMatch":          []string{`^argocd/kustomization\.yaml$`},
+			"matchStrings":       []string{`argoproj/argo-cd/(?<currentValue>v[^/]+)/manifests/install\.yaml`},
+			"depNameTemplate":    "argoproj/argo-cd",
+			"datasourceTemplate": "github-releases",
+		}},
+		"kubernetes":        map[string]any{"fileMatch": []string{`\.ya?ml$`}},
+		"argocd":            map[string]any{"fileMatch": []string{`^argocd-apps/.+\.ya?ml$`}},
+		"helm-values":       map[string]any{"fileMatch": []string{`^[^/]+/values[^/]*\.ya?ml$`}},
+		"packageRules":      rules,
+		"minimumReleaseAge": "3 days",
+		"automerge":         false,
+		"automergeType":     "pr",
+		"automergeStrategy": "squash",
+		"platformAutomerge": false,
 		// Statuses gate automerge: pr-gate/hold (every PR) and pr-gate/soak.
 		"ignoreTests":       false,
 		"automergeSchedule": []string{"after 7am and before 3pm every weekday"},
@@ -523,72 +531,6 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
 `, name, repoURL, dir, namespace)
-}
-
-func renderArgoCDValues(st State) string {
-	return fmt.Sprintf(`global:
-  domain: %s
-configs:
-  params:
-    server.insecure: true
-server:
-  replicas: 1
-controller:
-  replicas: 1
-%srepoServer:
-  replicas: 1
-applicationSet:
-  replicas: 1
-`, st.ServiceHost("argocd"), argoMetricsValues(st))
-}
-
-func renderGiteaValues(st State) string {
-	if st.GiteaDB == GiteaDBPostgres {
-		return fmt.Sprintf(`gitea:
-  admin:
-    existingSecret: gitea-admin
-  config:
-    server:
-      ROOT_URL: https://%s/
-      SSH_DOMAIN: %s
-    database:
-      DB_TYPE: postgres
-      HOST: gitea-db-rw.gitea.svc.cluster.local:5432
-      NAME: gitea
-postgresql-ha:
-  enabled: false
-redis-cluster:
-  enabled: false
-persistence:
-  enabled: true
-  size: 10Gi
-`, st.ServiceHost("gitea"), st.ServiceHost("gitea"))
-	}
-	return fmt.Sprintf(`gitea:
-  admin:
-    existingSecret: gitea-admin
-  config:
-    server:
-      ROOT_URL: http://%s/
-      SSH_DOMAIN: %s
-    database:
-      DB_TYPE: sqlite3
-    session:
-      PROVIDER: file
-    cache:
-      ADAPTER: memory
-    queue:
-      TYPE: level
-postgresql-ha:
-  enabled: false
-postgresql:
-  enabled: false
-redis-cluster:
-  enabled: false
-persistence:
-  enabled: true
-  size: 5Gi
-`, st.ServiceHost("gitea"), st.ServiceHost("gitea"))
 }
 
 func renderEnvoyGatewayValues(st State) string {
@@ -1045,14 +987,4 @@ func withCascadeDelete(app string) []byte {
 		return []byte(app)
 	}
 	return []byte(strings.Replace(app, anchor, anchor+"  finalizers:\n    - "+cascadeFinalizer+"\n", 1))
-}
-
-// argoMetricsValues enables Argo CD controller metrics + ServiceMonitor in
-// prometheus mode so the gitops rule pack has data (the CRD only exists
-// there).
-func argoMetricsValues(st State) string {
-	if st.Monitoring != MonitoringPrometheus {
-		return ""
-	}
-	return "  metrics:\n    enabled: true\n    serviceMonitor:\n      enabled: true\n"
 }
