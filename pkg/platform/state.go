@@ -436,6 +436,9 @@ func ValidateAddons(a AddonsConfig) error {
 		(a.Descheduler.LowNodePodThreshold > 0 && a.Descheduler.TargetPodThreshold > 0 && a.Descheduler.LowNodePodThreshold >= a.Descheduler.TargetPodThreshold) {
 		return errors.New("descheduler lowNodePodThreshold must be less than targetPodThreshold")
 	}
+	if err := validateAddonValues(a); err != nil {
+		return err
+	}
 	for _, reg := range a.Spegel.MirroredRegistries {
 		r := strings.TrimSpace(reg)
 		if r == "" {
@@ -449,7 +452,7 @@ func ValidateAddons(a AddonsConfig) error {
 		}
 	}
 	if a.DNS.AdGuardReplicas < 0 || a.DNS.AdGuardReplicas > 5 {
-		return fmt.Errorf("adguard replicas %d must be between 1 and 5", a.DNS.AdGuardReplicas)
+		return fmt.Errorf("adguard replicas %d must be between 1 and 5 (0 = default)", a.DNS.AdGuardReplicas)
 	}
 	if ip := strings.TrimSpace(a.DNS.AdGuardIP); ip != "" {
 		if _, err := netip.ParseAddr(ip); err != nil {
@@ -905,4 +908,94 @@ func nonEmptyOr(v, fallback string) string {
 func ValidateConfig(st State) error {
 	applyStateDefaults(&st)
 	return ValidateState(st)
+}
+
+var (
+	clockRe     = regexp.MustCompile(`^([01]?[0-9]|2[0-3]):[0-5][0-9]$`)
+	cronFieldRe = regexp.MustCompile(`^[0-9A-Za-z*/,?-]+$`)
+	cronMacros  = map[string]bool{"@yearly": true, "@annually": true, "@monthly": true, "@weekly": true, "@daily": true, "@midnight": true, "@hourly": true}
+)
+
+// ValidateCron accepts a five-field cron expression or a standard @macro.
+// allowEvery additionally accepts Velero's "@every <duration>".
+func ValidateCron(field, expr string, allowEvery bool) error {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return nil
+	}
+	if cronMacros[expr] {
+		return nil
+	}
+	if d, ok := strings.CutPrefix(expr, "@every "); ok && allowEvery {
+		if v, err := time.ParseDuration(strings.TrimSpace(d)); err != nil || v <= 0 {
+			return fmt.Errorf("invalid %s %q: @every needs a positive duration", field, expr)
+		}
+		return nil
+	}
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return fmt.Errorf("invalid %s %q: want 5 cron fields (minute hour day month weekday), got %d", field, expr, len(fields))
+	}
+	for _, f := range fields {
+		if !cronFieldRe.MatchString(f) {
+			return fmt.Errorf("invalid %s %q: bad cron field %q", field, expr, f)
+		}
+	}
+	return nil
+}
+
+func validatePositiveDuration(field, v string) error {
+	if v = strings.TrimSpace(v); v == "" {
+		return nil
+	}
+	if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+		return fmt.Errorf("invalid %s %q: want a positive duration like 15m or 168h", field, v)
+	}
+	return nil
+}
+
+// validateAddonValues checks addon settings for meaning (not just safe
+// characters), so mistakes fail here rather than as Argo CD sync errors.
+func validateAddonValues(a AddonsConfig) error {
+	for _, c := range []struct {
+		field, expr string
+		every       bool
+	}{
+		{"backups.dailySchedule", a.Backups.DailySchedule, true},
+		{"backups.weeklySchedule", a.Backups.WeeklySchedule, true},
+		{"descheduler.schedule", a.Descheduler.Schedule, false},
+	} {
+		if err := ValidateCron(c.field, c.expr, c.every); err != nil {
+			return err
+		}
+	}
+	for _, d := range [][2]string{
+		{"backups.dailyTTL", a.Backups.DailyTTL},
+		{"backups.weeklyTTL", a.Backups.WeeklyTTL},
+		{"kured.period", a.Kured.Period},
+	} {
+		if err := validatePositiveDuration(d[0], d[1]); err != nil {
+			return err
+		}
+	}
+	for _, t := range [][2]string{{"kured.startTime", a.Kured.StartTime}, {"kured.endTime", a.Kured.EndTime}} {
+		if v := strings.TrimSpace(t[1]); v != "" && !clockRe.MatchString(v) {
+			return fmt.Errorf("invalid %s %q: want HH:MM (24h)", t[0], v)
+		}
+	}
+	if tz := strings.TrimSpace(a.Kured.TimeZone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return fmt.Errorf("invalid kured.timeZone %q: not an IANA time zone", tz)
+		}
+	}
+	if p := a.Spegel.HostPort; p < 0 || p > 65535 {
+		return fmt.Errorf("invalid spegel.hostPort %d: must be 1-65535 (0 = default)", p)
+	}
+	if p := a.Spegel.NodePort; p != 0 && (p < 30000 || p > 32767) {
+		return fmt.Errorf("invalid spegel.nodePort %d: must be in the NodePort range 30000-32767 (0 = default)", p)
+	}
+	if a.Descheduler.LowNodePodThreshold > 100 || a.Descheduler.TargetPodThreshold > 100 {
+		return errors.New("descheduler pod thresholds are percentages (0-100)")
+	}
+	return nil
 }
