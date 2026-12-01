@@ -325,30 +325,8 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Sync write-only Velero credentials straight to Kubernetes Secret before
-	// persisting state so credentials never touch state.json or Git.
 	syncedCreds := false
-	if req.Addons != nil && req.Addons.Backups != nil {
-		credsPayload, hasCreds, err := resolveBackupCredentialsPayload(req.Addons.Backups)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if hasCreds {
-			client, err := s.k8sClient()
-			if err != nil {
-				writeError(w, http.StatusConflict, fmt.Sprintf("cannot store Velero credentials without a Kubernetes connection: %v", err))
-				return
-			}
-			if err := platform.SyncVeleroCredentials(r.Context(), client, credsPayload); err != nil {
-				writeError(w, http.StatusBadGateway, err.Error())
-				return
-			}
-			syncedCreds = true
-		}
-	}
-
-	st, err := s.platformManager.UpdateConfig(func(cur *platform.State) error {
+	mutate := func(cur *platform.State) error {
 		if req.Exposure != nil {
 			if *req.Exposure != platform.ExposureSimple && *req.Exposure != platform.ExposureCustom {
 				return fmt.Errorf("invalid exposure mode %q", *req.Exposure)
@@ -498,7 +476,41 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		return nil
-	})
+	}
+	// Validate the whole request before any side effect (K48): the Velero
+	// Secret must not be written for a request that is then rejected.
+	dry := s.platformManager.State()
+	if err := mutate(&dry); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := platform.ValidateConfig(dry); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Sync write-only Velero credentials straight to Kubernetes Secret before
+	// persisting state so credentials never touch state.json or Git.
+	if req.Addons != nil && req.Addons.Backups != nil {
+		credsPayload, hasCreds, err := resolveBackupCredentialsPayload(req.Addons.Backups)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if hasCreds {
+			client, err := s.k8sClient()
+			if err != nil {
+				writeError(w, http.StatusConflict, fmt.Sprintf("cannot store Velero credentials without a Kubernetes connection: %v", err))
+				return
+			}
+			if err := platform.SyncVeleroCredentials(r.Context(), client, credsPayload); err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			syncedCreds = true
+		}
+	}
+
+	st, err := s.platformManager.UpdateConfig(mutate)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

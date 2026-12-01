@@ -899,3 +899,10 @@ func nonEmptyOr(v, fallback string) string {
 	}
 	return v
 }
+
+// ValidateConfig applies defaults to a copy of st and validates it, letting
+// callers reject a config change before performing side effects.
+func ValidateConfig(st State) error {
+	applyStateDefaults(&st)
+	return ValidateState(st)
+}
