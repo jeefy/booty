@@ -19,11 +19,15 @@
 package k0s
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jeefy/booty/pkg/cluster/pki"
 	"github.com/jeefy/booty/pkg/cluster/token"
@@ -441,4 +445,49 @@ func ConfigYAML(endpoint, podCIDR, serviceCIDR, cniName string) ([]byte, error) 
 		return nil, fmt.Errorf("k0s config: %w", err)
 	}
 	return out, nil
+}
+
+// ParseChecksum finds the checksum for the release asset of (version, arch)
+// in a sha256sums.txt body ("<hex>  <file>" lines).
+func ParseChecksum(sums []byte, version, arch string) string {
+	want := "k0s-" + version + "-" + NormalizeArch(arch)
+	for _, line := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == want && len(f[0]) == 64 {
+			return strings.ToLower(f[0])
+		}
+	}
+	return ""
+}
+
+// ResolveSHA256 returns the pinned checksum for (version, arch) or, when not
+// pinned, the one published in the release's sha256sums.txt over HTTPS.
+func ResolveSHA256(ctx context.Context, client *http.Client, version, arch string) (string, error) {
+	if sum := PinnedSHA256ForArch(version, arch); sum != "" {
+		return sum, nil
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ChecksumsURL(version), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetching k0s checksums: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetching k0s checksums: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	sum := ParseChecksum(body, version, arch)
+	if sum == "" {
+		return "", fmt.Errorf("no checksum for k0s %s %s in %s", version, NormalizeArch(arch), ChecksumsURL(version))
+	}
+	return sum, nil
 }

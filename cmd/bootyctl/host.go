@@ -221,7 +221,11 @@ func newUpCmd() *cobra.Command {
 			hostArch := k0s.NormalizeArch(runtime.GOARCH)
 			cachedK0s := filepath.Join(clusterDir, "bin", "k0s-"+hostArch)
 			_, _ = fmt.Fprintf(out, "Downloading k0s %s (%s)...\n", k0sVersion, hostArch)
-			if err := downloadVerified(ctx, k0s.DownloadURLForArch(k0sVersion, hostArch), cachedK0s, k0s.PinnedSHA256ForArch(k0sVersion, hostArch), 0o755); err != nil {
+			k0sSum, err := k0s.ResolveSHA256(ctx, nil, k0sVersion, hostArch)
+			if err != nil {
+				return fmt.Errorf("resolving k0s checksum: %w", err)
+			}
+			if err := downloadVerified(ctx, k0s.DownloadURLForArch(k0sVersion, hostArch), cachedK0s, k0sSum, 0o755); err != nil {
 				return fmt.Errorf("downloading k0s: %w", err)
 			}
 			if err := copyFile(cachedK0s, k0sBin, 0o755); err != nil {
@@ -423,7 +427,22 @@ func newJoinCmd() *cobra.Command {
 			healthSvc, healthTimer := platform.RenderNodeHealthUnits(platform.NodeHealthScript)
 
 			_, _ = fmt.Fprintf(out, "Downloading k0s %s from %s...\n", enrolled.K0sVersion, enrolled.K0sURL)
-			if err := downloadVerified(ctx, enrolled.K0sURL, k0sBin, enrolled.K0sSHA256, 0o755); err != nil {
+			// Resolve the checksum independently over HTTPS (pinned or the
+			// release's sha256sums.txt): the enroll response and a binary
+			// served by Booty travel over plain HTTP and could be swapped
+			// together. Fall back to Booty's value only when GitHub is
+			// unreachable (air-gapped).
+			k0sSum, sumErr := k0s.ResolveSHA256(ctx, nil, enrolled.K0sVersion, runtime.GOARCH)
+			if sumErr != nil {
+				if enrolled.K0sSHA256 == "" {
+					return fmt.Errorf("cannot verify k0s binary: %w", sumErr)
+				}
+				_, _ = fmt.Fprintf(out, "Warning: %v; verifying against the checksum supplied by Booty\n", sumErr)
+				k0sSum = enrolled.K0sSHA256
+			} else if enrolled.K0sSHA256 != "" && !strings.EqualFold(enrolled.K0sSHA256, k0sSum) {
+				return fmt.Errorf("k0s checksum from Booty (%s) does not match the published one (%s)", enrolled.K0sSHA256, k0sSum)
+			}
+			if err := downloadVerified(ctx, enrolled.K0sURL, k0sBin, k0sSum, 0o755); err != nil {
 				return fmt.Errorf("downloading k0s: %w", err)
 			}
 			if err := writeFileMode(k0s.TokenPath, []byte(enrolled.JoinToken+"\n"), 0o600); err != nil {
@@ -489,12 +508,18 @@ func renderK0sBootstrapSecrets(store *token.Store) ([]byte, error) {
 	return out, nil
 }
 
+// downloadTimeout bounds a whole binary download.
+var downloadTimeout = 15 * time.Minute
+
 func downloadVerified(ctx context.Context, srcURL, dstPath, expectedSHA256 string, mode os.FileMode) error {
-	if expectedSHA256 != "" {
-		if ok, _ := fileMatchesSHA256(dstPath, expectedSHA256); ok {
-			return nil
-		}
+	if strings.TrimSpace(expectedSHA256) == "" {
+		return fmt.Errorf("refusing to install %s without a SHA-256 checksum", srcURL)
 	}
+	if ok, _ := fileMatchesSHA256(dstPath, expectedSHA256); ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
