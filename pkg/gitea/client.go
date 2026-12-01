@@ -84,7 +84,20 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	fullURL := c.BaseURL + path
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	// Only idempotent methods are retried: a POST that timed out may already
+	// have committed/created on the server.
+	attempts := 2
+	if method == http.MethodPost || method == http.MethodPatch {
+		attempts = 1
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 		if in != nil && attempt > 0 {
 			b, _ := json.Marshal(in)
 			body = bytes.NewReader(b)
