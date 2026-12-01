@@ -189,6 +189,10 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
+	if err := platform.RequireLoadBalancer(s.platformManager.State()); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	client, err := s.k8sClient()
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())

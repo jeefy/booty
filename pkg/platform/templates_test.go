@@ -40,8 +40,8 @@ func TestRenderGitOpsRepoModes(t *testing.T) {
 	if _, ok := files["argocd-apps/monitoring.yaml"]; ok {
 		t.Fatalf("monitoring.yaml should not be rendered in lite monitoring mode")
 	}
-	if !strings.Contains(string(files["envoy-gateway/gateway.yaml"]), "type: NodePort") {
-		t.Fatalf("simple mode gateway should use NodePort")
+	if !strings.Contains(string(files["envoy-gateway/gateway.yaml"]), "type: LoadBalancer") {
+		t.Fatalf("gateway must always be a LoadBalancer Service")
 	}
 	if !strings.Contains(string(files["renovate/deploy-watchdog-cronjob.yaml"]), "BOOTY_URL") {
 		t.Fatalf("deploy-watchdog cronjob should reference BOOTY_URL")

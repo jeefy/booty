@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,6 +93,12 @@ func TestRunBootstrapIdempotentAndNoSecretsInGit(t *testing.T) {
 
 	pm, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RunBootstrap(context.Background(), BootstrapConfig{Manager: pm, K8s: client}); !errors.Is(err, ErrLoadBalancerRequired) {
+		t.Fatalf("bootstrap without MetalLB pool = %v, want ErrLoadBalancerRequired", err)
+	}
+	if _, err := pm.UpdateConfig(func(s *State) error { s.Networking.MetalLBPool = "192.168.50.200-192.168.50.210"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 

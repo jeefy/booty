@@ -766,7 +766,7 @@ func (m *Manager) PromoteWarnings(req PromoteRequest) []string {
 		warnings = append(warnings, "Monitoring remains on 'lite' (built-in Booty monitor). You can switch to 'prometheus' (kube-prometheus-stack) now or later.")
 	}
 	if st.Networking.MetalLBPool == "" && strings.TrimSpace(req.MetalLBPool) == "" {
-		warnings = append(warnings, "No MetalLB IP pool is configured yet; Envoy Gateway will remain on host ports until you configure a pool.")
+		warnings = append(warnings, "No MetalLB IP pool is configured: platform bootstrap requires one so Envoy Gateway can serve ports 80/443.")
 	}
 	return warnings
 }

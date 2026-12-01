@@ -601,10 +601,8 @@ func renderEnvoyGatewayValues(st State) string {
 }
 
 func renderGatewayManifest(st State) string {
-	serviceType := "NodePort"
-	if st.Networking.MetalLBPool != "" {
-		serviceType = "LoadBalancer"
-	}
+	// Always a LoadBalancer: bootstrap requires a MetalLB pool (K10).
+	serviceType := "LoadBalancer"
 	return fmt.Sprintf(`apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:

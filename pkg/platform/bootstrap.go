@@ -105,6 +105,9 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		cfg.PollInterval = 2 * time.Second
 	}
 
+	if err := RequireLoadBalancer(cfg.Manager.State()); err != nil {
+		return err
+	}
 	if err := ValidateRepo(cfg.Repo); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
@@ -634,4 +637,18 @@ func pollUntil(ctx context.Context, timeout, interval time.Duration, fn func() e
 		case <-time.After(interval):
 		}
 	}
+}
+
+// ErrLoadBalancerRequired is returned when bootstrapping without a MetalLB
+// pool: Envoy Gateway is a LoadBalancer Service and every platform URL
+// assumes it answers on ports 80/443.
+var ErrLoadBalancerRequired = errors.New("a MetalLB IP pool is required before bootstrapping the platform (Envoy Gateway needs a LoadBalancer address for ports 80/443); set networking.metallbPool")
+
+// RequireLoadBalancer fails with ErrLoadBalancerRequired when st has no
+// MetalLB pool.
+func RequireLoadBalancer(st State) error {
+	if strings.TrimSpace(st.Networking.MetalLBPool) == "" {
+		return ErrLoadBalancerRequired
+	}
+	return nil
 }
