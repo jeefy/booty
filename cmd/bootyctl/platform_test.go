@@ -108,3 +108,13 @@ func TestPlatformBootstrapAndStatus(t *testing.T) {
 		t.Fatalf("status output:\n%s", out)
 	}
 }
+
+func TestTimeoutFlag(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-block }))
+	t.Cleanup(func() { close(block); srv.Close() })
+	_, err := runCLI(t, "", "--server", srv.URL, "--timeout", "50ms", "platform", "status")
+	if err == nil || !strings.Contains(err.Error(), "Timeout") {
+		t.Fatalf("expected client timeout, got %v", err)
+	}
+}

@@ -43,7 +43,7 @@ func newPlatformStatusCmd(opts *cliOptions) *cobra.Command {
 		Use:   "status",
 		Short: "Show platform mode and Day-0 bootstrap progress",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			out := cmd.OutOrStdout()
 			for {
 				st, raw, err := c.platformStatus(cmd.Context())
@@ -121,7 +121,7 @@ func newPlatformBootstrapCmd(opts *cliOptions) *cobra.Command {
 			if image != "" {
 				body["bootyImage"] = image
 			}
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/platform/bootstrap", body, nil); err != nil {
 				return err
 			}
@@ -216,7 +216,7 @@ func sendPlatformConfig(ctx context.Context, opts *cliOptions, out io.Writer, bo
 	var resp struct {
 		Warnings []string `json:"warnings"`
 	}
-	c := newAPIClient(opts.serverURL)
+	c := opts.client()
 	if _, err := c.doJSON(ctx, http.MethodPost, "/platform/config", body, &resp); err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 		Short: "Show status and configuration of built-in platform addons",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			st, _, err := c.platformStatus(cmd.Context())
 			if err != nil {
 				return err

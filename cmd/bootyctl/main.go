@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -15,6 +16,18 @@ var (
 
 type cliOptions struct {
 	serverURL string
+	timeout   time.Duration
+}
+
+// defaultRequestTimeout bounds one API call. Config changes wait for the
+// GitOps commit and Alertmanager sync (with retries), so 30s was too short.
+const defaultRequestTimeout = 2 * time.Minute
+
+// client returns an API client honouring --server and --timeout.
+func (o *cliOptions) client() *apiClient {
+	c := newAPIClient(o.serverURL)
+	c.http.Timeout = o.timeout
+	return c
 }
 
 func newRootCmd() *cobra.Command {
@@ -31,6 +44,13 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&opts.serverURL, "server", defaultServer, "Booty HTTP API URL (env: BOOTY_SERVER)")
+	defaultTimeout := defaultRequestTimeout
+	if v := strings.TrimSpace(os.Getenv("BOOTY_TIMEOUT")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			defaultTimeout = d
+		}
+	}
+	root.PersistentFlags().DurationVar(&opts.timeout, "timeout", defaultTimeout, "Per-request timeout for Booty API calls; 0 disables it (env: BOOTY_TIMEOUT)")
 
 	root.AddCommand(
 		newVersionCmd(),
@@ -66,7 +86,7 @@ func newStatusCmd(opts *cliOptions) *cobra.Command {
 		Use:   "status",
 		Short: "Show Booty platform and cluster status",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			st, raw, err := c.platformStatus(cmd.Context())
 			if err != nil {
 				return err
@@ -121,7 +141,7 @@ func newKubeconfigCmd(opts *cliOptions) *cobra.Command {
 		Use:   "kubeconfig",
 		Short: "Fetch an admin kubeconfig from Booty",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			data, err := c.kubeconfig(cmd.Context())
 			if err != nil {
 				return err

@@ -20,7 +20,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List installed applications and their sync/health status",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Apps []struct {
 					Name         string `json:"name"`
@@ -52,7 +52,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Use:   "catalog",
 		Short: "List Booty's curated one-click homelab app presets",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Apps []struct {
 					ID          string `json:"id"`
@@ -78,7 +78,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Short: "Search Artifact Hub for Helm charts",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Results []struct {
 					RepoName    string `json:"repoName"`
@@ -131,7 +131,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 			if presetID == "" && repoURL == "" && name != "" {
 				presetID = name
 			}
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var out map[string]any
 			_, err := c.doJSON(cmd.Context(), http.MethodPost, "/apps", map[string]any{
 				"name":        name,
@@ -170,7 +170,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Short: "Remove an installed application from GitOps",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			if _, err := c.doJSON(cmd.Context(), http.MethodDelete, "/apps/"+url.PathEscape(args[0]), nil, nil); err != nil {
 				return err
 			}
@@ -188,7 +188,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Short: "Register an HTTP or OCI Helm repository",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/apps/repos", map[string]string{
 				"name": args[0],
 				"url":  args[1],
@@ -203,7 +203,7 @@ func newAppCmd(opts *cliOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List registered custom Helm repositories",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Repos []struct {
 					Name string `json:"name"`
@@ -235,7 +235,7 @@ func newAlertCmd(opts *cliOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List configured alert receivers",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Receivers []struct {
 					ID         string   `json:"id"`
@@ -281,7 +281,7 @@ func newAlertCmd(opts *cliOptions) *cobra.Command {
 					sevs = append(sevs, trimmed)
 				}
 			}
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var out map[string]any
 			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/alerts/receivers", map[string]any{
 				"name":       recName,
@@ -315,7 +315,7 @@ func newAlertCmd(opts *cliOptions) *cobra.Command {
 		Use:   "test",
 		Short: "Send a test alert to all enabled receivers (or one by --id)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			var resp struct {
 				Sent int `json:"sent"`
 			}

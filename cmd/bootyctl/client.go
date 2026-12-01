@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/jeefy/booty/pkg/platform"
 )
@@ -21,7 +20,7 @@ type apiClient struct {
 func newAPIClient(baseURL string) *apiClient {
 	return &apiClient{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http:    &http.Client{Timeout: defaultRequestTimeout},
 	}
 }
 

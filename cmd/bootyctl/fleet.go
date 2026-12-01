@@ -42,7 +42,7 @@ func newFleetPromoteCmd(opts *cliOptions) *cobra.Command {
 					return err
 				}
 			}
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			st, _, err := c.platformStatus(cmd.Context())
 			if err != nil {
 				return err
@@ -116,7 +116,7 @@ func newFleetTokenCmd(opts *cliOptions) *cobra.Command {
 		Use:   "token",
 		Short: "Mint or revoke fleet enrollment tokens (fleet mode only)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			out := cmd.OutOrStdout()
 			if revoke {
 				if err := c.revokeFleetTokens(cmd.Context()); err != nil {
@@ -153,7 +153,7 @@ func newFleetTaintCPCmd(opts *cliOptions) *cobra.Command {
 			if strings.TrimSpace(node) == "" {
 				return errors.New("--node is required")
 			}
-			c := newAPIClient(opts.serverURL)
+			c := opts.client()
 			if err := c.taintControlPlane(cmd.Context(), node, !remove); err != nil {
 				return err
 			}
