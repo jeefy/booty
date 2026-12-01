@@ -69,11 +69,11 @@ var (
 	// ErrFleetRequiresPromotion is returned when fleet mode is requested on a
 	// data dir that was never promoted (fleet needs an endpoint and tokens).
 	ErrFleetRequiresPromotion = errors.New("fleet mode requires promoting an existing solo platform (bootyctl fleet promote)")
-	ErrAlreadyFleet         = errors.New("cluster is already in fleet mode")
-	ErrPlatformDisabled     = errors.New("platform mode is off; initialize solo or fleet mode first")
-	ErrNotFleetMode         = errors.New("cluster is in solo mode; promote to fleet mode first")
-	ErrConfirmationRequired = errors.New("promoting from solo to fleet is irreversible and requires explicit confirmation")
-	ErrUnreachableEndpoint  = errors.New("control-plane endpoint must be a reachable non-loopback IP or hostname before promoting to fleet mode")
+	ErrAlreadyFleet           = errors.New("cluster is already in fleet mode")
+	ErrPlatformDisabled       = errors.New("platform mode is off; initialize solo or fleet mode first")
+	ErrNotFleetMode           = errors.New("cluster is in solo mode; promote to fleet mode first")
+	ErrConfirmationRequired   = errors.New("promoting from solo to fleet is irreversible and requires explicit confirmation")
+	ErrUnreachableEndpoint    = errors.New("control-plane endpoint must be a reachable non-loopback IP or hostname before promoting to fleet mode")
 )
 
 const (
@@ -104,6 +104,10 @@ type BootstrapState struct {
 	CompletedAt string          `json:"completedAt,omitempty"`
 	LastError   string          `json:"lastError,omitempty"`
 	Steps       []BootstrapStep `json:"steps,omitempty"`
+	// Repo and BootyImage record the bootstrap inputs so later config syncs
+	// render the same repo/image instead of compile-time defaults.
+	Repo       string `json:"repo,omitempty"`
+	BootyImage string `json:"bootyImage,omitempty"`
 }
 
 // BackupProvider selects the Velero object-storage backend.
@@ -851,6 +855,7 @@ func (m *Manager) promoteWarningsLocked(ep string) []string {
 func (m *Manager) UpdateBootstrap(b BootstrapState) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	b.Steps = append([]BootstrapStep(nil), b.Steps...)
 	m.state.Bootstrap = b
 	return m.saveStateLocked()
 }

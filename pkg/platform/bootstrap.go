@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,8 +91,12 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 	if cfg.GiteaExternalURL == "" {
 		cfg.GiteaExternalURL = cfg.GiteaInternalURL
 	}
+	prev := cfg.Manager.State().Bootstrap
 	if cfg.Repo == "" {
-		cfg.Repo = DefaultGiteaRepo
+		cfg.Repo = nonEmptyOr(prev.Repo, DefaultGiteaRepo)
+	}
+	if cfg.BootyImage == "" {
+		cfg.BootyImage = prev.BootyImage
 	}
 	if cfg.WaitTimeout <= 0 {
 		cfg.WaitTimeout = 3 * time.Minute
@@ -118,15 +123,19 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		"argocd-bootstrap",
 	}
 	bs := BootstrapState{
-		Phase:     "running",
-		StartedAt: time.Now().UTC().Format(time.RFC3339),
-		Steps:     make([]BootstrapStep, len(stepNames)),
+		Phase:      "running",
+		StartedAt:  time.Now().UTC().Format(time.RFC3339),
+		Steps:      make([]BootstrapStep, len(stepNames)),
+		Repo:       cfg.Repo,
+		BootyImage: cfg.BootyImage,
 	}
 	for i, name := range stepNames {
 		bs.Steps[i] = BootstrapStep{Name: name, Status: "pending"}
 	}
 	persist := func() {
-		_ = cfg.Manager.UpdateBootstrap(bs)
+		if err := cfg.Manager.UpdateBootstrap(bs); err != nil {
+			slog.Warn("persisting bootstrap state failed", "error", err)
+		}
 	}
 	runStep := func(idx int, fn func() error) error {
 		bs.Steps[idx].Status = "running"
@@ -248,11 +257,7 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		if err != nil {
 			return err
 		}
-		_, err = gc.UpsertFiles(ctx, cfg.Repo, "main", "chore(booty): seed homelab GitOps repository", gitea.Author{
-			Name:  "booty",
-			Email: "booty@homelab.local",
-		}, files, nil)
-		return err
+		return syncManagedGitOps(ctx, cfg.Manager, gc, cfg.Repo, "chore(booty): seed homelab GitOps repository", files, nil)
 	}); err != nil {
 		return err
 	}
@@ -479,10 +484,13 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 	if cfg.GiteaExternalURL == "" {
 		cfg.GiteaExternalURL = cfg.GiteaInternalURL
 	}
-	if cfg.Repo == "" {
-		cfg.Repo = DefaultGiteaRepo
-	}
 	st := cfg.Manager.State()
+	if cfg.Repo == "" {
+		cfg.Repo = nonEmptyOr(st.Bootstrap.Repo, DefaultGiteaRepo)
+	}
+	if cfg.BootyImage == "" {
+		cfg.BootyImage = st.Bootstrap.BootyImage
+	}
 	files, err := RenderGitOpsRepo(TemplateOptions{
 		State:         st,
 		GiteaInternal: cfg.GiteaInternalURL,
@@ -523,11 +531,28 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 		commitMsg = "chore(booty): update platform configuration"
 	}
 	gc := gitea.New(cfg.GiteaExternalURL, tok)
-	_, err = gc.UpsertFiles(ctx, cfg.Repo, "main", commitMsg, gitea.Author{
+	return syncManagedGitOps(ctx, cfg.Manager, gc, cfg.Repo, commitMsg, files, deletes)
+}
+
+// syncManagedGitOps commits platform-rendered files three-way against the
+// persisted baseline, so Renovate bumps, operator edits and deliberate
+// deletions in Git are not reverted by a re-render.
+func syncManagedGitOps(ctx context.Context, m *Manager, gc *gitea.Client, repo, msg string, files map[string][]byte, deletes []string) error {
+	baseline, err := m.GitOpsBaseline()
+	if err != nil {
+		return err
+	}
+	res, err := gc.SyncManagedFiles(ctx, repo, "main", msg, gitea.Author{
 		Name:  "booty",
 		Email: "booty@homelab.local",
-	}, files, deletes)
-	return err
+	}, files, deletes, baseline)
+	if err != nil {
+		return err
+	}
+	if len(res.Skipped) > 0 {
+		slog.Info("GitOps sync left externally modified files untouched", "paths", res.Skipped)
+	}
+	return m.SaveGitOpsBaseline(res.Baseline)
 }
 
 // SyncVeleroCredentials ensures the `velero` namespace exists and writes raw
