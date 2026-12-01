@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jeefy/booty/pkg/alerts"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
@@ -102,18 +103,37 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		active := []alerts.Alert{}
+		if am, ok := s.alertmanager(); ok {
+			got, err := am.Alerts(r.Context())
+			if err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"alerts": got})
+			return
+		}
 		if s.monitorService != nil {
 			active = s.monitorService.ActiveAlerts()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"alerts": active})
 
 	case sub == "silences":
-		if s.monitorService == nil {
+		am, amOK := s.alertmanager()
+		if s.monitorService == nil && !amOK {
 			writeError(w, http.StatusServiceUnavailable, "monitor service unavailable")
 			return
 		}
 		switch r.Method {
 		case http.MethodGet:
+			if amOK {
+				sils, err := am.Silences(r.Context())
+				if err != nil {
+					writeError(w, http.StatusBadGateway, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"silences": sils})
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"silences": s.monitorService.ListSilences()})
 		case http.MethodPost:
 			var req struct {
@@ -135,6 +155,15 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 				}
 				dur = parsed
 			}
+			if amOK {
+				sil, err := am.CreateSilence(r.Context(), req.AlertName, req.Matcher, req.Comment, dur, time.Now())
+				if err != nil {
+					writeError(w, http.StatusBadGateway, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusCreated, sil)
+				return
+			}
 			sil := s.monitorService.CreateSilence(req.AlertName, req.Matcher, req.Comment, dur)
 			writeJSON(w, http.StatusCreated, sil)
 		default:
@@ -147,6 +176,14 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id := strings.TrimPrefix(sub, "silences/")
+		if am, ok := s.alertmanager(); ok {
+			if err := am.DeleteSilence(r.Context(), id); err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+			return
+		}
 		if s.monitorService == nil || !s.monitorService.DeleteSilence(id) {
 			writeError(w, http.StatusNotFound, "silence not found")
 			return
@@ -303,4 +340,21 @@ func (s *Server) handleMonitorRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeError(w, http.StatusNotFound, "not found")
+}
+
+// alertmanager returns the Alertmanager client when monitoring runs in
+// prometheus mode; Booty's lite monitor is idle then, so its alerts and
+// silences would be empty/ineffective.
+func (s *Server) alertmanager() (alertmanagerClient, bool) {
+	if s.amDo != nil {
+		return alertmanagerClient{do: s.amDo}, true
+	}
+	if s.effectivePlatformState().Monitoring != platform.MonitoringPrometheus {
+		return alertmanagerClient{}, false
+	}
+	c, err := s.k8sClient()
+	if err != nil || c == nil || !c.Configured() {
+		return alertmanagerClient{}, false
+	}
+	return alertmanagerClient{do: c.API().Do}, true
 }

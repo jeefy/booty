@@ -139,16 +139,18 @@ type Server struct {
 	ctx context.Context
 	// bootstrapRunning single-flights POST /platform/bootstrap.
 	bootstrapRunning atomic.Bool
-	pilot            *autopilot.Autopilot
-	powerTracker     *power.Tracker
-	clusterManager   *cluster.Manager
-	platformManager  *platform.Manager
-	catalogManager   *catalog.Manager
-	alertsManager    *alerts.Manager
-	monitorService   *monitor.Monitor
-	joinMinter       *kubeadm.Minter
-	nowFunc          func() time.Time
-	handler          http.Handler
+	// amDo overrides the Alertmanager transport (tests only).
+	amDo            amDoer
+	pilot           *autopilot.Autopilot
+	powerTracker    *power.Tracker
+	clusterManager  *cluster.Manager
+	platformManager *platform.Manager
+	catalogManager  *catalog.Manager
+	alertsManager   *alerts.Manager
+	monitorService  *monitor.Monitor
+	joinMinter      *kubeadm.Minter
+	nowFunc         func() time.Time
+	handler         http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
