@@ -50,6 +50,13 @@ func init() {
 			}
 			fmt.Printf("pr-gate evaluated=%d soak_ready=%d soak_pending=%d flagged=%d stalled=%d alerts=%d\n",
 				res.Evaluated, len(res.SoakReady), len(res.SoakPending), len(res.Flagged), len(res.Stalled), res.AlertsSent)
+			for _, e := range res.Errors {
+				fmt.Fprintln(os.Stderr, "pr-gate error:", e)
+			}
+			if len(res.Errors) > 0 {
+				// Non-zero exit surfaces in the CronJob-failure alert.
+				return fmt.Errorf("pr-gate finished with %d error(s)", len(res.Errors))
+			}
 			return nil
 		},
 	}

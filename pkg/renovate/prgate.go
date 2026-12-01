@@ -19,8 +19,12 @@ import (
 )
 
 const (
-	FlagLabel              = "pr-gate/flagged"
-	SoakContext            = "pr-gate/soak"
+	FlagLabel   = "pr-gate/flagged"
+	SoakContext = "pr-gate/soak"
+	// HoldContext is posted on every evaluated PR head: "failure" while the
+	// PR is held for manual review, "success" otherwise. Renovate is rendered
+	// with ignoreTests=false, so a failing hold status blocks its automerge.
+	HoldContext            = "pr-gate/hold"
 	SoakDays               = 3
 	SoakRestartingAfterDay = 14
 	ExemptAfterDays        = 5
@@ -53,6 +57,7 @@ type PRGateResult struct {
 	Flagged     []int64
 	Stalled     []int64
 	AlertsSent  int
+	Errors      []string
 }
 
 // NotifyAlert is the JSON payload posted to Booty's /alerts/notify endpoint.
@@ -66,11 +71,24 @@ type NotifyAlert struct {
 	URL         string            `json:"url,omitempty"`
 }
 
-var updateTableRowRe = regexp.MustCompile(`(?m)^\|[^|\n]+\|[^|\n]+\|\s*([a-zA-Z0-9_-]+)\s*\|`)
+var tableSeparatorRe = regexp.MustCompile(`^\|?\s*:?-{3,}`)
 
-// ParseUpdateType parses the Update column of Renovate's markdown PR table.
-// In grouped PRs containing multiple rows, "major" takes precedence over
-// "minor", which takes precedence over "patch"/"digest".
+func splitTableRow(line string) []string {
+	line = strings.TrimSpace(line)
+	line = strings.TrimPrefix(line, "|")
+	line = strings.TrimSuffix(line, "|")
+	cells := strings.Split(line, "|")
+	for i := range cells {
+		cells[i] = strings.TrimSpace(cells[i])
+	}
+	return cells
+}
+
+// ParseUpdateType parses the "Update" column of Renovate's markdown PR
+// table(s). The column is located by its header, since Renovate omits the
+// "Type" column for some managers (argocd, helm-values). In grouped PRs
+// containing multiple rows, "major" takes precedence over "minor", which
+// takes precedence over "patch"/"digest".
 func ParseUpdateType(body string) string {
 	rank := map[string]int{
 		"major":  4,
@@ -80,8 +98,32 @@ func ParseUpdateType(body string) string {
 	}
 	best := ""
 	bestRank := 0
-	for _, m := range updateTableRowRe.FindAllStringSubmatch(body, -1) {
-		val := strings.ToLower(strings.TrimSpace(m[1]))
+	updateCol := -1
+	lines := strings.Split(body, "\n")
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "|") {
+			updateCol = -1
+			continue
+		}
+		// Header row: followed by a |---| separator.
+		if i+1 < len(lines) && tableSeparatorRe.MatchString(strings.TrimSpace(lines[i+1])) {
+			updateCol = -1
+			for j, c := range splitTableRow(line) {
+				if strings.EqualFold(c, "update") {
+					updateCol = j
+				}
+			}
+			continue
+		}
+		if updateCol < 0 || tableSeparatorRe.MatchString(line) {
+			continue
+		}
+		cells := splitTableRow(line)
+		if updateCol >= len(cells) {
+			continue
+		}
+		val := strings.ToLower(strings.Trim(cells[updateCol], "`* "))
 		if r := rank[val]; r > bestRank {
 			bestRank = r
 			best = val
@@ -92,7 +134,7 @@ func ParseUpdateType(body string) string {
 
 // IsSoakPR returns true when a Renovate PR requires the 3-day soak check.
 func IsSoakPR(pr gitea.PullRequest) bool {
-	if strings.Contains(pr.Body, SoakContext) || strings.Contains(strings.ToLower(pr.Body), "soak") {
+	if strings.Contains(pr.Body, SoakContext) {
 		return true
 	}
 	for _, l := range pr.Labels {
@@ -140,6 +182,23 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 		flagLabelID = id
 		return id, nil
 	}
+	recordErr := func(format string, args ...any) {
+		res.Errors = append(res.Errors, fmt.Sprintf(format, args...))
+	}
+	if !cfg.SoakOnly {
+		// Renovate only applies labels that already exist in Gitea, so the
+		// hold labels must be created before its packageRules can use them.
+		holdNames := make([]string, 0, len(defaultHoldLabels))
+		for l := range defaultHoldLabels {
+			holdNames = append(holdNames, l)
+		}
+		sort.Strings(holdNames)
+		for _, l := range holdNames {
+			if _, err := gc.EnsureLabel(ctx, cfg.Repo, l, "#dc2626", "Booty PR gate: hold for manual review"); err != nil {
+				recordErr("ensuring label %s: %v", l, err)
+			}
+		}
+	}
 
 	for _, pr := range prs {
 		labelSet := make(map[string]bool, len(pr.Labels))
@@ -171,13 +230,13 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 			if ageDays >= SoakDays {
 				desc := fmt.Sprintf("Soak complete (%.1fd >= %dd)", ageDays, SoakDays)
 				if err := gc.PostCommitStatus(ctx, cfg.Repo, pr.Head.SHA, "success", SoakContext, desc); err != nil {
-					return res, fmt.Errorf("posting soak success on PR #%d: %w", pr.Number, err)
+					recordErr("posting soak success on PR #%d: %v", pr.Number, err)
 				}
 				res.SoakReady = append(res.SoakReady, pr.Number)
 			} else {
 				desc := fmt.Sprintf("Soaking (%.1fd / %dd)", ageDays, SoakDays)
 				if err := gc.PostCommitStatus(ctx, cfg.Repo, pr.Head.SHA, "pending", SoakContext, desc); err != nil {
-					return res, fmt.Errorf("posting soak pending on PR #%d: %w", pr.Number, err)
+					recordErr("posting soak pending on PR #%d: %v", pr.Number, err)
 				}
 				res.SoakPending = append(res.SoakPending, pr.Number)
 				if !cfg.SoakOnly && prAgeDays >= SoakRestartingAfterDay {
@@ -213,10 +272,26 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 		sort.Strings(reasons)
 
 		prAgeDays := now.Sub(createdAt).Hours() / 24.0
+		if pr.Head.SHA != "" {
+			state, desc := "success", "No hold reasons"
+			if len(reasons) > 0 {
+				state, desc = "failure", "Held for manual review: "+strings.Join(reasons, ", ")
+			}
+			if err := gc.PostCommitStatus(ctx, cfg.Repo, pr.Head.SHA, state, HoldContext, desc); err != nil {
+				recordErr("posting hold status on PR #%d: %v", pr.Number, err)
+			}
+		}
 		if len(reasons) > 0 {
 			if !labelSet[FlagLabel] {
-				if id, err := ensureFlagLabelID(); err == nil {
-					_ = gc.AddLabels(ctx, cfg.Repo, pr.Number, []int64{id})
+				// Label first: it is the dedupe marker, so only comment and
+				// alert once it is applied (otherwise every run re-comments).
+				id, err := ensureFlagLabelID()
+				if err == nil {
+					err = gc.AddLabels(ctx, cfg.Repo, pr.Number, []int64{id})
+				}
+				if err != nil {
+					recordErr("labelling held PR #%d: %v", pr.Number, err)
+					continue
 				}
 				comment := fmt.Sprintf(
 					"### PR Gate: Manual Review Required\n\nHeld due to: `%s`.\n\nReview changes and merge manually when ready.",

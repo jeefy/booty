@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/jeefy/booty/pkg/gitea"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,10 +67,11 @@ func TestPRGateSoakAndHoldFlagging(t *testing.T) {
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/statuses/"):
 			sha := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 			var req struct {
-				State string `json:"state"`
+				State   string `json:"state"`
+				Context string `json:"context"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			statuses[sha] = req.State
+			statuses[sha+"|"+req.Context] = req.State
 			w.WriteHeader(http.StatusCreated)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/homelab/homelab/labels":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 9, "name": FlagLabel}})
@@ -103,11 +105,20 @@ func TestPRGateSoakAndHoldFlagging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunPRGate: %v", err)
 	}
-	if statuses["sha-soak-ready"] != "success" {
-		t.Fatalf("soak ready status = %q, want success", statuses["sha-soak-ready"])
+	if got := statuses["sha-soak-ready|"+SoakContext]; got != "success" {
+		t.Fatalf("soak ready status = %q, want success", got)
 	}
-	if statuses["sha-soak-pending"] != "pending" {
-		t.Fatalf("soak pending status = %q, want pending", statuses["sha-soak-pending"])
+	if got := statuses["sha-soak-pending|"+SoakContext]; got != "pending" {
+		t.Fatalf("soak pending status = %q, want pending", got)
+	}
+	if got := statuses["sha-major|"+HoldContext]; got != "failure" {
+		t.Fatalf("held PR hold status = %q, want failure", got)
+	}
+	if got := statuses["sha-stalled|"+HoldContext]; got != "success" {
+		t.Fatalf("patch PR hold status = %q, want success", got)
+	}
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
 	}
 	if len(res.Flagged) != 1 || res.Flagged[0] != 1 {
 		t.Fatalf("Flagged = %v, want [1]", res.Flagged)
@@ -381,5 +392,26 @@ func TestPRGateSoakUsesHeadCommitTimestampNotPRUpdatedAt(t *testing.T) {
 	}
 	if postedState != "success" || len(res.SoakReady) != 1 {
 		t.Fatalf("expected soak success based on 4d-old head commit despite recent comment, got state=%q ready=%v", postedState, res.SoakReady)
+	}
+}
+
+func TestParseUpdateTypeByHeader(t *testing.T) {
+	cases := map[string]string{
+		"| Package | Update | Change |\n|---|---|---|\n| argo-cd | major | `5.0` -> `6.0` |":                          "major",
+		"| Package | Type | Update | Change |\n|---|---|---|---|\n| a | helm | minor | x |\n| b | helm | major | y |": "major",
+		"| Package | Type | Update |\n|---|---|---|\n| a | major | patch |":                                           "patch",
+		"no table here, but major":                        "",
+		"| A | B | C |\n|---|---|---|\n| x | y | major |": "",
+	}
+	for body, want := range cases {
+		if got := ParseUpdateType(body); got != want {
+			t.Errorf("ParseUpdateType(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestIsSoakPRIgnoresIncidentalWord(t *testing.T) {
+	if IsSoakPR(gitea.PullRequest{Body: "this release soaks up less memory"}) {
+		t.Fatal("incidental 'soak' must not trigger soak gating")
 	}
 }
