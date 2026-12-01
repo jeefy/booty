@@ -535,11 +535,11 @@ server:
   replicas: 1
 controller:
   replicas: 1
-repoServer:
+%srepoServer:
   replicas: 1
 applicationSet:
   replicas: 1
-`, st.ServiceHost("argocd"))
+`, st.ServiceHost("argocd"), argoMetricsValues(st))
 }
 
 func renderGiteaValues(st State) string {
@@ -918,6 +918,13 @@ alertmanager:
       - name: "null"
 prometheus:
   prometheusSpec:
+    # Select rules/monitors from every release, not just ones labelled
+    # release=monitoring: Booty's PrometheusRules and the Argo CD
+    # ServiceMonitors carry no such label.
+    ruleSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
     retention: 15d
     storageSpec:
       volumeClaimTemplate:
@@ -1040,4 +1047,14 @@ func withCascadeDelete(app string) []byte {
 		return []byte(app)
 	}
 	return []byte(strings.Replace(app, anchor, anchor+"  finalizers:\n    - "+cascadeFinalizer+"\n", 1))
+}
+
+// argoMetricsValues enables Argo CD controller metrics + ServiceMonitor in
+// prometheus mode so the gitops rule pack has data (the CRD only exists
+// there).
+func argoMetricsValues(st State) string {
+	if st.Monitoring != MonitoringPrometheus {
+		return ""
+	}
+	return "  metrics:\n    enabled: true\n    serviceMonitor:\n      enabled: true\n"
 }
