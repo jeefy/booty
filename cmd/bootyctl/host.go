@@ -177,16 +177,31 @@ func newUpCmd() *cobra.Command {
 
 			// 1. Initialize persisted platform state (refuses if already fleet).
 			platformDir := filepath.Join(dataDir, config.PlatformDir)
+			_, statErr := os.Stat(filepath.Join(platformDir, platform.StateFileName))
+			fresh := errors.Is(statErr, os.ErrNotExist)
 			pm, err := platform.Open(platformDir, platform.ModeSolo, endpoint)
 			if err != nil {
 				return fmt.Errorf("platform state: %w", err)
 			}
+			// On re-runs only explicitly passed flags override persisted
+			// settings; defaults must not clobber earlier choices.
+			apply := func(flag string) bool { return fresh || cmd.Flags().Changed(flag) }
 			st := pm.State()
-			st.ControlPlaneEndpoint = endpoint
-			st.Monitoring = platform.MonitoringProfile(monitoring)
-			st.Networking.Exposure = platform.ExposureMode(exposure)
-			st.Networking.Domain = domain
-			st.Networking.MetalLBPool = metallbPool
+			if apply("endpoint") {
+				st.ControlPlaneEndpoint = endpoint
+			}
+			if apply("monitoring") {
+				st.Monitoring = platform.MonitoringProfile(monitoring)
+			}
+			if apply("exposure") {
+				st.Networking.Exposure = platform.ExposureMode(exposure)
+			}
+			if apply("domain") {
+				st.Networking.Domain = domain
+			}
+			if apply("metallb-pool") {
+				st.Networking.MetalLBPool = metallbPool
+			}
 			if err := pm.Save(st); err != nil {
 				return err
 			}

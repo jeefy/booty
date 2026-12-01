@@ -66,6 +66,9 @@ const (
 // Sentinel errors returned by mode transitions and enrollment guards.
 var (
 	ErrDowngradeUnsupported = errors.New("fleet mode cannot be downgraded to solo mode")
+	// ErrFleetRequiresPromotion is returned when fleet mode is requested on a
+	// data dir that was never promoted (fleet needs an endpoint and tokens).
+	ErrFleetRequiresPromotion = errors.New("fleet mode requires promoting an existing solo platform (bootyctl fleet promote)")
 	ErrAlreadyFleet         = errors.New("cluster is already in fleet mode")
 	ErrPlatformDisabled     = errors.New("platform mode is off; initialize solo or fleet mode first")
 	ErrNotFleetMode         = errors.New("cluster is in solo mode; promote to fleet mode first")
@@ -513,8 +516,11 @@ type Manager struct {
 }
 
 // Open loads platform state from dir, initializing it with defaults when absent.
-// If state.json already records fleet mode, passing defaultMode == solo is
-// refused with ErrDowngradeUnsupported.
+// Persisted state is authoritative: a promoted (fleet) platform stays fleet
+// even when the process is started with --platform=solo, since promotion is
+// recorded in state.json rather than in the service env file. defaultMode only
+// seeds fresh state and enables an "off" state; a fresh fleet state is refused
+// with ErrFleetRequiresPromotion.
 func Open(dir string, defaultMode Mode, defaultEndpoint string) (*Manager, error) {
 	if err := ValidateMode(string(defaultMode)); err != nil {
 		return nil, err
@@ -531,8 +537,8 @@ func Open(dir string, defaultMode Mode, defaultEndpoint string) (*Manager, error
 		if err := json.Unmarshal(data, &loaded); err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", statePath, err)
 		}
-		if loaded.Mode == ModeFleet && defaultMode == ModeSolo {
-			return nil, ErrDowngradeUnsupported
+		if loaded.Mode == ModeOff && defaultMode == ModeFleet {
+			return nil, ErrFleetRequiresPromotion
 		}
 		if loaded.Mode == ModeOff && defaultMode != ModeOff {
 			loaded.Mode = defaultMode
@@ -544,6 +550,8 @@ func Open(dir string, defaultMode Mode, defaultEndpoint string) (*Manager, error
 		m.state = loaded
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("reading %s: %w", statePath, err)
+	} else if defaultMode == ModeFleet {
+		return nil, ErrFleetRequiresPromotion
 	} else if defaultMode != ModeOff {
 		if err := m.saveStateLocked(); err != nil {
 			return nil, err

@@ -68,9 +68,10 @@ func TestSoloToFleetRatchet(t *testing.T) {
 		t.Fatalf("Save fleet->solo = %v, want ErrDowngradeUnsupported", err)
 	}
 
-	// Re-opening persisted fleet state with --platform=solo is refused.
-	if _, err := Open(dir, ModeSolo, "192.168.50.10"); !errors.Is(err, ErrDowngradeUnsupported) {
-		t.Fatalf("Open fleet dir as solo = %v, want ErrDowngradeUnsupported", err)
+	// Re-opening persisted fleet state with --platform=solo (the env file
+	// written by `bootyctl up`) keeps fleet mode instead of crash-looping.
+	if mSolo, err := Open(dir, ModeSolo, "192.168.50.10"); err != nil || mSolo.Mode() != ModeFleet {
+		t.Fatalf("Open fleet dir as solo = (%v, %v), want fleet manager", mSolo, err)
 	}
 
 	// Re-opening persisted fleet state with ModeFleet succeeds and retains token.
@@ -95,11 +96,14 @@ func TestSoloToFleetRatchet(t *testing.T) {
 func TestEnrollmentTokenExpiryAndRevoke(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	m, err := Open(dir, ModeFleet, "192.168.50.10")
+	m, err := Open(dir, ModeSolo, "192.168.50.10")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.nowFunc = func() time.Time { return now }
+	if _, err := m.Promote(PromoteRequest{Confirm: true}); err != nil {
+		t.Fatal(err)
+	}
 
 	tok, _, err := m.MintEnrollmentToken(time.Hour, "worker-1")
 	if err != nil {
@@ -157,5 +161,11 @@ func TestHostUnitsAndLocalPathManifest(t *testing.T) {
 	}
 	if len(api.Applied["/apis/apps/v1/namespaces/local-path-storage/deployments/local-path-provisioner"]) != 1 {
 		t.Fatalf("local-path-provisioner Deployment not applied: %v", api.Applied)
+	}
+}
+
+func TestOpenFreshFleetRequiresPromotion(t *testing.T) {
+	if _, err := Open(t.TempDir(), ModeFleet, "10.0.0.1"); !errors.Is(err, ErrFleetRequiresPromotion) {
+		t.Fatalf("Open fresh dir as fleet = %v, want ErrFleetRequiresPromotion", err)
 	}
 }
