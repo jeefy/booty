@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -47,9 +48,13 @@ type Monitor struct {
 	Now          func() time.Time
 
 	activeAlerts map[string]alerts.Alert // fingerprint -> alert
-	silences     map[string]Silence
-	appLatest    map[string]renovate.AppHealthSnapshot
-	appHistory   map[string][]renovate.AppHealthSample
+	// notified holds fingerprints whose firing notification was delivered;
+	// others are retried every evaluation (failed sends, or alerts first
+	// seen while silenced once the silence ends).
+	notified   map[string]bool
+	silences   map[string]Silence
+	appLatest  map[string]renovate.AppHealthSnapshot
+	appHistory map[string][]renovate.AppHealthSample
 }
 
 // New creates a lightweight Monitor backed by pm and am.
@@ -61,6 +66,7 @@ func New(pm *platform.Manager, am *alerts.Manager, k8sProvider func() *k8s.Clien
 		PollInterval: DefaultPollInterval,
 		Now:          time.Now,
 		activeAlerts: map[string]alerts.Alert{},
+		notified:     map[string]bool{},
 		silences:     map[string]Silence{},
 		appLatest:    map[string]renovate.AppHealthSnapshot{},
 		appHistory:   map[string][]renovate.AppHealthSample{},
@@ -348,7 +354,7 @@ func (m *Monitor) EvaluateOnce(ctx context.Context) {
 			a.StartsAt = prev.StartsAt
 		}
 		m.activeAlerts[fp] = a
-		if !existed && !a.Silenced {
+		if !a.Silenced && !m.notified[fp] {
 			toNotify = append(toNotify, a)
 		}
 	}
@@ -364,7 +370,9 @@ func (m *Monitor) EvaluateOnce(ctx context.Context) {
 		}
 		if _, stillFiring := candidate[fp]; !stillFiring {
 			delete(m.activeAlerts, fp)
-			if !m.isSilencedLocked(prev) {
+			wasNotified := m.notified[fp]
+			delete(m.notified, fp)
+			if wasNotified {
 				resolved := prev
 				resolved.State = "resolved"
 				toNotify = append(toNotify, resolved)
@@ -375,7 +383,22 @@ func (m *Monitor) EvaluateOnce(ctx context.Context) {
 
 	if m.Alerts != nil {
 		for _, a := range toNotify {
-			_, _ = m.Alerts.Notify(evalCtx, a)
+			// Own timeout per send: the shared eval context may already be
+			// spent by slow Kubernetes list calls.
+			nctx, ncancel := context.WithTimeout(ctx, 10*time.Second)
+			_, errs := m.Alerts.Notify(nctx, a)
+			ncancel()
+			if len(errs) > 0 {
+				slog.Warn("alert notification failed; will retry", "alert", a.Name, "errors", errs)
+				continue
+			}
+			if a.State != "resolved" {
+				m.mu.Lock()
+				if _, still := m.activeAlerts[a.Fingerprint]; still {
+					m.notified[a.Fingerprint] = true
+				}
+				m.mu.Unlock()
+			}
 		}
 	}
 }
