@@ -3,8 +3,43 @@ package platform
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 )
+
+var (
+	repoSegmentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	// imageRefRe accepts registry/path[:tag][@digest] with no whitespace or
+	// YAML-significant characters.
+	imageRefRe = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
+)
+
+// ValidateRepo checks that repo is "owner/name" with safe path segments.
+func ValidateRepo(repo string) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !repoSegmentRe.MatchString(owner) || !repoSegmentRe.MatchString(name) || strings.HasSuffix(name, ".git") {
+		return fmt.Errorf("invalid repo %q (expected owner/name using [A-Za-z0-9._-])", repo)
+	}
+	return nil
+}
+
+// ValidateImageRef checks that ref is a plain OCI image reference.
+func ValidateImageRef(ref string) error {
+	if ref == "" || len(ref) > 512 || !imageRefRe.MatchString(ref) {
+		return fmt.Errorf("invalid container image reference %q", ref)
+	}
+	return nil
+}
+
+// ValidateHTTPURL checks that u is an absolute http(s) URL without whitespace.
+func ValidateHTTPURL(u string) error {
+	parsed, err := url.Parse(u)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || strings.ContainsAny(u, " \t\r\n\"'") {
+		return fmt.Errorf("invalid http(s) URL %q", u)
+	}
+	return nil
+}
 
 // Pinned platform Helm chart versions and images seeded into homelab/homelab.
 const (
@@ -68,6 +103,18 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 	if opts.BootyURL == "" {
 		ep := nonEmptyOr(opts.State.ControlPlaneEndpoint, "127.0.0.1")
 		opts.BootyURL = fmt.Sprintf("http://%s:8080", ep)
+	}
+	if err := ValidateRepo(opts.Repo); err != nil {
+		return nil, err
+	}
+	if err := ValidateImageRef(opts.BootyImage); err != nil {
+		return nil, err
+	}
+	if err := ValidateHTTPURL(opts.BootyURL); err != nil {
+		return nil, fmt.Errorf("booty URL: %w", err)
+	}
+	if err := ValidateHTTPURL(opts.GiteaInternal); err != nil {
+		return nil, fmt.Errorf("gitea internal URL: %w", err)
 	}
 	repoURL := strings.TrimRight(opts.GiteaInternal, "/") + "/" + opts.Repo + ".git"
 
@@ -216,7 +263,6 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 			"matchPackageNames":          []string{"/^[^/]*[.:][^/]*\\//", "!/^docker\\.io\\//"},
 			"matchUpdateTypes":           []string{"major", "minor", "patch"},
 			"minimumReleaseAgeBehaviour": "timestamp-optional",
-			"ignoreTests":                false,
 			"rebaseWhen":                 "conflicted",
 			"prBodyNotes": []string{
 				"No release timestamp on this registry: the 3-day soak runs from this branch's last commit, and the `pr-gate/soak` status turns green when it is over.",
@@ -285,8 +331,9 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		"automergeType":            "pr",
 		"automergeStrategy":        "squash",
 		"platformAutomerge":        false,
-		"ignoreTests":              true,
-		"automergeSchedule":        []string{"after 7am and before 3pm every weekday"},
+		// Statuses gate automerge: pr-gate/hold (every PR) and pr-gate/soak.
+		"ignoreTests":       false,
+		"automergeSchedule": []string{"after 7am and before 3pm every weekday"},
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

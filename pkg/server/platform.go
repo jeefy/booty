@@ -101,7 +101,7 @@ func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Req
 	if err := platform.SyncConfigToGitOps(r.Context(), platform.BootstrapConfig{
 		Manager:          s.platformManager,
 		GiteaExternalURL: serverGiteaURL(),
-		BootyURL:         bootyBaseURL(r),
+		BootyURL:         persistedBootyURL(),
 	}, "chore(booty): promote platform from solo to fleet"); err != nil {
 		slog.Warn("GitOps sync after fleet promotion failed", "error", err)
 	}
@@ -175,6 +175,20 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
+	req.Repo = strings.TrimSpace(req.Repo)
+	req.BootyImage = strings.TrimSpace(req.BootyImage)
+	if req.Repo != "" {
+		if err := platform.ValidateRepo(req.Repo); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if req.BootyImage != "" {
+		if err := platform.ValidateImageRef(req.BootyImage); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	client, err := s.k8sClient()
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -186,7 +200,7 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		GiteaExternalURL: serverGiteaURL(),
 		GiteaInternalURL: platform.DefaultGiteaInternalURL,
 		Repo:             req.Repo,
-		BootyURL:         bootyBaseURL(r),
+		BootyURL:         persistedBootyURL(),
 		BootyImage:       req.BootyImage,
 		ArgoCDInstallURL: strings.TrimSpace(os.Getenv("BOOTY_ARGOCD_INSTALL_URL")),
 	}
@@ -485,7 +499,7 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 	if err := platform.SyncConfigToGitOps(r.Context(), platform.BootstrapConfig{
 		Manager:          s.platformManager,
 		GiteaExternalURL: serverGiteaURL(),
-		BootyURL:         bootyBaseURL(r),
+		BootyURL:         persistedBootyURL(),
 	}, "chore(booty): update platform settings"); err != nil {
 		slog.Warn("GitOps sync after platform config update failed", "error", err)
 	}
@@ -860,6 +874,17 @@ func isSafeHostHeader(hostport string) bool {
 		return true
 	}
 	return platform.ValidateDomain(host) == nil
+}
+
+// persistedBootyURL returns the Booty URL that is safe to commit into the
+// GitOps repo. It never derives from the request Host header (which any client
+// controls); when --serverIP is unset it returns "" so the renderer falls back
+// to the persisted control-plane endpoint.
+func persistedBootyURL() string {
+	if hp := strings.TrimSpace(config.ServerHostPort()); hp != "" && !strings.HasPrefix(hp, ":") {
+		return "http://" + hp
+	}
+	return ""
 }
 
 func bootyBaseURL(r *http.Request) string {

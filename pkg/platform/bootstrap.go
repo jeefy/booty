@@ -100,10 +100,15 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		cfg.PollInterval = 2 * time.Second
 	}
 
-	org, repoName, ok := strings.Cut(cfg.Repo, "/")
-	if !ok || org == "" || repoName == "" {
-		return fmt.Errorf("bootstrap: invalid repo %q (expected owner/name)", cfg.Repo)
+	if err := ValidateRepo(cfg.Repo); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
 	}
+	if cfg.BootyImage != "" {
+		if err := ValidateImageRef(cfg.BootyImage); err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		}
+	}
+	org, repoName, _ := strings.Cut(cfg.Repo, "/")
 
 	stepNames := []string{
 		"cluster-ready",
