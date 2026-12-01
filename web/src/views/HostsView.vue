@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { apiPost, getBootyData, getInfo, getPowerStatus, errorMessage } from '@/api'
+import { apiGet, apiPost, getBootyData, getInfo, getPowerStatus, errorMessage } from '@/api'
+import type { FleetTokenResponse, PlatformMode, PlatformStatusResponse } from '@/types/platform'
 import {
   AUTOPILOT_HOST_LABEL,
   autopilotHostState,
@@ -49,6 +50,47 @@ const busy = reactive<Record<string, boolean>>({})
 const confirmingDelete = reactive<Record<string, boolean>>({})
 const confirmingPower = reactive<Record<string, boolean>>({})
 const powerCapabilities = ref<PowerCapabilities | null>(null)
+const platformMode = ref<PlatformMode | ''>('')
+const tokenBusy = ref(false)
+const tokenError = ref('')
+const mintedToken = ref<FleetTokenResponse | null>(null)
+const joinCopied = ref(false)
+
+async function loadPlatformMode() {
+  try {
+    const res = await apiGet<PlatformStatusResponse>('/platform/status')
+    platformMode.value = res.state?.mode ?? ''
+  } catch {
+    platformMode.value = ''
+  }
+}
+
+async function mintJoinToken() {
+  tokenBusy.value = true
+  tokenError.value = ''
+  joinCopied.value = false
+  try {
+    mintedToken.value = await apiPost<FleetTokenResponse>('/fleet/token', {
+      ttl: '1h',
+      note: 'Web UI'
+    })
+  } catch (err) {
+    tokenError.value = errorMessage(err)
+  } finally {
+    tokenBusy.value = false
+  }
+}
+
+async function copyJoinCommand() {
+  const cmd = mintedToken.value?.joinCommand
+  if (!cmd || !navigator.clipboard) return
+  try {
+    await navigator.clipboard.writeText(cmd)
+    joinCopied.value = true
+  } catch {
+    // ignore clipboard failures in headless environments
+  }
+}
 
 const hosts = computed(() =>
   Object.entries(hostData.value.hosts).sort(([, a], [, b]) =>
@@ -221,6 +263,7 @@ function matchFor(mac: string): HostMatch {
 
 onMounted(() => {
   void load()
+  void loadPlatformMode()
 })
 </script>
 
@@ -242,6 +285,51 @@ onMounted(() => {
     <LoadingState v-if="loading" label="Loading hosts…" />
 
     <template v-else>
+      <div
+        v-if="platformMode === 'fleet'"
+        class="panel mb-3 fade-in"
+        data-testid="fleet-enrollment-panel"
+      >
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h5 class="mb-1">Join a Linux Node to This Fleet</h5>
+            <p class="small text-secondary mb-0">
+              Generate a one-time enrollment token and run the command on any Ubuntu, Debian,
+              Fedora, Arch, Flatcar, or CoreOS host.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            :disabled="tokenBusy"
+            data-testid="mint-token-btn"
+            @click="mintJoinToken"
+          >
+            {{ tokenBusy ? 'Generating…' : 'Generate Join Command' }}
+          </button>
+        </div>
+        <div v-if="tokenError" class="alert alert-danger py-2 small mt-2 mb-0">
+          {{ tokenError }}
+        </div>
+        <div v-if="mintedToken" class="mt-3 p-2 bg-body-tertiary rounded border">
+          <div class="d-flex justify-content-between align-items-center gap-2">
+            <code class="small text-break" data-testid="join-command">{{
+              mintedToken.joinCommand
+            }}</code>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-secondary text-nowrap"
+              @click="copyJoinCommand"
+            >
+              {{ joinCopied ? 'Copied' : 'Copy' }}
+            </button>
+          </div>
+          <div class="small text-secondary mt-1">
+            Expires at {{ mintedToken.expiresAt }} (single-use)
+          </div>
+        </div>
+      </div>
+
       <div class="section-title">Registered</div>
       <div class="panel table-panel fade-in">
         <table v-if="hosts.length" class="table table-hover align-middle" data-testid="hosts-table">

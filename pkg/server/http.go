@@ -18,11 +18,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeefy/booty/pkg/alerts"
 	"github.com/jeefy/booty/pkg/autopilot"
+	"github.com/jeefy/booty/pkg/catalog"
 	"github.com/jeefy/booty/pkg/cluster"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/monitor"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/power"
 	"github.com/jeefy/booty/pkg/tftp"
 	"github.com/spf13/viper"
@@ -101,6 +105,18 @@ type Options struct {
 	// Power answers GET /power and the power actions; nil serves the
 	// recorded states read-only and refuses actions.
 	Power *power.Tracker
+	// Platform manages the off/solo/fleet mode state machine and fleet
+	// enrollment tokens; nil reads as platform mode off.
+	Platform *platform.Manager
+	// Catalog manages curated presets, Artifact Hub search, custom Helm repos,
+	// and GitOps-backed installed apps.
+	Catalog *catalog.Manager
+	// Alerts manages alert receivers, rule packs, AlertmanagerConfig sync, and
+	// the unified notification bus.
+	Alerts *alerts.Manager
+	// Monitor runs the lightweight built-in cluster health evaluator and 60m
+	// Argo CD application health ring buffer in lite monitoring mode.
+	Monitor *monitor.Monitor
 }
 
 func uiFileSystem(o Options) http.FileSystem {
@@ -119,13 +135,17 @@ func uiFileSystem(o Options) http.FileSystem {
 // globals. NewHandler returns one as its http.Handler.
 type Server struct {
 	// ctx is Options.Context, for work that outlives a request.
-	ctx            context.Context
-	pilot          *autopilot.Autopilot
-	powerTracker   *power.Tracker
-	clusterManager *cluster.Manager
-	joinMinter     *kubeadm.Minter
-	nowFunc        func() time.Time
-	handler        http.Handler
+	ctx             context.Context
+	pilot           *autopilot.Autopilot
+	powerTracker    *power.Tracker
+	clusterManager  *cluster.Manager
+	platformManager *platform.Manager
+	catalogManager  *catalog.Manager
+	alertsManager   *alerts.Manager
+	monitorService  *monitor.Monitor
+	joinMinter      *kubeadm.Minter
+	nowFunc         func() time.Time
+	handler         http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +164,10 @@ func NewHandler(o Options) http.Handler {
 	serverCreated(s)
 	s.setJoinMinter(o.Minter)
 	s.setClusterManager(o.Cluster)
+	s.setPlatformManager(o.Platform)
+	s.catalogManager = o.Catalog
+	s.alertsManager = o.Alerts
+	s.monitorService = o.Monitor
 	s.setAutopilot(o.Autopilot)
 	s.setPowerTracker(o.Power)
 	mux := http.NewServeMux()
@@ -169,6 +193,21 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("/config/template/validate", handleConfigTemplateValidateRequest)
 	mux.HandleFunc("/cluster", s.handleClusterRequest)
 	mux.HandleFunc("/cluster/ready", handleClusterReadyRequest)
+	mux.HandleFunc("/cluster/kubeconfig", s.handleClusterKubeconfigRequest)
+	mux.HandleFunc("/cluster/taint-control-plane", s.handleClusterTaintControlPlaneRequest)
+	mux.HandleFunc("/platform/status", s.handlePlatformStatusRequest)
+	mux.HandleFunc("/platform/promote", s.handlePlatformPromoteRequest)
+	mux.HandleFunc("/platform/mode", s.handlePlatformModeRequest)
+	mux.HandleFunc("/platform/bootstrap", s.handlePlatformBootstrapRequest)
+	mux.HandleFunc("/platform/config", s.handlePlatformConfigRequest)
+	mux.HandleFunc("/apps", s.handleAppsRequest)
+	mux.HandleFunc("/apps/", s.handleAppsSubrouteRequest)
+	mux.HandleFunc("/alerts/", s.handleAlertsRequest)
+	mux.HandleFunc("/monitor/", s.handleMonitorRequest)
+	mux.HandleFunc("/fleet/token", s.handleFleetTokenRequest)
+	mux.HandleFunc("/fleet/enroll", s.handleFleetEnrollRequest)
+	mux.HandleFunc("/fleet/k0s", s.handleFleetK0sRequest)
+	mux.HandleFunc("/fleet/join.sh", s.handleFleetJoinScriptRequest)
 	mux.HandleFunc("/autopilot", s.handleAutopilotRequest)
 	mux.HandleFunc("/autopilot/", s.handleAutopilotRequest)
 	mux.HandleFunc("/power", s.handlePowerRequest)
@@ -284,6 +323,8 @@ func deniedDataPath(p string) bool {
 	case rel == "registry" || strings.HasPrefix(rel, "registry/"):
 		return true
 	case rel == config.ClusterDir || strings.HasPrefix(rel, config.ClusterDir+"/"):
+		return true
+	case rel == config.PlatformDir || strings.HasPrefix(rel, config.PlatformDir+"/"):
 		return true
 	}
 	return false

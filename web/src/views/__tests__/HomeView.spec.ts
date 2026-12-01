@@ -116,6 +116,7 @@ function mountHome(overrides: Handlers = {}) {
     '/booty.json': () => jsonResponse({ hosts: { a: {} }, unknownHosts: {} }),
     '/info': () => jsonResponse(baseInfo),
     '/cluster': () => jsonResponse({ error: 'not found' }, 404),
+    '/platform/status': () => jsonResponse({ error: 'not found' }, 404),
     '/flatcar/pin': (init) => {
       if (init?.method === 'POST') {
         const { version } = requestBody<{ version: string }>(init)
@@ -349,14 +350,14 @@ describe('HomeView', () => {
     const { wrapper, spy } = mountHome()
     await flushPromises()
     const initialCalls = spy.mock.calls.length
-    expect(initialCalls).toBe(4)
+    expect(initialCalls).toBe(5)
 
     await vi.advanceTimersByTimeAsync(30_000)
-    expect(spy.mock.calls.length).toBe(initialCalls + 4)
+    expect(spy.mock.calls.length).toBe(initialCalls + 5)
 
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(spy.mock.calls.length).toBe(initialCalls + 4)
+    expect(spy.mock.calls.length).toBe(initialCalls + 5)
   })
 
   it('shares the first load with a visibility refresh instead of starting a second one', async () => {
@@ -810,5 +811,175 @@ describe('HomeView', () => {
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="fleet-no-agent"]').exists()).toBe(false)
+  })
+
+  it('requires explicit irreversibility confirmation before promoting solo mode to fleet', async () => {
+    let promoteBody: Record<string, unknown> | null = null
+    let mode: 'solo' | 'fleet' = 'solo'
+    const { wrapper } = mountHome({
+      '/platform/status': () =>
+        jsonResponse({
+          state: {
+            mode,
+            clusterName: 'homelab',
+            controlPlaneEndpoint: '',
+            networking: {
+              exposure: 'simple',
+              domain: 'homelab.local',
+              tls: 'local-ca'
+            },
+            monitoring: 'lite',
+            giteaDB: 'sqlite',
+            bootstrap: { phase: 'ready' }
+          },
+          canPromote: mode === 'solo',
+          canDowngrade: false,
+          k0sCached: true,
+          k0sVersion: 'v1.31.4+k0s.0',
+          bootyURL: 'http://192.168.1.50:8080'
+        }),
+      '/platform/promote': (init) => {
+        promoteBody = requestBody<Record<string, unknown>>(init)
+        mode = 'fleet'
+        return jsonResponse({ state: { mode: 'fleet' } })
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="platform-mode-badge"]').text()).toContain('solo')
+    await wrapper.find('[data-testid="promote-fleet-btn"]').trigger('click')
+
+    const modal = wrapper.find('[data-testid="promote-warning-modal"]')
+    expect(modal.exists()).toBe(true)
+    expect(modal.text()).toContain('one-way')
+
+    const confirmBtn = wrapper.find('[data-testid="promote-confirm-btn"]')
+    expect((confirmBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    await wrapper.find('[data-testid="promote-endpoint-input"]').setValue('192.168.1.50')
+    await wrapper.find('[data-testid="promote-confirm-checkbox"]').setValue(true)
+    expect((confirmBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    await modal.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(promoteBody).toMatchObject({
+      confirm: true,
+      endpoint: '192.168.1.50',
+      monitoring: 'prometheus'
+    })
+    expect(wrapper.find('[data-testid="platform-mode-badge"]').text()).toContain('fleet')
+  })
+
+  it('renders platform addons and posts updates for kured and Velero backups', async () => {
+    const configBodies: Array<Record<string, unknown>> = []
+    const addons = {
+      initialized: true,
+      backups: {
+        enabled: false,
+        provider: 's3',
+        bucket: '',
+        region: 'us-east-1',
+        dailySchedule: '0 2 * * *',
+        hasCredentials: false
+      },
+      kured: {
+        enabled: true,
+        startTime: '08:00',
+        endTime: '17:00',
+        timeZone: 'UTC',
+        uncordonSafetyNet: true
+      },
+      descheduler: {
+        enabled: true,
+        schedule: '*/10 * * * *',
+        lowNodePodThreshold: 40,
+        targetPodThreshold: 65
+      },
+      spegel: {
+        enabled: true,
+        mirroredRegistries: ['https://docker.io', 'https://ghcr.io']
+      },
+      dns: {
+        corednsEnabled: true,
+        adguardEnabled: true,
+        adguardReplicas: 1,
+        upstreams: ['1.1.1.1', '9.9.9.9']
+      }
+    }
+
+    const { wrapper } = mountHome({
+      '/platform/status': () =>
+        jsonResponse({
+          state: {
+            mode: 'solo',
+            clusterName: 'homelab',
+            controlPlaneEndpoint: '192.168.1.50',
+            networking: { exposure: 'simple', tls: 'local-ca' },
+            monitoring: 'lite',
+            giteaDB: 'sqlite',
+            addons,
+            bootstrap: { phase: 'ready' }
+          },
+          canPromote: true,
+          canDowngrade: false,
+          k0sCached: true,
+          k0sVersion: 'v1.31.4+k0s.0',
+          bootyURL: 'http://192.168.1.50:8080'
+        }),
+      '/platform/config': (init) => {
+        const body = requestBody<Record<string, unknown>>(init)
+        configBodies.push(body)
+        const patch = (body.addons ?? {}) as Record<string, Record<string, unknown>>
+        if (patch.kured && typeof patch.kured.enabled === 'boolean') {
+          addons.kured.enabled = patch.kured.enabled
+        }
+        if (patch.backups) {
+          if (typeof patch.backups.enabled === 'boolean')
+            addons.backups.enabled = patch.backups.enabled
+          if (typeof patch.backups.bucket === 'string') addons.backups.bucket = patch.backups.bucket
+          if (patch.backups.accessKey && patch.backups.secretKey)
+            addons.backups.hasCredentials = true
+        }
+        return jsonResponse({ ok: true })
+      }
+    })
+    await flushPromises()
+
+    const card = wrapper.find('[data-testid="platform-addons-card"]')
+    expect(card.exists()).toBe(true)
+    expect(card.find('[data-testid="addon-backups"]').text()).toContain('Backups (Velero)')
+    expect(card.find('[data-testid="addon-kured"]').text()).toContain('enabled')
+    expect(card.find('[data-testid="addon-descheduler"]').text()).toContain('enabled')
+    expect(card.find('[data-testid="addon-spegel"]').text()).toContain('2 registries')
+    expect(card.find('[data-testid="addon-dns"]').text()).toContain('CoreDNS on · AdGuard on')
+
+    // Toggle Kured off.
+    await card.find('[data-testid="toggle-kured-btn"]').trigger('click')
+    await flushPromises()
+    expect(configBodies[0]).toEqual({ addons: { kured: { enabled: false } } })
+    expect(card.find('[data-testid="addon-kured"]').text()).toContain('disabled')
+
+    // Configure Velero backups with write-only credentials.
+    await card.find('[data-testid="configure-backups-btn"]').trigger('click')
+    await card.find('[data-testid="backups-enabled-checkbox"]').setValue(true)
+    await card.find('[data-testid="backups-bucket-input"]').setValue('homelab-backups')
+    await card.find('[data-testid="backups-access-key-input"]').setValue('AKIA_TEST')
+    await card.find('[data-testid="backups-secret-key-input"]').setValue('SUPER_SECRET')
+    await card.find('[data-testid="backups-form"]').trigger('submit')
+    await flushPromises()
+
+    expect(configBodies[1]).toMatchObject({
+      addons: {
+        backups: {
+          enabled: true,
+          provider: 's3',
+          bucket: 'homelab-backups',
+          accessKey: 'AKIA_TEST',
+          secretKey: 'SUPER_SECRET'
+        }
+      }
+    })
+    expect(card.find('[data-testid="addon-backups"]').text()).toContain('stored in K8s Secret')
   })
 })

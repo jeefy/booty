@@ -10,20 +10,27 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
 	booty "github.com/jeefy/booty"
+	"github.com/jeefy/booty/pkg/alerts"
 	"github.com/jeefy/booty/pkg/autopilot"
+	"github.com/jeefy/booty/pkg/catalog"
 	"github.com/jeefy/booty/pkg/cluster"
 	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/cluster/k8s"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/dhcp"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/ignition"
 	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/monitor"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/power"
 	"github.com/jeefy/booty/pkg/profile"
 	"github.com/jeefy/booty/pkg/server"
@@ -127,6 +134,7 @@ func init() {
 	flags.String(config.AutopilotImage, "", "Image of the reboot Pods (must be Booty's own, it runs 'booty node-reboot'); defaults to the BOOTY_IMAGE environment variable, and the API actuator refuses to run without one")
 	flags.Duration(config.AutopilotDrainTO, config.DefaultAutopilotDrainTimeout, "How long the API actuator keeps retrying evictions refused by a PodDisruptionBudget before it gives up on draining a node")
 	flags.String(config.RebootSSHKey, "", "Private key for the SSH actuator (as core with sudo on every OS; host keys pinned on first use in --dataDir/autopilot/known_hosts); reboots go through kured when it runs in the cluster, else this key, else the Kubernetes API; empty disables it")
+	flags.String(config.Platform, config.PlatformOff, "Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; starting persisted fleet state with --platform=solo is refused")
 
 	for _, name := range []string{config.OCIGC, config.OCIGCEmpty} {
 		if err := flags.MarkDeprecated(name, "the OCI image cache was removed; the flag does nothing and goes away in the next release"); err != nil {
@@ -197,6 +205,7 @@ type startupSettings struct {
 	builtin   ignition.Features
 	cluster   cluster.Settings
 	autopilot autopilot.Settings
+	platform  platform.Mode
 }
 
 // validateFlags checks every flag that can be checked without touching the
@@ -255,6 +264,10 @@ func validateFlags() (startupSettings, error) {
 	if err := s.autopilot.Validate(); err != nil {
 		return s, err
 	}
+	if err := platform.ValidateMode(viper.GetString(config.Platform)); err != nil {
+		return s, fmt.Errorf("--%s: %w", config.Platform, err)
+	}
+	s.platform = platform.Mode(viper.GetString(config.Platform))
 	return s, nil
 }
 
@@ -302,6 +315,10 @@ func logStartupSettings(s startupSettings) {
 // subsystems is everything the servers and background loops share.
 type subsystems struct {
 	cluster   *cluster.Manager
+	platform  *platform.Manager
+	catalog   *catalog.Manager
+	alerts    *alerts.Manager
+	monitor   *monitor.Monitor
 	minter    *kubeadm.Minter
 	pilot     *autopilot.Autopilot
 	tracker   *power.Tracker
@@ -339,6 +356,17 @@ func buildSubsystems(s startupSettings) (*subsystems, error) {
 }
 
 func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
+	platformEndpoint := s.cluster.Endpoint
+	if platformEndpoint == "" {
+		platformEndpoint = viper.GetString(config.ServerIP)
+	}
+	platformManager, err := platform.Open(config.PlatformPath(), s.platform, platformEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("platform state: %w", err)
+	}
+	if platformManager.Mode() != platform.ModeOff {
+		slog.Info("Homelab platform mode active", "mode", platformManager.Mode(), "endpoint", platformManager.State().ControlPlaneEndpoint)
+	}
 	clusterManager, err := cluster.New(s.cluster)
 	if err != nil {
 		return nil, err
@@ -376,7 +404,67 @@ func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
 		return nil, fmt.Errorf("embedded boot files: %w", err)
 	}
 	ensureBootFilesInDataDir(bootFiles)
-	return &subsystems{cluster: clusterManager, minter: minter, pilot: pilot, tracker: tracker, bootFiles: bootFiles}, nil
+	catalogManager, err := catalog.Open(config.PlatformPath(), platformManager)
+	if err != nil {
+		return nil, fmt.Errorf("catalog state: %w", err)
+	}
+	if u := os.Getenv("BOOTY_GITEA_URL"); u != "" {
+		catalogManager.GiteaURL = u
+	} else {
+		catalogManager.GiteaURL = platform.DefaultGiteaHostURL
+	}
+	alertsManager, err := alerts.Open(config.PlatformPath(), platformManager)
+	if err != nil {
+		return nil, fmt.Errorf("alerts state: %w", err)
+	}
+	if u := os.Getenv("BOOTY_GITEA_URL"); u != "" {
+		alertsManager.GiteaURL = u
+	} else {
+		alertsManager.GiteaURL = platform.DefaultGiteaHostURL
+	}
+	if hp := strings.TrimSpace(config.ServerHostPort()); hp != "" && !strings.HasPrefix(hp, ":") {
+		alertsManager.BootyURL = "http://" + hp
+	} else if platformEndpoint != "" {
+		alertsManager.BootyURL = fmt.Sprintf("http://%s:%d", platformEndpoint, viper.GetInt(config.HttpPort))
+	}
+	k8sProvider := func() *k8s.Client {
+		if pilot != nil && pilot.Client != nil {
+			return pilot.Client
+		}
+		if kcPath := viper.GetString(config.Kubeconfig); kcPath != "" {
+			if raw, err := os.ReadFile(kcPath); err == nil {
+				if cfg, err := kubeadm.ParseKubeconfig(raw, filepath.Dir(kcPath)); err == nil {
+					return k8s.FromConfig(cfg)
+				}
+			}
+		}
+		if clusterManager != nil && clusterManager.PKI != nil {
+			ep := platformManager.State().ControlPlaneEndpoint
+			if ep == "" {
+				ep = clusterManager.Settings.Endpoint
+			}
+			if ep != "" {
+				if raw, err := clusterManager.PKI.AdminKubeconfig(ep); err == nil {
+					if cfg, err := kubeadm.ParseKubeconfig(raw, ""); err == nil {
+						return k8s.FromConfig(cfg)
+					}
+				}
+			}
+		}
+		return nil
+	}
+	monitorService := monitor.New(platformManager, alertsManager, k8sProvider)
+	return &subsystems{
+		cluster:   clusterManager,
+		platform:  platformManager,
+		catalog:   catalogManager,
+		alerts:    alertsManager,
+		monitor:   monitorService,
+		minter:    minter,
+		pilot:     pilot,
+		tracker:   tracker,
+		bootFiles: bootFiles,
+	}, nil
 }
 
 // runningServers are the listeners started by startServers; errCh carries
@@ -408,7 +496,20 @@ func startServers(ctx context.Context, subs *subsystems) (*runningServers, error
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, fmt.Errorf("embedded web ui: %w", err)
 	}
-	srv.http, err = server.Start(server.Options{Context: ctx, WebFS: webFS, WebDir: viper.GetString(config.WebDir), BootFiles: subs.bootFiles, Minter: subs.minter, Cluster: subs.cluster, Autopilot: subs.pilot, Power: subs.tracker}, srv.errCh)
+	srv.http, err = server.Start(server.Options{
+		Context:   ctx,
+		WebFS:     webFS,
+		WebDir:    viper.GetString(config.WebDir),
+		BootFiles: subs.bootFiles,
+		Minter:    subs.minter,
+		Cluster:   subs.cluster,
+		Platform:  subs.platform,
+		Catalog:   subs.catalog,
+		Alerts:    subs.alerts,
+		Monitor:   subs.monitor,
+		Autopilot: subs.pilot,
+		Power:     subs.tracker,
+	}, srv.errCh)
 	if err != nil {
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, err
@@ -469,6 +570,9 @@ func startBackground(ctx context.Context, subs *subsystems) *background {
 		bg.goLoop(func() { controller.Run(ctx) })
 	}
 	bg.goLoop(func() { subs.tracker.Run(ctx) })
+	if subs.monitor != nil && subs.platform != nil && subs.platform.Mode() != platform.ModeOff {
+		bg.goLoop(func() { subs.monitor.Run(ctx) })
+	}
 
 	bg.initialChecks.Add(1)
 	go func() {

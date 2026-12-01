@@ -89,15 +89,26 @@ jobs:
           npm run build
 
       - name: Go vet
-        run: go vet . ./cmd/... ./pkg/...
+        run: |
+          go vet . ./cmd/... ./pkg/...
+          go vet -tags=e2e ./e2e
 
       - name: Go test
         run: go test . ./cmd/... ./pkg/... -race -timeout=5m
+
+      - name: Go E2E test
+        run: go test -tags=e2e -v -timeout=5m ./e2e
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
+
+      - name: golangci-lint (e2e)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: --build-tags=e2e ./e2e
 
   build:
     needs: test
@@ -242,3 +253,69 @@ jobs:
         run: |
           COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false --certificate-identity-regexp=".*" --certificate-oidc-issuer-regexp=".*" --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
       # TODO(github.com/slsa-framework/slsa-verifier/issues/92): Add step to verify using slsa-verifier
+
+  # Cross-compile standalone booty + bootyctl binaries and attach them (with
+  # SHA256SUMS.txt) to the GitHub Release for semver tags.
+  release-binaries:
+    needs: [test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build embedded web UI
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Cross-compile booty and bootyctl binaries
+        env:
+          BOOTY_VERSION: ${{ github.ref_name }}
+          BOOTY_TIMESTAMP: ${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
+        run: |
+          mkdir -p dist-release
+          LDFLAGS="-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}"
+
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/booty-linux-${arch}" ./cmd
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/bootyctl-linux-${arch}" ./cmd/bootyctl
+            CGO_ENABLED=0 GOOS=darwin GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/bootyctl-darwin-${arch}" ./cmd/bootyctl
+          done
+
+          (cd dist-release && sha256sum booty-* bootyctl-* > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+
+      - name: Attach release binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-release/* --clobber
+          else
+            PRERELEASE_FLAG=""
+            if [[ "${TAG}" == *-* ]]; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+            gh release create "${TAG}" dist-release/* --title "${TAG}" --generate-notes ${PRERELEASE_FLAG}
+          fi

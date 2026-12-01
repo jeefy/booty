@@ -26,7 +26,7 @@ var Keys = []string{
 	ClusterCADir, CNI, CNIRelease, PodCIDR, ServiceCIDR, K0sTokenFile,
 	Kubeconfig, ControlPlaneDisk, K0sVersion, EFIBootloader, SecureBoot,
 	SecureBootIPXEShim, SecureBootIPXE, FedoraShimVersion, FedoraGrubVersion,
-	SecureBootTrusted,
+	SecureBootTrusted, Platform,
 }
 
 // Where a setting's effective value comes from, mirroring viper's

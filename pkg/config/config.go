@@ -100,9 +100,25 @@ const (
 	AutopilotSoak       = "autopilotSoak"
 	AutopilotCooldown   = "autopilotCooldown"
 	RebootSSHKey        = "rebootSSHKey"
+	Platform            = "platform"
 
 	AutopilotIssueTitlePrefix = "autopilotIssueTitlePrefix"
 )
+
+// Platform modes: off (classic PXE-only server), solo (single-node homelab),
+// and fleet (multi-node cluster). Solo -> fleet is a one-way ratchet.
+const (
+	PlatformOff   = "off"
+	PlatformSolo  = "solo"
+	PlatformFleet = "fleet"
+
+	PlatformDir = "platform"
+)
+
+// PlatformPath joins elem onto DataDir/platform.
+func PlatformPath(elem ...string) string {
+	return DataPath(append([]string{PlatformDir}, elem...)...)
+}
 
 // Autopilot modes: off (nothing, the default), guard (health gate, retry,
 // downgrade and hold for every OS) and full (guard plus the Bluefin
@@ -512,6 +528,7 @@ func LoadConfig() {
 	viper.SetDefault(AutopilotIssues, "")
 	viper.SetDefault(AutopilotIssueTitlePrefix, "")
 	viper.SetDefault(RebootSSHKey, "")
+	viper.SetDefault(Platform, PlatformOff)
 }
 
 func bindEnv(key, env string) {

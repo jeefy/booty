@@ -144,6 +144,10 @@ func (h *Host) IsControlPlane() bool {
 	return h != nil && h.Role == RoleControlPlane
 }
 
+// OSLinux marks an OS-agnostic Linux host managed via bootyctl up / join
+// rather than PXE-booted with a Booty OS image.
+const OSLinux = "linux"
+
 // ValidOSNames are the operating systems a host can be registered with.
 var ValidOSNames = []string{"flatcar", "coreos", "bluefin"}
 

@@ -39,6 +39,12 @@ watch(
             <RouterLink class="nav-link" to="/hosts">Hosts</RouterLink>
           </li>
           <li class="nav-item">
+            <RouterLink class="nav-link" to="/apps">Apps</RouterLink>
+          </li>
+          <li class="nav-item">
+            <RouterLink class="nav-link" to="/alerts">Alerts</RouterLink>
+          </li>
+          <li class="nav-item">
             <RouterLink class="nav-link" to="/storage">Storage</RouterLink>
           </li>
           <li class="nav-item">

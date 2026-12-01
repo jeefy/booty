@@ -107,10 +107,27 @@ func ValidateVersion(v string) error {
 	return nil
 }
 
+// NormalizeArch maps common architecture aliases to k0s release asset suffixes.
+func NormalizeArch(arch string) string {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "", "amd64", "x86_64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(arch))
+	}
+}
+
 // DownloadURL is the amd64 binary of version on GitHub; the tag's '+' is
 // percent-encoded as the releases API does.
 func DownloadURL(version string) string {
-	return releaseBase(version) + "/k0s-" + escape(version) + "-amd64"
+	return DownloadURLForArch(version, "amd64")
+}
+
+// DownloadURLForArch returns the k0s release binary URL for version and arch.
+func DownloadURLForArch(version, arch string) string {
+	return releaseBase(version) + "/k0s-" + escape(version) + "-" + NormalizeArch(arch)
 }
 
 // ChecksumsURL is the release's sha256sums.txt, used when version is not
@@ -119,10 +136,16 @@ func ChecksumsURL(version string) string {
 	return releaseBase(version) + "/sha256sums.txt"
 }
 
-// PinnedSHA256 is the checksum baked into Booty for version, empty for any
-// other version (the install script then verifies against sha256sums.txt).
+// PinnedSHA256 is the checksum baked into Booty for version on amd64, empty
+// for any other version (the install script then verifies against sha256sums.txt).
 func PinnedSHA256(version string) string {
-	if version == DefaultVersion {
+	return PinnedSHA256ForArch(version, "amd64")
+}
+
+// PinnedSHA256ForArch returns the baked-in checksum for (version, arch), or
+// empty when not pinned.
+func PinnedSHA256ForArch(version, arch string) string {
+	if version == DefaultVersion && NormalizeArch(arch) == "amd64" {
 		return DefaultSHA256
 	}
 	return ""

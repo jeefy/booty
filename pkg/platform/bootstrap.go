@@ -1,0 +1,570 @@
+package platform
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"github.com/jeefy/booty/pkg/config"
+	"github.com/jeefy/booty/pkg/gitea"
+)
+
+const (
+	// GiteaTokenFileName stores Booty's own Gitea API token inside
+	// --dataDir/platform/ (0600, hidden from /data/).
+	GiteaTokenFileName = "gitea.token"
+
+	// Pinned Day-0 Gitea bootstrap image (adopted by Argo CD afterwards).
+	GiteaBootstrapImage = "gitea/gitea:1.22.6-rootless"
+
+	// DefaultGiteaNodePort exposes Day-0 Gitea to host-network Booty services.
+	DefaultGiteaNodePort = 30300
+
+	// DefaultGiteaHostURL is the loopback NodePort URL used by host-network Booty.
+	DefaultGiteaHostURL = "http://127.0.0.1:30300"
+
+	// ArgoCDInstallVersion pins the Day-0 Argo CD bootstrap manifest version.
+	ArgoCDInstallVersion = "v2.14.2"
+
+	// DefaultArgoCDInstallURL is the pinned upstream Argo CD install manifest applied
+	// during Day-0 bootstrap before the root Application CR is created.
+	DefaultArgoCDInstallURL = "https://raw.githubusercontent.com/argoproj/argo-cd/" + ArgoCDInstallVersion + "/manifests/install.yaml"
+)
+
+// GiteaToken returns Booty's saved Gitea API token, or "" if not yet seeded.
+func (m *Manager) GiteaToken() string {
+	data, err := os.ReadFile(filepath.Join(m.dir, GiteaTokenFileName))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// SaveGiteaToken persists Booty's Gitea API token atomically with mode 0600.
+func (m *Manager) SaveGiteaToken(tok string) error {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(filepath.Join(m.dir, GiteaTokenFileName), []byte(strings.TrimSpace(tok)+"\n"), 0o600)
+}
+
+// BootstrapConfig supplies the dependencies for running Day-0 platform
+// bootstrap against a live (or fake) Kubernetes API and Gitea endpoint.
+type BootstrapConfig struct {
+	Manager               *Manager
+	K8s                   *k8s.Client
+	GiteaExternalURL      string       // URL Booty uses to reach Gitea REST API during bootstrap
+	GiteaInternalURL      string       // Cluster-internal Gitea URL written into Argo CD / Renovate manifests
+	Repo                  string       // e.g. homelab/homelab
+	BootyURL              string       // e.g. http://192.168.50.10:8080
+	BootyImage            string       // container image for pr-gate / deploy-watchdog CronJobs
+	ArgoCDInstallURL      string       // optional override for Argo CD Day-0 install manifest URL
+	ArgoCDInstallManifest []byte       // optional pre-loaded Argo CD install manifest (for offline/tests)
+	HTTPClient            *http.Client // optional HTTP client for fetching Argo CD manifest
+	WaitTimeout           time.Duration
+	PollInterval          time.Duration
+}
+
+// RunBootstrap executes the idempotent Day-0 platform bootstrap state machine,
+// updating persisted BootstrapState after every step. It is safe to re-run
+// after partial failures or restarts.
+func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
+	if cfg.Manager == nil {
+		return errors.New("bootstrap: platform manager is nil")
+	}
+	if cfg.K8s == nil {
+		return errors.New("bootstrap: k8s client is nil")
+	}
+	if cfg.GiteaInternalURL == "" {
+		cfg.GiteaInternalURL = DefaultGiteaInternalURL
+	}
+	if cfg.GiteaExternalURL == "" {
+		cfg.GiteaExternalURL = cfg.GiteaInternalURL
+	}
+	if cfg.Repo == "" {
+		cfg.Repo = DefaultGiteaRepo
+	}
+	if cfg.WaitTimeout <= 0 {
+		cfg.WaitTimeout = 3 * time.Minute
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 2 * time.Second
+	}
+
+	org, repoName, ok := strings.Cut(cfg.Repo, "/")
+	if !ok || org == "" || repoName == "" {
+		return fmt.Errorf("bootstrap: invalid repo %q (expected owner/name)", cfg.Repo)
+	}
+
+	stepNames := []string{
+		"cluster-ready",
+		"storage",
+		"gitea-bootstrap",
+		"gitops-seed",
+		"argocd-bootstrap",
+	}
+	bs := BootstrapState{
+		Phase:     "running",
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		Steps:     make([]BootstrapStep, len(stepNames)),
+	}
+	for i, name := range stepNames {
+		bs.Steps[i] = BootstrapStep{Name: name, Status: "pending"}
+	}
+	persist := func() {
+		_ = cfg.Manager.UpdateBootstrap(bs)
+	}
+	runStep := func(idx int, fn func() error) error {
+		bs.Steps[idx].Status = "running"
+		bs.Steps[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		persist()
+		if err := fn(); err != nil {
+			bs.Steps[idx].Status = "failed"
+			bs.Steps[idx].Message = err.Error()
+			bs.Steps[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			bs.Phase = "failed"
+			bs.LastError = fmt.Sprintf("%s: %v", bs.Steps[idx].Name, err)
+			persist()
+			return err
+		}
+		bs.Steps[idx].Status = "ready"
+		bs.Steps[idx].Message = ""
+		bs.Steps[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		persist()
+		return nil
+	}
+
+	// Step 0: cluster-ready
+	if err := runStep(0, func() error {
+		return pollUntil(ctx, cfg.WaitTimeout, cfg.PollInterval, func() error {
+			return cfg.K8s.Readyz(ctx)
+		})
+	}); err != nil {
+		return err
+	}
+
+	// Step 1: storage (local-path default StorageClass)
+	if err := runStep(1, func() error {
+		return cfg.K8s.ApplyYAML(ctx, LocalPathManifest(LocalPathStorageDir), "booty")
+	}); err != nil {
+		return err
+	}
+
+	// Step 2: gitea-bootstrap (admin Secret + lean Gitea Deployment/Service + wait /api/healthz)
+	var adminUser, adminPass string
+	if err := runStep(2, func() error {
+		u, p, err := ensureGiteaAdminSecret(ctx, cfg.K8s)
+		if err != nil {
+			return err
+		}
+		adminUser, adminPass = u, p
+		if err := cfg.K8s.ApplyYAML(ctx, giteaBootstrapManifest(), "booty"); err != nil {
+			return err
+		}
+		gc := gitea.NewBasic(cfg.GiteaExternalURL, adminUser, adminPass)
+		return pollUntil(ctx, cfg.WaitTimeout, cfg.PollInterval, func() error {
+			return gc.Healthz(ctx)
+		})
+	}); err != nil {
+		return err
+	}
+
+	// Step 3: gitops-seed (org/repo + scoped tokens + K8s Secrets + initial commit)
+	var repoURL string
+	if err := runStep(3, func() error {
+		basic := gitea.NewBasic(cfg.GiteaExternalURL, adminUser, adminPass)
+		tok := cfg.Manager.GiteaToken()
+		if tok == "" {
+			var err error
+			tok, err = basic.CreateToken(ctx, adminUser, fmt.Sprintf("booty-%d", time.Now().Unix()), []string{
+				"write:repository", "write:organization", "write:issue", "write:user",
+			})
+			if err != nil {
+				return fmt.Errorf("minting booty gitea token: %w", err)
+			}
+			if err := cfg.Manager.SaveGiteaToken(tok); err != nil {
+				return err
+			}
+		}
+
+		gc := gitea.New(cfg.GiteaExternalURL, tok)
+		if err := gc.EnsureOrg(ctx, org, "Booty Homelab GitOps"); err != nil {
+			return fmt.Errorf("ensuring org %s: %w", org, err)
+		}
+		if _, err := gc.EnsureRepo(ctx, org, repoName, "Homelab cluster GitOps repository managed by Booty"); err != nil {
+			return fmt.Errorf("ensuring repo %s: %w", cfg.Repo, err)
+		}
+
+		repoURL = strings.TrimRight(cfg.GiteaInternalURL, "/") + "/" + cfg.Repo + ".git"
+
+		// Provision K8s Secrets for Argo CD and Renovate (never committed to Git).
+		if err := cfg.K8s.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: argocd\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: renovate\n"), "booty"); err != nil {
+			return err
+		}
+		if err := cfg.K8s.UpsertSecret(ctx, k8s.Secret{
+			Namespace: "argocd",
+			Name:      "gitea-repo-secret",
+			Labels:    map[string]string{"argocd.argoproj.io/secret-type": "repository"},
+			Data: map[string][]byte{
+				"type":     []byte("git"),
+				"url":      []byte(repoURL),
+				"username": []byte(adminUser),
+				"password": []byte(tok),
+			},
+		}); err != nil {
+			return fmt.Errorf("creating argocd repo secret: %w", err)
+		}
+		if err := cfg.K8s.UpsertSecret(ctx, k8s.Secret{
+			Namespace: "renovate",
+			Name:      "renovate-token",
+			Data: map[string][]byte{
+				"token": []byte(tok),
+			},
+		}); err != nil {
+			return fmt.Errorf("creating renovate token secret: %w", err)
+		}
+
+		files, err := RenderGitOpsRepo(TemplateOptions{
+			State:         cfg.Manager.State(),
+			GiteaInternal: cfg.GiteaInternalURL,
+			Repo:          cfg.Repo,
+			BootyURL:      cfg.BootyURL,
+			BootyImage:    cfg.BootyImage,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = gc.UpsertFiles(ctx, cfg.Repo, "main", "chore(booty): seed homelab GitOps repository", gitea.Author{
+			Name:  "booty",
+			Email: "booty@homelab.local",
+		}, files, nil)
+		return err
+	}); err != nil {
+		return err
+	}
+
+	// Step 4: argocd-bootstrap (install Argo CD CRDs + controller if absent, then apply root Application CR)
+	if err := runStep(4, func() error {
+		if err := ensureArgoCDInstalled(ctx, cfg); err != nil {
+			return err
+		}
+		return cfg.K8s.ApplyYAML(ctx, []byte(renderArgoBootstrapApp(repoURL)), "booty")
+	}); err != nil {
+		return err
+	}
+
+	bs.Phase = "ready"
+	bs.LastError = ""
+	bs.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+	persist()
+	return nil
+}
+
+func ensureGiteaAdminSecret(ctx context.Context, client *k8s.Client) (username, password string, err error) {
+	if err := client.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: gitea\n"), "booty"); err != nil {
+		return "", "", err
+	}
+	existing, err := client.GetSecret(ctx, "gitea", "gitea-admin")
+	if err == nil && len(existing.Data["username"]) > 0 && len(existing.Data["password"]) > 0 {
+		return string(existing.Data["username"]), string(existing.Data["password"]), nil
+	}
+	buf := make([]byte, 20)
+	if _, err := rand.Read(buf); err != nil {
+		return "", "", err
+	}
+	username = "booty-admin"
+	password = hex.EncodeToString(buf)
+	if err := client.UpsertSecret(ctx, k8s.Secret{
+		Namespace: "gitea",
+		Name:      "gitea-admin",
+		Data: map[string][]byte{
+			"username": []byte(username),
+			"password": []byte(password),
+		},
+	}); err != nil {
+		return "", "", err
+	}
+	return username, password, nil
+}
+
+func ensureArgoCDInstalled(ctx context.Context, cfg BootstrapConfig) error {
+	hasCRD, err := cfg.K8s.HasCRD(ctx, "applications.argoproj.io")
+	if err == nil && hasCRD {
+		return nil
+	}
+	manifest := cfg.ArgoCDInstallManifest
+	if len(manifest) == 0 {
+		installURL := strings.TrimSpace(cfg.ArgoCDInstallURL)
+		if installURL == "" {
+			installURL = strings.TrimSpace(os.Getenv("BOOTY_ARGOCD_INSTALL_URL"))
+		}
+		if installURL == "" {
+			installURL = DefaultArgoCDInstallURL
+		}
+		client := cfg.HTTPClient
+		if client == nil {
+			client = &http.Client{Timeout: 60 * time.Second}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, installURL, nil)
+		if err != nil {
+			return fmt.Errorf("building Argo CD install request: %w", err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("fetching Argo CD install manifest from %s: %w", installURL, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("fetching Argo CD install manifest from %s: HTTP %d", installURL, resp.StatusCode)
+		}
+		manifest, err = io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if err != nil {
+			return fmt.Errorf("reading Argo CD install manifest: %w", err)
+		}
+	}
+	if err := cfg.K8s.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: argocd\n"), "booty"); err != nil {
+		return fmt.Errorf("ensuring argocd namespace: %w", err)
+	}
+	if err := cfg.K8s.ApplyYAMLInNamespace(ctx, manifest, "argocd", "booty"); err != nil {
+		return fmt.Errorf("applying Argo CD install manifest: %w", err)
+	}
+	return pollUntil(ctx, cfg.WaitTimeout, cfg.PollInterval, func() error {
+		ok, err := cfg.K8s.HasCRD(ctx, "applications.argoproj.io")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("waiting for applications.argoproj.io CRD")
+		}
+		return nil
+	})
+}
+
+func giteaBootstrapManifest() []byte {
+	return []byte(fmt.Sprintf(`---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitea-data
+  namespace: gitea
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitea
+  namespace: gitea
+  labels:
+    app.kubernetes.io/name: gitea
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gitea
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gitea
+    spec:
+      initContainers:
+        - name: init-admin
+          image: %s
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              gitea migrate
+              if ! gitea admin user list --admin | awk '{print $2}' | grep -Fxq "$GITEA_ADMIN_USER"; then
+                gitea admin user create --admin \
+                  --username "$GITEA_ADMIN_USER" \
+                  --password "$GITEA_ADMIN_PASSWORD" \
+                  --email "admin@homelab.local" \
+                  --must-change-password=false
+              fi
+          env:
+            - name: GITEA_WORK_DIR
+              value: /var/lib/gitea
+            - name: GITEA__database__DB_TYPE
+              value: sqlite3
+            - name: GITEA__security__INSTALL_LOCK
+              value: "true"
+            - name: GITEA_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-admin
+                  key: username
+            - name: GITEA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-admin
+                  key: password
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+      containers:
+        - name: gitea
+          image: %s
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: GITEA_WORK_DIR
+              value: /var/lib/gitea
+            - name: GITEA__database__DB_TYPE
+              value: sqlite3
+            - name: GITEA__security__INSTALL_LOCK
+              value: "true"
+            - name: GITEA__service__DISABLE_REGISTRATION
+              value: "true"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gitea
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: gitea-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea-http
+  namespace: gitea
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: gitea
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+      nodePort: %d
+`, GiteaBootstrapImage, GiteaBootstrapImage, DefaultGiteaNodePort))
+}
+
+// SyncConfigToGitOps re-renders the platform GitOps manifests after a config
+// change (e.g. toggling monitoring lite<->prometheus or ingress simple<->custom)
+// and commits added/updated/removed files to homelab/homelab in Gitea.
+func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg string) error {
+	if cfg.Manager == nil {
+		return errors.New("platform manager is nil")
+	}
+	tok := cfg.Manager.GiteaToken()
+	if tok == "" {
+		return nil // repo not seeded yet; state persisted locally for bootstrap
+	}
+	if cfg.GiteaInternalURL == "" {
+		cfg.GiteaInternalURL = DefaultGiteaInternalURL
+	}
+	if cfg.GiteaExternalURL == "" {
+		cfg.GiteaExternalURL = cfg.GiteaInternalURL
+	}
+	if cfg.Repo == "" {
+		cfg.Repo = DefaultGiteaRepo
+	}
+	st := cfg.Manager.State()
+	files, err := RenderGitOpsRepo(TemplateOptions{
+		State:         st,
+		GiteaInternal: cfg.GiteaInternalURL,
+		Repo:          cfg.Repo,
+		BootyURL:      cfg.BootyURL,
+		BootyImage:    cfg.BootyImage,
+	})
+	if err != nil {
+		return err
+	}
+	var deletes []string
+	if st.Monitoring != MonitoringPrometheus {
+		deletes = append(deletes,
+			"argocd-apps/monitoring.yaml",
+			"monitoring/values.yaml",
+			"envoy-gateway/routes/grafana.yaml",
+			"monitoring/rules/core-cluster.yaml",
+			"monitoring/rules/gitops.yaml",
+			"monitoring/rules/workloads.yaml",
+		)
+	}
+	if st.Networking.MetalLBPool == "" {
+		deletes = append(deletes,
+			"argocd-apps/metallb.yaml",
+			"metallb/values.yaml",
+			"metallb/crs/pool.yaml",
+		)
+	}
+	if st.GiteaDB != GiteaDBPostgres {
+		deletes = append(deletes,
+			"argocd-apps/cloudnative-pg.yaml",
+			"cloudnative-pg/values.yaml",
+			"gitea/db-cluster.yaml",
+		)
+	}
+	deletes = append(deletes, DisabledAddonDeletePaths(st)...)
+	if commitMsg == "" {
+		commitMsg = "chore(booty): update platform configuration"
+	}
+	gc := gitea.New(cfg.GiteaExternalURL, tok)
+	_, err = gc.UpsertFiles(ctx, cfg.Repo, "main", commitMsg, gitea.Author{
+		Name:  "booty",
+		Email: "booty@homelab.local",
+	}, files, deletes)
+	return err
+}
+
+// SyncVeleroCredentials ensures the `velero` namespace exists and writes raw
+// Velero cloud credentials directly into Kubernetes Secret
+// `velero/cloud-credentials` (key `cloud`). Credentials are never written to
+// state.json or committed to Git.
+func SyncVeleroCredentials(ctx context.Context, client *k8s.Client, rawCredentials string) error {
+	if client == nil {
+		return errors.New("kubernetes client unavailable for velero credentials sync")
+	}
+	if strings.TrimSpace(rawCredentials) == "" {
+		return errors.New("velero credentials payload is empty")
+	}
+	if err := client.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: velero\n"), "booty"); err != nil {
+		return fmt.Errorf("ensuring velero namespace: %w", err)
+	}
+	if err := client.UpsertSecret(ctx, k8s.Secret{
+		Namespace: "velero",
+		Name:      "cloud-credentials",
+		Data: map[string][]byte{
+			"cloud": []byte(rawCredentials),
+		},
+	}); err != nil {
+		return fmt.Errorf("upserting velero cloud-credentials secret: %w", err)
+	}
+	return nil
+}
+
+func pollUntil(ctx context.Context, timeout, interval time.Duration, fn func() error) error {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		if err := fn(); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s: %w", timeout, lastErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}

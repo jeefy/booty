@@ -8,6 +8,8 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'home', component: HomeView },
     { path: '/hosts', name: 'hosts', component: () => import('../views/HostsView.vue') },
+    { path: '/apps', name: 'apps', component: () => import('../views/AppsView.vue') },
+    { path: '/alerts', name: 'alerts', component: () => import('../views/AlertsView.vue') },
     { path: '/storage', name: 'storage', component: () => import('../views/StorageView.vue') },
     { path: '/cache', redirect: '/storage' },
     { path: '/config', name: 'config', component: () => import('../views/ConfigView.vue') },

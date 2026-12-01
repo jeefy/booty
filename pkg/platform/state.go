@@ -1,0 +1,888 @@
+// Package platform manages Booty's homelab platform lifecycle: the
+// off/solo/fleet mode state machine, the one-way solo->fleet promotion
+// ratchet, fleet enrollment tokens, OS-agnostic Linux host systemd/k0s
+// unit rendering, and day-0 storage manifests.
+package platform
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jeefy/booty/pkg/config"
+)
+
+// Mode describes whether Booty is running as a classic PXE-only server
+// ("off"), a single-node homelab ("solo"), or a multi-node fleet ("fleet").
+type Mode string
+
+const (
+	ModeOff   Mode = "off"
+	ModeSolo  Mode = "solo"
+	ModeFleet Mode = "fleet"
+)
+
+// ExposureMode controls how platform and user services are exposed.
+type ExposureMode string
+
+const (
+	ExposureSimple ExposureMode = "simple"
+	ExposureCustom ExposureMode = "custom"
+)
+
+// MonitoringProfile controls whether Booty uses its built-in lightweight
+// monitor ("lite") or kube-prometheus-stack ("prometheus").
+type MonitoringProfile string
+
+const (
+	MonitoringLite       MonitoringProfile = "lite"
+	MonitoringPrometheus MonitoringProfile = "prometheus"
+)
+
+// GiteaDB selects the database backing Gitea.
+type GiteaDB string
+
+const (
+	GiteaDBSQLite   GiteaDB = "sqlite"
+	GiteaDBPostgres GiteaDB = "postgres"
+)
+
+// TLSMode selects certificate issuance for exposed services.
+type TLSMode string
+
+const (
+	TLSLocalCA TLSMode = "local-ca"
+	TLSACME    TLSMode = "acme"
+)
+
+// Sentinel errors returned by mode transitions and enrollment guards.
+var (
+	ErrDowngradeUnsupported = errors.New("fleet mode cannot be downgraded to solo mode")
+	ErrAlreadyFleet         = errors.New("cluster is already in fleet mode")
+	ErrPlatformDisabled     = errors.New("platform mode is off; initialize solo or fleet mode first")
+	ErrNotFleetMode         = errors.New("cluster is in solo mode; promote to fleet mode first")
+	ErrConfirmationRequired = errors.New("promoting from solo to fleet is irreversible and requires explicit confirmation")
+	ErrUnreachableEndpoint  = errors.New("control-plane endpoint must be a reachable non-loopback IP or hostname before promoting to fleet mode")
+)
+
+const (
+	StateFileName      = "state.json"
+	EnrollmentFileName = "enrollment.json"
+)
+
+// NetworkingConfig captures the cluster's exposure and ingress configuration.
+type NetworkingConfig struct {
+	Exposure    ExposureMode `json:"exposure"`
+	Domain      string       `json:"domain,omitempty"`
+	MetalLBPool string       `json:"metallbPool,omitempty"`
+	TLS         TLSMode      `json:"tls"`
+}
+
+// BootstrapStep tracks one stage of Day-0 platform bootstrap.
+type BootstrapStep struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"` // pending, running, ready, failed
+	Message   string `json:"message,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+// BootstrapState tracks overall Day-0 bootstrap progress.
+type BootstrapState struct {
+	Phase       string          `json:"phase"` // pending, running, ready, failed
+	StartedAt   string          `json:"startedAt,omitempty"`
+	CompletedAt string          `json:"completedAt,omitempty"`
+	LastError   string          `json:"lastError,omitempty"`
+	Steps       []BootstrapStep `json:"steps,omitempty"`
+}
+
+// BackupProvider selects the Velero object-storage backend.
+type BackupProvider string
+
+const (
+	BackupProviderS3    BackupProvider = "s3"
+	BackupProviderGCP   BackupProvider = "gcp"
+	BackupProviderAzure BackupProvider = "azure"
+)
+
+// BackupConfig configures out-of-the-box Velero cluster + volume backups.
+// Provider credentials are NEVER persisted here or committed to Git; they are
+// written directly into Kubernetes Secret `velero/cloud-credentials`.
+type BackupConfig struct {
+	Enabled            bool           `json:"enabled"`
+	Provider           BackupProvider `json:"provider,omitempty"`           // s3, gcp, azure
+	Bucket             string         `json:"bucket,omitempty"`             // bucket/container name
+	Region             string         `json:"region,omitempty"`             // S3 region (default us-east-1)
+	Endpoint           string         `json:"endpoint,omitempty"`           // optional S3-compatible URL (MinIO/R2/B2)
+	Prefix             string         `json:"prefix,omitempty"`             // optional bucket prefix
+	DailySchedule      string         `json:"dailySchedule,omitempty"`      // default "0 2 * * *"
+	WeeklySchedule     string         `json:"weeklySchedule,omitempty"`     // default "0 3 * * 0"
+	DailyTTL           string         `json:"dailyTTL,omitempty"`           // default "168h0m0s" (7d)
+	WeeklyTTL          string         `json:"weeklyTTL,omitempty"`          // default "336h0m0s" (14d)
+	IncludedNamespaces []string       `json:"includedNamespaces,omitempty"` // daily-critical namespaces
+	HasCredentials     bool           `json:"hasCredentials,omitempty"`
+}
+
+// KuredConfig configures the Kubernetes Reboot Daemon and uncordon safety net.
+type KuredConfig struct {
+	Enabled           bool     `json:"enabled"`
+	Period            string   `json:"period,omitempty"`     // default "15m"
+	TimeZone          string   `json:"timeZone,omitempty"`   // default "UTC"
+	StartTime         string   `json:"startTime,omitempty"`  // default "08:00"
+	EndTime           string   `json:"endTime,omitempty"`    // default "17:00"
+	RebootDays        []string `json:"rebootDays,omitempty"` // default mon..sun
+	UncordonSafetyNet bool     `json:"uncordonSafetyNet"`    // default true
+}
+
+// DeschedulerConfig configures automated pod rebalancing across cluster nodes.
+type DeschedulerConfig struct {
+	Enabled             bool   `json:"enabled"`
+	Schedule            string `json:"schedule,omitempty"`            // default "*/10 * * * *"
+	LowNodePodThreshold int    `json:"lowNodePodThreshold,omitempty"` // default 40
+	TargetPodThreshold  int    `json:"targetPodThreshold,omitempty"`  // default 65
+}
+
+// SpegelConfig configures peer-to-peer OCI container image caching across nodes.
+type SpegelConfig struct {
+	Enabled            bool     `json:"enabled"`
+	MirroredRegistries []string `json:"mirroredRegistries,omitempty"`
+	HostPort           int      `json:"hostPort,omitempty"` // default 30020
+	NodePort           int      `json:"nodePort,omitempty"` // default 30021
+}
+
+// DNSRewrite maps a LAN domain (exact or wildcard) to an IP address.
+type DNSRewrite struct {
+	Domain string `json:"domain"`
+	Answer string `json:"answer"`
+}
+
+// DNSConfig configures split-horizon CoreDNS and AdGuard Home out of the box.
+type DNSConfig struct {
+	CoreDNSEnabled     bool         `json:"corednsEnabled"`
+	AdGuardEnabled     bool         `json:"adguardEnabled"`
+	AdGuardReplicas    int          `json:"adguardReplicas,omitempty"`    // 1 in solo, 2 in fleet
+	AdGuardIP          string       `json:"adguardIP,omitempty"`          // optional static MetalLB IP
+	AdGuardSecondaryIP string       `json:"adguardSecondaryIP,omitempty"` // optional HA MetalLB IP
+	Upstreams          []string     `json:"upstreams,omitempty"`          // fallback resolvers
+	Rewrites           []DNSRewrite `json:"rewrites,omitempty"`           // extra custom DNS rewrites
+}
+
+// AddonsConfig bundles Booty's built-in homelab infrastructure addons.
+type AddonsConfig struct {
+	Initialized bool              `json:"initialized,omitempty"`
+	Backups     BackupConfig      `json:"backups"`
+	Kured       KuredConfig       `json:"kured"`
+	Descheduler DeschedulerConfig `json:"descheduler"`
+	Spegel      SpegelConfig      `json:"spegel"`
+	DNS         DNSConfig         `json:"dns"`
+}
+
+// DefaultAddonsConfig returns Booty's opinionated out-of-the-box addon defaults:
+// Kured, Descheduler, Spegel, CoreDNS, and AdGuard enabled; Velero backups ready
+// to enable as soon as the operator configures a bucket + credentials.
+func DefaultAddonsConfig(mode Mode) AddonsConfig {
+	adguardReplicas := 1
+	if mode == ModeFleet {
+		adguardReplicas = 2
+	}
+	return AddonsConfig{
+		Initialized: true,
+		Backups: BackupConfig{
+			Enabled:        false,
+			Provider:       BackupProviderS3,
+			Region:         "us-east-1",
+			DailySchedule:  "0 2 * * *",
+			WeeklySchedule: "0 3 * * 0",
+			DailyTTL:       "168h0m0s",
+			WeeklyTTL:      "336h0m0s",
+			IncludedNamespaces: []string{
+				"argocd", "gitea", "monitoring", "velero", "adguard", "default",
+			},
+		},
+		Kured: KuredConfig{
+			Enabled:           true,
+			Period:            "15m",
+			TimeZone:          "UTC",
+			StartTime:         "08:00",
+			EndTime:           "17:00",
+			RebootDays:        []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"},
+			UncordonSafetyNet: true,
+		},
+		Descheduler: DeschedulerConfig{
+			Enabled:             true,
+			Schedule:            "*/10 * * * *",
+			LowNodePodThreshold: 40,
+			TargetPodThreshold:  65,
+		},
+		Spegel: SpegelConfig{
+			Enabled: true,
+			MirroredRegistries: []string{
+				"https://docker.io",
+				"https://ghcr.io",
+				"https://quay.io",
+				"https://registry.k8s.io",
+			},
+			HostPort: 30020,
+			NodePort: 30021,
+		},
+		DNS: DNSConfig{
+			CoreDNSEnabled:  true,
+			AdGuardEnabled:  true,
+			AdGuardReplicas: adguardReplicas,
+			Upstreams:       []string{"1.1.1.1", "9.9.9.9"},
+		},
+	}
+}
+
+// State is the persisted platform configuration and lifecycle state.
+type State struct {
+	Mode                 Mode              `json:"mode"`
+	ClusterName          string            `json:"clusterName"`
+	ControlPlaneEndpoint string            `json:"controlPlaneEndpoint,omitempty"`
+	Networking           NetworkingConfig  `json:"networking"`
+	Monitoring           MonitoringProfile `json:"monitoring"`
+	GiteaDB              GiteaDB           `json:"giteaDB"`
+	Addons               AddonsConfig      `json:"addons"`
+	PXEEnabled           bool              `json:"pxeEnabled"`
+	Bootstrap            BootstrapState    `json:"bootstrap"`
+	PromotedAt           string            `json:"promotedAt,omitempty"`
+}
+
+// PromoteRequest carries the operator's confirmation and optional upgrades
+// when promoting a solo node to fleet mode.
+type PromoteRequest struct {
+	Confirm     bool              `json:"confirm"`
+	Endpoint    string            `json:"endpoint,omitempty"`
+	MetalLBPool string            `json:"metallbPool,omitempty"`
+	Domain      string            `json:"domain,omitempty"`
+	Monitoring  MonitoringProfile `json:"monitoring,omitempty"`
+	PXEEnabled  *bool             `json:"pxeEnabled,omitempty"`
+}
+
+// PromoteResult is returned by Promote after transitioning solo -> fleet.
+type PromoteResult struct {
+	State           State    `json:"state"`
+	Warnings        []string `json:"warnings"`
+	EnrollmentToken string   `json:"enrollmentToken,omitempty"`
+	TokenExpiresAt  string   `json:"tokenExpiresAt,omitempty"`
+}
+
+// ValidateMode checks that m is a recognized platform mode.
+func ValidateMode(m string) error {
+	switch Mode(m) {
+	case ModeOff, ModeSolo, ModeFleet:
+		return nil
+	}
+	return fmt.Errorf("invalid platform mode %q: must be %q, %q or %q", m, ModeOff, ModeSolo, ModeFleet)
+}
+
+// ValidateMonitoring checks that p is a recognized monitoring profile.
+func ValidateMonitoring(p string) error {
+	switch MonitoringProfile(p) {
+	case MonitoringLite, MonitoringPrometheus:
+		return nil
+	}
+	return fmt.Errorf("invalid monitoring profile %q: must be %q or %q", p, MonitoringLite, MonitoringPrometheus)
+}
+
+// ValidateExposure checks that e is a recognized exposure mode.
+func ValidateExposure(e string) error {
+	switch ExposureMode(e) {
+	case ExposureSimple, ExposureCustom:
+		return nil
+	}
+	return fmt.Errorf("invalid exposure mode %q: must be %q or %q", e, ExposureSimple, ExposureCustom)
+}
+
+// ValidateGiteaDB checks that db is a recognized Gitea DB backend.
+func ValidateGiteaDB(db string) error {
+	switch GiteaDB(db) {
+	case GiteaDBSQLite, GiteaDBPostgres:
+		return nil
+	}
+	return fmt.Errorf("invalid gitea database %q: must be %q or %q", db, GiteaDBSQLite, GiteaDBPostgres)
+}
+
+// ValidateBackupProvider checks that p is a recognized Velero provider.
+func ValidateBackupProvider(p string) error {
+	switch BackupProvider(p) {
+	case BackupProviderS3, BackupProviderGCP, BackupProviderAzure:
+		return nil
+	}
+	return fmt.Errorf("invalid backup provider %q: must be %q, %q or %q", p, BackupProviderS3, BackupProviderGCP, BackupProviderAzure)
+}
+
+var (
+	validDomainRe   = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$`)
+	validWildcardRe = regexp.MustCompile(`^(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$`)
+	validK8sNameRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	validRebootDay  = map[string]bool{
+		"sun": true, "mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true,
+	}
+)
+
+func rejectControlChars(field, val string) error {
+	for _, r := range val {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s must not contain control characters or newlines", field)
+		}
+	}
+	return nil
+}
+
+// ValidateMetalLBPool validates a MetalLB address pool (IP, CIDR, or startIP-endIP).
+func ValidateMetalLBPool(pool string) error {
+	pool = strings.TrimSpace(pool)
+	if pool == "" {
+		return nil
+	}
+	if err := rejectControlChars("metallbPool", pool); err != nil {
+		return err
+	}
+	if a, b, ok := strings.Cut(pool, "-"); ok {
+		start, err1 := netip.ParseAddr(strings.TrimSpace(a))
+		end, err2 := netip.ParseAddr(strings.TrimSpace(b))
+		if err1 != nil || err2 != nil || start.Is4() != end.Is4() {
+			return fmt.Errorf("invalid metallbPool range %q", pool)
+		}
+		return nil
+	}
+	if _, err := netip.ParsePrefix(pool); err == nil {
+		return nil
+	}
+	if _, err := netip.ParseAddr(pool); err == nil {
+		return nil
+	}
+	return fmt.Errorf("invalid metallbPool %q (expected IP, CIDR, or startIP-endIP)", pool)
+}
+
+// ValidateDomain validates a DNS domain name without control characters or whitespace.
+func ValidateDomain(domain string) error {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return nil
+	}
+	if len(domain) > 253 || !validDomainRe.MatchString(domain) {
+		return fmt.Errorf("invalid domain %q", domain)
+	}
+	return nil
+}
+
+// ValidateState validates networking and addon fields before persisting.
+func ValidateState(st State) error {
+	if err := ValidateDomain(st.Networking.Domain); err != nil {
+		return err
+	}
+	if err := ValidateMetalLBPool(st.Networking.MetalLBPool); err != nil {
+		return err
+	}
+	return ValidateAddons(st.Addons)
+}
+
+// ValidateAddons checks that enabled platform addons have valid settings.
+func ValidateAddons(a AddonsConfig) error {
+	for _, kv := range [][2]string{
+		{"backups.bucket", a.Backups.Bucket},
+		{"backups.region", a.Backups.Region},
+		{"backups.endpoint", a.Backups.Endpoint},
+		{"backups.prefix", a.Backups.Prefix},
+		{"backups.dailySchedule", a.Backups.DailySchedule},
+		{"backups.weeklySchedule", a.Backups.WeeklySchedule},
+		{"backups.dailyTTL", a.Backups.DailyTTL},
+		{"backups.weeklyTTL", a.Backups.WeeklyTTL},
+		{"kured.period", a.Kured.Period},
+		{"kured.timeZone", a.Kured.TimeZone},
+		{"kured.startTime", a.Kured.StartTime},
+		{"kured.endTime", a.Kured.EndTime},
+		{"descheduler.schedule", a.Descheduler.Schedule},
+	} {
+		if err := rejectControlChars(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	if a.Backups.Enabled {
+		if err := ValidateBackupProvider(string(a.Backups.Provider)); err != nil {
+			return err
+		}
+		if strings.TrimSpace(a.Backups.Bucket) == "" {
+			return errors.New("backups require a bucket name when enabled")
+		}
+	}
+	for _, ns := range a.Backups.IncludedNamespaces {
+		if !validK8sNameRe.MatchString(strings.TrimSpace(ns)) {
+			return fmt.Errorf("invalid backup namespace %q", ns)
+		}
+	}
+	for _, day := range a.Kured.RebootDays {
+		if !validRebootDay[strings.ToLower(strings.TrimSpace(day))] {
+			return fmt.Errorf("invalid kured rebootDay %q", day)
+		}
+	}
+	if a.Descheduler.LowNodePodThreshold < 0 || a.Descheduler.TargetPodThreshold < 0 ||
+		(a.Descheduler.LowNodePodThreshold > 0 && a.Descheduler.TargetPodThreshold > 0 && a.Descheduler.LowNodePodThreshold >= a.Descheduler.TargetPodThreshold) {
+		return errors.New("descheduler lowNodePodThreshold must be less than targetPodThreshold")
+	}
+	for _, reg := range a.Spegel.MirroredRegistries {
+		r := strings.TrimSpace(reg)
+		if r == "" {
+			continue
+		}
+		if err := rejectControlChars("spegel.mirroredRegistries", r); err != nil {
+			return err
+		}
+		if strings.ContainsAny(r, " \t") || (!strings.HasPrefix(r, "https://") && !strings.HasPrefix(r, "http://")) {
+			return fmt.Errorf("invalid spegel registry URL %q", r)
+		}
+	}
+	if a.DNS.AdGuardReplicas < 0 || a.DNS.AdGuardReplicas > 5 {
+		return fmt.Errorf("adguard replicas %d must be between 1 and 5", a.DNS.AdGuardReplicas)
+	}
+	if ip := strings.TrimSpace(a.DNS.AdGuardIP); ip != "" {
+		if _, err := netip.ParseAddr(ip); err != nil {
+			return fmt.Errorf("invalid dns.adguardIP %q: must be an IP address", ip)
+		}
+	}
+	if ip := strings.TrimSpace(a.DNS.AdGuardSecondaryIP); ip != "" {
+		if _, err := netip.ParseAddr(ip); err != nil {
+			return fmt.Errorf("invalid dns.adguardSecondaryIP %q: must be an IP address", ip)
+		}
+	}
+	for _, u := range a.DNS.Upstreams {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			continue
+		}
+		if !isValidDNSForwardTarget(u) {
+			return fmt.Errorf("invalid dns.upstreams entry %q: must be an IP or ip:port", u)
+		}
+	}
+	for _, rw := range a.DNS.Rewrites {
+		d := strings.TrimSpace(rw.Domain)
+		ans := strings.TrimSpace(rw.Answer)
+		if d == "" && ans == "" {
+			continue
+		}
+		if !validWildcardRe.MatchString(d) {
+			return fmt.Errorf("invalid dns rewrite domain %q", d)
+		}
+		if _, err := netip.ParseAddr(ans); err != nil {
+			if !validDomainRe.MatchString(ans) {
+				return fmt.Errorf("invalid dns rewrite answer %q", ans)
+			}
+		}
+	}
+	return nil
+}
+
+// DefaultState returns a fresh State for mode with opinionated defaults.
+func DefaultState(mode Mode, endpoint string) State {
+	if mode == "" {
+		mode = ModeOff
+	}
+	return State{
+		Mode:                 mode,
+		ClusterName:          "homelab",
+		ControlPlaneEndpoint: strings.TrimSpace(endpoint),
+		Networking: NetworkingConfig{
+			Exposure: ExposureSimple,
+			TLS:      TLSLocalCA,
+		},
+		Monitoring: MonitoringLite,
+		GiteaDB:    GiteaDBSQLite,
+		Addons:     DefaultAddonsConfig(mode),
+		Bootstrap: BootstrapState{
+			Phase: "pending",
+		},
+	}
+}
+
+// Manager owns the persisted platform state and enrollment tokens under dir.
+type Manager struct {
+	mu      sync.RWMutex
+	dir     string
+	state   State
+	tokens  []enrollmentRecord
+	nowFunc func() time.Time
+}
+
+// Open loads platform state from dir, initializing it with defaults when absent.
+// If state.json already records fleet mode, passing defaultMode == solo is
+// refused with ErrDowngradeUnsupported.
+func Open(dir string, defaultMode Mode, defaultEndpoint string) (*Manager, error) {
+	if err := ValidateMode(string(defaultMode)); err != nil {
+		return nil, err
+	}
+	m := &Manager{
+		dir:     dir,
+		state:   DefaultState(defaultMode, defaultEndpoint),
+		nowFunc: time.Now,
+	}
+	statePath := filepath.Join(dir, StateFileName)
+	data, err := os.ReadFile(statePath)
+	if err == nil {
+		var loaded State
+		if err := json.Unmarshal(data, &loaded); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", statePath, err)
+		}
+		if loaded.Mode == ModeFleet && defaultMode == ModeSolo {
+			return nil, ErrDowngradeUnsupported
+		}
+		if loaded.Mode == ModeOff && defaultMode != ModeOff {
+			loaded.Mode = defaultMode
+		}
+		if loaded.ControlPlaneEndpoint == "" && defaultEndpoint != "" {
+			loaded.ControlPlaneEndpoint = strings.TrimSpace(defaultEndpoint)
+		}
+		applyStateDefaults(&loaded)
+		m.state = loaded
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("reading %s: %w", statePath, err)
+	} else if defaultMode != ModeOff {
+		if err := m.saveStateLocked(); err != nil {
+			return nil, err
+		}
+	}
+	if err := m.loadTokensLocked(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func applyStateDefaults(st *State) {
+	if st.ClusterName == "" {
+		st.ClusterName = "homelab"
+	}
+	if st.Networking.Exposure == "" {
+		st.Networking.Exposure = ExposureSimple
+	}
+	if st.Networking.TLS == "" {
+		st.Networking.TLS = TLSLocalCA
+	}
+	if st.Monitoring == "" {
+		st.Monitoring = MonitoringLite
+	}
+	if st.GiteaDB == "" {
+		st.GiteaDB = GiteaDBSQLite
+	}
+	if st.Bootstrap.Phase == "" {
+		st.Bootstrap.Phase = "pending"
+	}
+	def := DefaultAddonsConfig(st.Mode)
+	if !st.Addons.Initialized {
+		st.Addons = def
+		return
+	}
+	if st.Addons.Backups.Provider == "" {
+		st.Addons.Backups.Provider = def.Backups.Provider
+	}
+	if st.Addons.Backups.Region == "" {
+		st.Addons.Backups.Region = def.Backups.Region
+	}
+	if st.Addons.Backups.DailySchedule == "" {
+		st.Addons.Backups.DailySchedule = def.Backups.DailySchedule
+	}
+	if st.Addons.Backups.WeeklySchedule == "" {
+		st.Addons.Backups.WeeklySchedule = def.Backups.WeeklySchedule
+	}
+	if st.Addons.Backups.DailyTTL == "" {
+		st.Addons.Backups.DailyTTL = def.Backups.DailyTTL
+	}
+	if st.Addons.Backups.WeeklyTTL == "" {
+		st.Addons.Backups.WeeklyTTL = def.Backups.WeeklyTTL
+	}
+	if len(st.Addons.Backups.IncludedNamespaces) == 0 {
+		st.Addons.Backups.IncludedNamespaces = def.Backups.IncludedNamespaces
+	}
+	if st.Addons.Kured.Period == "" {
+		st.Addons.Kured.Period = def.Kured.Period
+	}
+	if st.Addons.Kured.TimeZone == "" {
+		st.Addons.Kured.TimeZone = def.Kured.TimeZone
+	}
+	if st.Addons.Kured.StartTime == "" {
+		st.Addons.Kured.StartTime = def.Kured.StartTime
+	}
+	if st.Addons.Kured.EndTime == "" {
+		st.Addons.Kured.EndTime = def.Kured.EndTime
+	}
+	if len(st.Addons.Kured.RebootDays) == 0 {
+		st.Addons.Kured.RebootDays = def.Kured.RebootDays
+	}
+	if st.Addons.Descheduler.Schedule == "" {
+		st.Addons.Descheduler.Schedule = def.Descheduler.Schedule
+	}
+	if st.Addons.Descheduler.LowNodePodThreshold <= 0 {
+		st.Addons.Descheduler.LowNodePodThreshold = def.Descheduler.LowNodePodThreshold
+	}
+	if st.Addons.Descheduler.TargetPodThreshold <= 0 {
+		st.Addons.Descheduler.TargetPodThreshold = def.Descheduler.TargetPodThreshold
+	}
+	if len(st.Addons.Spegel.MirroredRegistries) == 0 {
+		st.Addons.Spegel.MirroredRegistries = def.Spegel.MirroredRegistries
+	}
+	if st.Addons.Spegel.HostPort <= 0 {
+		st.Addons.Spegel.HostPort = def.Spegel.HostPort
+	}
+	if st.Addons.Spegel.NodePort <= 0 {
+		st.Addons.Spegel.NodePort = def.Spegel.NodePort
+	}
+	if st.Addons.DNS.AdGuardReplicas <= 0 {
+		st.Addons.DNS.AdGuardReplicas = def.DNS.AdGuardReplicas
+	}
+	if len(st.Addons.DNS.Upstreams) == 0 {
+		st.Addons.DNS.Upstreams = def.DNS.Upstreams
+	}
+}
+
+// Dir returns the platform state directory.
+func (m *Manager) Dir() string { return m.dir }
+
+// State returns a snapshot of the current platform state.
+func (m *Manager) State() State {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cp := m.state
+	if len(m.state.Bootstrap.Steps) > 0 {
+		cp.Bootstrap.Steps = append([]BootstrapStep(nil), m.state.Bootstrap.Steps...)
+	}
+	if len(m.state.Addons.Backups.IncludedNamespaces) > 0 {
+		cp.Addons.Backups.IncludedNamespaces = append([]string(nil), m.state.Addons.Backups.IncludedNamespaces...)
+	}
+	if len(m.state.Addons.Kured.RebootDays) > 0 {
+		cp.Addons.Kured.RebootDays = append([]string(nil), m.state.Addons.Kured.RebootDays...)
+	}
+	if len(m.state.Addons.Spegel.MirroredRegistries) > 0 {
+		cp.Addons.Spegel.MirroredRegistries = append([]string(nil), m.state.Addons.Spegel.MirroredRegistries...)
+	}
+	if len(m.state.Addons.DNS.Upstreams) > 0 {
+		cp.Addons.DNS.Upstreams = append([]string(nil), m.state.Addons.DNS.Upstreams...)
+	}
+	if len(m.state.Addons.DNS.Rewrites) > 0 {
+		cp.Addons.DNS.Rewrites = append([]DNSRewrite(nil), m.state.Addons.DNS.Rewrites...)
+	}
+	return cp
+}
+
+// Mode returns the current platform mode.
+func (m *Manager) Mode() Mode {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.state.Mode
+}
+
+// UpdateConfig atomically mutates non-mode configuration fields under lock and
+// persists state.json. Any attempt to downgrade mode is rejected.
+func (m *Manager) UpdateConfig(fn func(*State) error) (State, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.state
+	next := m.state
+	if err := fn(&next); err != nil {
+		return State{}, err
+	}
+	if err := ValidateTransition(m.state.Mode, next.Mode); err != nil {
+		return State{}, err
+	}
+	applyStateDefaults(&next)
+	if err := ValidateState(next); err != nil {
+		return State{}, err
+	}
+	m.state = next
+	if err := m.saveStateLocked(); err != nil {
+		m.state = prev
+		return State{}, err
+	}
+	return m.state, nil
+}
+
+// Save replaces non-mode configuration fields while enforcing the one-way
+// mode ratchet.
+func (m *Manager) Save(next State) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.state
+	if err := ValidateTransition(m.state.Mode, next.Mode); err != nil {
+		return err
+	}
+	applyStateDefaults(&next)
+	if err := ValidateState(next); err != nil {
+		return err
+	}
+	m.state = next
+	if err := m.saveStateLocked(); err != nil {
+		m.state = prev
+		return err
+	}
+	return nil
+}
+
+// ValidateTransition enforces that fleet mode can never move back to solo or off.
+func ValidateTransition(from, to Mode) error {
+	if err := ValidateMode(string(to)); err != nil {
+		return err
+	}
+	if from == ModeFleet && to != ModeFleet {
+		return ErrDowngradeUnsupported
+	}
+	return nil
+}
+
+// PromoteWarnings builds the operator-facing warning list shown before
+// confirming a solo -> fleet promotion.
+func (m *Manager) PromoteWarnings(req PromoteRequest) []string {
+	m.mu.RLock()
+	st := m.state
+	m.mu.RUnlock()
+
+	ep := strings.TrimSpace(req.Endpoint)
+	if ep == "" {
+		ep = st.ControlPlaneEndpoint
+	}
+	warnings := []string{
+		"One-way transition: promoting from solo mode to fleet mode cannot be reversed back to solo mode.",
+		fmt.Sprintf("Reachable endpoint required: joining nodes will connect to %s:6443; ensure this address is a static IP, DHCP reservation, or VIP/DNS name.", nonEmptyOr(ep, "<unset>")),
+		"Storage node affinity: existing volumes created on local-path are pinned to this node's disk; install a shared StorageClass (NFS, democratic-csi, or Longhorn) for workloads that must move between nodes.",
+	}
+	if st.Monitoring == MonitoringLite && req.Monitoring != MonitoringPrometheus {
+		warnings = append(warnings, "Monitoring remains on 'lite' (built-in Booty monitor). You can switch to 'prometheus' (kube-prometheus-stack) now or later.")
+	}
+	if st.Networking.MetalLBPool == "" && strings.TrimSpace(req.MetalLBPool) == "" {
+		warnings = append(warnings, "No MetalLB IP pool is configured yet; Envoy Gateway will remain on host ports until you configure a pool.")
+	}
+	return warnings
+}
+
+// Promote performs the one-way solo -> fleet transition. It validates
+// confirmation and endpoint reachability, applies optional fleet upgrades,
+// persists state.json, and mints an initial 24h enrollment token.
+func (m *Manager) Promote(req PromoteRequest) (PromoteResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	switch m.state.Mode {
+	case ModeOff:
+		return PromoteResult{}, ErrPlatformDisabled
+	case ModeFleet:
+		return PromoteResult{}, ErrAlreadyFleet
+	}
+	if !req.Confirm {
+		return PromoteResult{}, ErrConfirmationRequired
+	}
+
+	ep := strings.TrimSpace(req.Endpoint)
+	if ep == "" {
+		ep = m.state.ControlPlaneEndpoint
+	}
+	if err := validateFleetEndpoint(ep); err != nil {
+		return PromoteResult{}, err
+	}
+	if req.Monitoring != "" {
+		if err := ValidateMonitoring(string(req.Monitoring)); err != nil {
+			return PromoteResult{}, err
+		}
+	}
+
+	prev := m.state
+	next := m.state
+	next.ControlPlaneEndpoint = ep
+	if pool := strings.TrimSpace(req.MetalLBPool); pool != "" {
+		next.Networking.MetalLBPool = pool
+	}
+	if dom := strings.TrimSpace(req.Domain); dom != "" {
+		next.Networking.Domain = dom
+		next.Networking.Exposure = ExposureCustom
+	}
+	if req.Monitoring != "" {
+		next.Monitoring = req.Monitoring
+	}
+	if req.PXEEnabled != nil {
+		next.PXEEnabled = *req.PXEEnabled
+	}
+	if err := ValidateState(next); err != nil {
+		return PromoteResult{}, err
+	}
+	now := m.nowFunc().UTC()
+	next.Mode = ModeFleet
+	next.PromotedAt = now.Format(time.RFC3339)
+
+	m.state = next
+	if err := m.saveStateLocked(); err != nil {
+		m.state = prev
+		return PromoteResult{}, err
+	}
+	rawTok, exp, err := m.mintEnrollmentTokenLocked(DefaultEnrollmentTTL, "initial fleet promotion")
+	if err != nil {
+		return PromoteResult{}, fmt.Errorf("minting initial enrollment token: %w", err)
+	}
+
+	cp := m.state
+	return PromoteResult{
+		State:           cp,
+		Warnings:        m.promoteWarningsLocked(ep),
+		EnrollmentToken: rawTok,
+		TokenExpiresAt:  exp.Format(time.RFC3339),
+	}, nil
+}
+
+func (m *Manager) promoteWarningsLocked(ep string) []string {
+	return []string{
+		"Cluster promoted to fleet mode (irreversible).",
+		fmt.Sprintf("Workers will connect to %s:6443.", ep),
+		"Existing local-path PVCs remain bound to the control-plane node.",
+	}
+}
+
+// UpdateBootstrap persists an updated bootstrap state snapshot.
+func (m *Manager) UpdateBootstrap(b BootstrapState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.Bootstrap = b
+	return m.saveStateLocked()
+}
+
+func (m *Manager) saveStateLocked() error {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return fmt.Errorf("creating platform dir %s: %w", m.dir, err)
+	}
+	data, err := json.MarshalIndent(m.state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding platform state: %w", err)
+	}
+	data = append(data, '\n')
+	return config.WriteFileAtomic(filepath.Join(m.dir, StateFileName), data, 0o600)
+}
+
+func validateFleetEndpoint(endpoint string) error {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return ErrUnreachableEndpoint
+	}
+	host, _, err := config.ParseHostPort(endpoint)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnreachableEndpoint, err)
+	}
+	lower := strings.ToLower(host)
+	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
+		return fmt.Errorf("%w: %q is loopback", ErrUnreachableEndpoint, host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return fmt.Errorf("%w: %q is not reachable from other hosts", ErrUnreachableEndpoint, host)
+		}
+	}
+	return nil
+}
+
+func nonEmptyOr(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}

@@ -14,9 +14,11 @@ web:
 
 build: web
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty ./cmd
+	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/bootyctl ./cmd/bootyctl
 
 build-go:
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty ./cmd
+	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/bootyctl ./cmd/bootyctl
 
 run: build
 	./bin/booty --dataDir=data/ --debug
@@ -26,6 +28,12 @@ test: test-go test-web
 test-go:
 	go test $(GOPKGS) -race -timeout=5m
 
+test-e2e:
+	go test -tags=e2e -v -timeout=5m ./e2e
+
+test-e2e-cluster:
+	./hack/e2e-cluster.sh
+
 test-web:
 	cd web && npm run test:unit -- --run
 
@@ -33,19 +41,21 @@ lint: lint-go lint-web
 
 lint-go:
 	golangci-lint run $(GOPKGS)
+	golangci-lint run --build-tags=e2e ./e2e
 
 lint-web:
 	cd web && npm run lint && npm run format:check && npm run type-check
 
 vet:
 	go vet $(GOPKGS)
+	go vet -tags=e2e ./e2e
 
 fmt:
-	gofmt -l -w cmd pkg embed.go
+	gofmt -l -w cmd pkg e2e embed.go
 
 # Fails (non-zero) when any Go file is not gofmt-clean; for CI.
 fmt-check:
-	@test -z "$$(gofmt -l cmd pkg embed.go)" || { echo "gofmt: files need formatting:"; gofmt -l cmd pkg embed.go; exit 1; }
+	@test -z "$$(gofmt -l cmd pkg e2e embed.go)" || { echo "gofmt: files need formatting:"; gofmt -l cmd pkg e2e embed.go; exit 1; }
 
 # Rebuilds the embedded iPXE binaries in boot/ from the pinned upstream ref
 # (see hack/build-ipxe.sh and THIRD_PARTY_NOTICES.md). Run this only when
@@ -78,4 +88,4 @@ image-run: image
 clean:
 	rm -rf bin/ web/dist/
 
-.PHONY: web build build-go run test test-go test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-run clean
+.PHONY: web build build-go run test test-go test-e2e test-e2e-cluster test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-run clean

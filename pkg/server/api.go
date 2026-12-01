@@ -41,8 +41,8 @@ func validateHost(h *hardware.Host) error {
 			return err
 		}
 	}
-	if h.OS != "" && !hardware.IsValidOS(h.OS) {
-		return fmt.Errorf("invalid os %q: must be one of %s", h.OS, hardware.ValidOSList())
+	if h.OS != "" && h.OS != hardware.OSLinux && !hardware.IsValidOS(h.OS) {
+		return fmt.Errorf("invalid os %q: must be one of %s, %s", h.OS, hardware.ValidOSList(), hardware.OSLinux)
 	}
 	if err := versions.ValidateHostOS(h); err != nil {
 		return err
