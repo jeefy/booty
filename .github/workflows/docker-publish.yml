@@ -168,7 +168,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libtirpc3 libaio1t64 || true
-          sudo cp -a "$RUNNER_TEMP"/zfs-stage/. /
+          # Ubuntu is usr-merged (/lib, /sbin are symlinks); cp -a cannot
+          # merge a staged directory onto them, tar can.
+          sudo tar -C "$RUNNER_TEMP/zfs-stage" -cf - . | sudo tar -C / --keep-directory-symlink -xf -
           sudo ldconfig
           sudo modprobe -r zfs spl 2>/dev/null || true
           dir=$(find /lib/modules/"$(uname -r)"/extra -name spl.ko -printf '%h' -quit)
