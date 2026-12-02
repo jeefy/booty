@@ -63,18 +63,45 @@ sign enrollment certificates (CSR signer `flightctl.io/enrollment`).
 
 ### Agent on Bluefin / bootc hosts
 
-The agent ships as the `flightctl-agent` RPM from rpm.flightctl.io. On
-bootc images (Bluefin, Fedora bootc) add it at image build time:
+The agent ships as the `flightctl-agent` RPM from
+[rpm.flightctl.io](https://rpm.flightctl.io/), which publishes two repo
+files: `flightctl-fedora.repo` (Fedora 41–44, `baseurl` uses
+`$releasever`) and `flightctl-epel.repo` (EL9/EL10, CentOS Stream bootc).
+Both are signed with the `@redhat-et/flightctl` COPR key; the COPR itself
+(`dnf copr enable @redhat-et/flightctl`) carries the same builds, but the
+upstream install guide documents the rpm.flightctl.io repo files.
+
+**Bluefin and other bootc workstations: layer it into the image.** Bluefin
+is image-based; the supported way to add a system package is a derived
+image (Universal Blue's image template / your own Containerfile), not local
+`rpm-ostree install` layering, which slows every update and is lost on a
+rebase. Install the agent with its weak dependencies on image-mode hosts so
+`flightctl-greenboot` comes along:
 
 ```Dockerfile
-RUN dnf -y copr enable @redhat-et/flightctl && \
+FROM ghcr.io/ublue-os/bluefin:stable
+RUN curl -fsSLo /etc/yum.repos.d/flightctl.repo \
+      https://rpm.flightctl.io/flightctl-fedora.repo && \
     dnf -y install flightctl-agent && \
+    dnf clean all && \
     systemctl enable flightctl-agent.service
 ```
 
-then drop the bundle's config.yaml into `/etc/flightctl/` (Ignition, the
-install command, or by hand, mode 0600) and restart `flightctl-agent`.
-On package-mode Fedora the install script runs `dnf install` itself.
+For a CentOS Stream / EL bootc base use `flightctl-epel.repo` instead. Do
+not bake the enrollment config into a shared image (it is a per-host
+enrollment credential); drop the bundle's `config.yaml`
+into `/etc/flightctl/` at first boot (Ignition, the install command or by
+hand, mode 0600) and restart `flightctl-agent`. Once the agent manages the
+host, `spec.template.spec.os.image` on its fleet moves it to new image
+builds (`bootc switch` on the device).
+
+A one-off test machine can use `rpm-ostree install flightctl-agent` after
+dropping the repo file into `/etc/yum.repos.d/` (reboot to apply); system
+extensions (sysext) are not a supported packaging of the agent.
+
+On package-mode Fedora/EL hosts add the repo file and run
+`dnf install --setopt=install_weak_deps=False flightctl-agent` yourself;
+Booty's install command only writes the config and enables the service.
 Booty does not build images.
 
 ## API
