@@ -113,3 +113,4 @@ typed audited override, CLI and web support. Unit tests and helm render pass.
 Not verified on hardware: OTLP end-to-end through the flightctl gateway,
 on-device node_exporter metrics, Trivy/Cosign pods against a real registry,
 alert firing. Settings page has no telemetry/image-check form yet (CLI/API only).
+Real-environment checklist: [verification-checklist.md](../verification-checklist.md).
