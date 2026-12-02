@@ -90,7 +90,7 @@ const canConfirm = computed(() => {
 </script>
 
 <template>
-  <span class="power-actions" data-testid="power-actions">
+  <span class="power-actions" data-testid="power-actions" data-requires="operator">
     <template v-if="!pending">
       <button
         v-for="b in buttons"

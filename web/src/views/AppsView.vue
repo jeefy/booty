@@ -514,6 +514,7 @@ onMounted(() => {
           <button
             class="btn btn-primary"
             type="submit"
+            data-requires="operator"
             :disabled="searchBusy"
             data-testid="artifacthub-search-btn"
           >
@@ -597,7 +598,12 @@ onMounted(() => {
             />
           </div>
           <div class="col-md-2">
-            <button class="btn btn-sm btn-primary w-100" type="submit" :disabled="repoBusy">
+            <button
+              class="btn btn-sm btn-primary w-100"
+              type="submit"
+              data-requires="operator"
+              :disabled="repoBusy"
+            >
               Add Repo
             </button>
           </div>
@@ -740,7 +746,12 @@ onMounted(() => {
           >
             Cancel
           </button>
-          <button class="btn btn-sm btn-primary" type="submit" :disabled="installBusy">
+          <button
+            class="btn btn-sm btn-primary"
+            type="submit"
+            data-requires="operator"
+            :disabled="installBusy"
+          >
             {{ installBusy ? 'Committing…' : isEditing ? 'Save Changes' : 'Install via GitOps' }}
           </button>
         </div>

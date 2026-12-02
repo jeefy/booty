@@ -476,7 +476,12 @@ onMounted(() => {
             >
               Cancel
             </button>
-            <button class="btn btn-sm btn-primary" type="submit" :disabled="receiverBusy">
+            <button
+              class="btn btn-sm btn-primary"
+              type="submit"
+              data-requires="operator"
+              :disabled="receiverBusy"
+            >
               {{ receiverBusy ? 'Saving…' : 'Save Receiver' }}
             </button>
           </div>

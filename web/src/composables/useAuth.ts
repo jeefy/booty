@@ -1,0 +1,98 @@
+import { computed, ref } from 'vue'
+
+export type Role = 'viewer' | 'operator' | 'admin'
+
+export interface AuthIdentity {
+  username: string
+  email?: string
+  groups?: string[]
+  role: Role
+  method: string
+}
+
+export interface AuthMe {
+  mode: string
+  authenticated: boolean
+  identity?: AuthIdentity
+  csrfToken?: string
+}
+
+const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
+const me = ref<AuthMe | null>(null)
+let csrfToken = ''
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+export function readCookie(name: string): string {
+  for (const part of document.cookie.split(';')) {
+    const [k, ...v] = part.trim().split('=')
+    if (k === name) return decodeURIComponent(v.join('='))
+  }
+  return ''
+}
+
+export function loginURL(): string {
+  const ret = window.location.pathname + window.location.search + window.location.hash
+  return `/auth/login?return=${encodeURIComponent(ret)}`
+}
+
+/** Wraps window.fetch: adds X-CSRF-Token to same-origin mutations and
+ * sends the browser to the login page on 401. */
+export function installFetchAuth(): void {
+  const orig = window.fetch.bind(window)
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const sameOrigin = url.startsWith('/') || url.startsWith(window.location.origin)
+    if (sameOrigin && MUTATING.has(method)) {
+      const token = readCookie('booty_csrf') || csrfToken
+      if (token) {
+        const headers = new Headers(
+          init?.headers ?? (input instanceof Request ? input.headers : undefined)
+        )
+        headers.set('X-CSRF-Token', token)
+        init = { ...init, headers }
+      }
+    }
+    const res = await orig(input, init)
+    if (res.status === 401 && sameOrigin && !url.includes('/auth/') && me.value?.mode === 'oidc') {
+      window.location.assign(loginURL())
+    }
+    return res
+  }
+}
+
+export async function loadAuth(): Promise<AuthMe | null> {
+  try {
+    const res = await fetch('/auth/me', { headers: { Accept: 'application/json' } })
+    if (!res.ok) return null
+    me.value = (await res.json()) as AuthMe
+    csrfToken = me.value.csrfToken ?? ''
+    if (me.value.mode === 'oidc' && !me.value.authenticated) {
+      window.location.assign(loginURL())
+    }
+  } catch {
+    me.value = null
+  }
+  return me.value
+}
+
+export function useAuth() {
+  const role = computed<Role>(
+    () => me.value?.identity?.role ?? (me.value?.mode === 'oidc' ? 'viewer' : 'admin')
+  )
+  const can = (needed: Role) => RANK[role.value] >= RANK[needed]
+  return {
+    me,
+    role,
+    can,
+    canOperate: computed(() => can('operator')),
+    isAdmin: computed(() => can('admin')),
+    authEnabled: computed(() => me.value?.mode === 'oidc')
+  }
+}
+
+export function _resetAuthForTests(value: AuthMe | null = null): void {
+  me.value = value
+  csrfToken = value?.csrfToken ?? ''
+}

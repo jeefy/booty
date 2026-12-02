@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { useAuth } from './composables/useAuth'
+
+const { me, role, canOperate, authEnabled } = useAuth()
 
 const navOpen = ref(false)
 const route = useRoute()
@@ -60,6 +63,11 @@ watch(
             <RouterLink class="nav-link" to="/about">About</RouterLink>
           </li>
         </ul>
+        <span v-if="authEnabled && me?.identity" class="navbar-text small me-3 user-menu">
+          <span class="text-light">{{ me.identity.email || me.identity.username }}</span>
+          <span class="badge text-bg-secondary ms-1">{{ role }}</span>
+          <a class="ms-2 text-secondary" href="/auth/logout">Log out</a>
+        </span>
         <a
           class="nav-link small text-secondary"
           href="https://github.com/jeefy/booty/"
@@ -72,10 +80,23 @@ watch(
     </div>
   </nav>
 
-  <main id="main-content" class="container" tabindex="-1">
+  <main
+    id="main-content"
+    class="container"
+    :class="{ 'booty-readonly': !canOperate }"
+    tabindex="-1"
+  >
     <RouterView />
   </main>
 </template>
+
+<style>
+/* Actions marked data-requires="operator" are hidden from viewers; the
+   server enforces the role regardless. */
+.booty-readonly [data-requires='operator'] {
+  display: none !important;
+}
+</style>
 
 <style scoped>
 .app-navbar {

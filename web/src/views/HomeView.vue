@@ -656,6 +656,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="submit"
+                  data-requires="operator"
                   class="btn btn-sm btn-danger"
                   :disabled="!promoteConfirmChecked || promoteBusy"
                   data-testid="promote-confirm-btn"
@@ -963,6 +964,7 @@ onUnmounted(() => {
                 </div>
                 <button
                   type="submit"
+                  data-requires="operator"
                   class="btn btn-sm btn-primary mt-2"
                   :disabled="addonsBusy"
                   data-testid="storage-save-btn"
@@ -1081,6 +1083,7 @@ onUnmounted(() => {
                   </span>
                   <button
                     type="submit"
+                    data-requires="operator"
                     class="btn btn-sm btn-primary"
                     :disabled="addonsBusy"
                     data-testid="save-backups-btn"
@@ -1153,6 +1156,7 @@ onUnmounted(() => {
                 <div class="col-md-3 d-flex justify-content-end">
                   <button
                     type="submit"
+                    data-requires="operator"
                     class="btn btn-sm btn-primary"
                     :disabled="addonsBusy"
                     data-testid="save-dns-btn"
@@ -1491,7 +1495,12 @@ onUnmounted(() => {
             aria-label="Flatcar version to pin"
             :disabled="pinBusy"
           />
-          <button class="btn btn-primary" type="submit" :disabled="pinBusy || !pinInput.trim()">
+          <button
+            class="btn btn-primary"
+            type="submit"
+            data-requires="operator"
+            :disabled="pinBusy || !pinInput.trim()"
+          >
             Pin version
           </button>
           <button
