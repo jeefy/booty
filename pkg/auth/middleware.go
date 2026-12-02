@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 )
@@ -83,6 +85,20 @@ func (w *statusWriter) Flush() {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// Hijack lets WebSocket handlers take over the connection (recorded as
+// 101 Switching Protocols).
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("response writer cannot hijack")
+	}
+	c, rw, err := h.Hijack()
+	if err == nil && w.status == 0 {
+		w.status = http.StatusSwitchingProtocols
+	}
+	return c, rw, err
+}
+
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	data, _ := json.Marshal(map[string]string{"error": msg})
 	w.Header().Set("Content-Type", "application/json")
@@ -104,7 +120,11 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 			next.ServeHTTP(w, r)
 			return
 		}
-		mut := Mutating(r.Method)
+		// A WebSocket upgrade opens an interactive channel: it gets the
+		// CSRF and Origin checks of a mutation and its refusals are
+		// audited; the handler audits the session itself.
+		upgrade := IsWebSocketUpgrade(r)
+		mut := Mutating(r.Method) || upgrade
 		id, err := a.Identify(r)
 		var t *auditTarget
 		if mut {
@@ -119,6 +139,9 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 				st := sw.status
 				if st == 0 {
 					st = http.StatusOK
+				}
+				if upgrade && st == http.StatusSwitchingProtocols {
+					return
 				}
 				res := "ok"
 				switch {
@@ -149,6 +172,10 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 		}
 		if id.Role < need {
 			writeErr(w, http.StatusForbidden, "requires role "+need.String()+" (you are "+id.Role.String()+")")
+			return
+		}
+		if upgrade && !a.SameOrigin(r) {
+			writeErr(w, http.StatusForbidden, "cross-origin WebSocket refused")
 			return
 		}
 		if mut && !a.CheckCSRF(r, id) {

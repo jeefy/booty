@@ -25,6 +25,16 @@ type AuditEntry struct {
 	Result string `json:"result"`
 	Remote string `json:"remote,omitempty"`
 	Auth   string `json:"auth"`
+	// Session fields (remote console): Event is console.start or
+	// console.stop; Reason is the user's stated reason; Bytes are stdin
+	// (in) and stdout/stderr (out) payload bytes; End says why it stopped.
+	Event           string  `json:"event,omitempty"`
+	Session         string  `json:"session,omitempty"`
+	Reason          string  `json:"reason,omitempty"`
+	BytesIn         int64   `json:"bytesIn,omitempty"`
+	BytesOut        int64   `json:"bytesOut,omitempty"`
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
+	End             string  `json:"end,omitempty"`
 }
 
 // AuditLog keeps the newest entries in memory and appends every entry to
@@ -76,7 +86,7 @@ func (l *AuditLog) push(e AuditEntry) {
 
 // Record logs e to the server log, the ring and the file.
 func (l *AuditLog) Record(e AuditEntry) {
-	slog.Info("Audit", "user", e.User, "role", e.Role.String(), "method", e.Method, "route", e.Route, "target", e.Target, "status", e.Status, "result", e.Result, "remote", e.Remote, "auth", e.Auth)
+	slog.Info("Audit", "user", e.User, "role", e.Role.String(), "method", e.Method, "route", e.Route, "target", e.Target, "status", e.Status, "result", e.Result, "remote", e.Remote, "auth", e.Auth, "event", e.Event, "session", e.Session, "reason", e.Reason, "bytesIn", e.BytesIn, "bytesOut", e.BytesOut, "end", e.End)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.push(e)

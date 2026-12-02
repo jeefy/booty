@@ -382,3 +382,48 @@ func TestClientConfig(t *testing.T) {
 		t.Fatalf("client config: %+v", cc)
 	}
 }
+
+func TestWebSocketUpgradeCSRFAndOrigin(t *testing.T) {
+	e := newEnv(t, false)
+	c := login(t, e)
+	csrf := cookie(c, e.srv.URL, auth.CSRFCookie)
+	op := e.p.IDToken(webClient, "")
+	send := func(cl *http.Client, hdr map[string]string) int {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/ws", nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		res, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	same := e.srv.URL
+	cases := []struct {
+		name string
+		cl   *http.Client
+		hdr  map[string]string
+		want int
+	}{
+		{"session without CSRF subprotocol", c, map[string]string{"Origin": same, "Sec-WebSocket-Protocol": "v5.channel.k8s.io"}, 403},
+		{"session with wrong CSRF", c, map[string]string{"Origin": same, "Sec-WebSocket-Protocol": "v5.channel.k8s.io, booty.csrf.nope"}, 403},
+		{"session cross-origin", c, map[string]string{"Origin": "https://evil.example", "Sec-WebSocket-Protocol": "v5.channel.k8s.io, booty.csrf." + csrf.Value}, 403},
+		{"session same-origin with CSRF", c, map[string]string{"Origin": same, "Sec-WebSocket-Protocol": "v5.channel.k8s.io, booty.csrf." + csrf.Value}, 200},
+		{"session CSRF in query is not accepted", c, map[string]string{"Origin": same}, 403},
+		{"bearer without Origin", http.DefaultClient, map[string]string{"Authorization": "Bearer " + op}, 200},
+		{"bearer cross-origin", http.DefaultClient, map[string]string{"Authorization": "Bearer " + op, "Origin": "http://evil.example"}, 403},
+	}
+	for _, tc := range cases {
+		if got := send(tc.cl, tc.hdr); got != tc.want {
+			t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	entries := e.a.Audit.Entries(auth.AuditQuery{Route: "/ws", Result: "denied"})
+	if len(entries) != 5 {
+		t.Fatalf("denied upgrades audited: %d", len(entries))
+	}
+}

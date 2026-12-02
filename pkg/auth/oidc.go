@@ -290,8 +290,9 @@ func (a *Authenticator) session(r *http.Request) (*session, error) {
 	return &s, nil
 }
 
-// CheckCSRF verifies the X-CSRF-Token header of a cookie-authenticated
-// request against the session's token. Bearer and --auth=none requests
+// CheckCSRF verifies the X-CSRF-Token header (on a WebSocket upgrade: the
+// booty.csrf.<token> subprotocol) of a cookie-authenticated request
+// against the session's token. Bearer and --auth=none requests
 // pass: browsers never attach either cross-site.
 func (a *Authenticator) CheckCSRF(r *http.Request, id *Identity) bool {
 	if id == nil || id.Method != "session" {
@@ -302,7 +303,10 @@ func (a *Authenticator) CheckCSRF(r *http.Request, id *Identity) bool {
 		return false
 	}
 	got := r.Header.Get(CSRFHeader)
-	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.CSRF)) == 1
+	if got == "" && IsWebSocketUpgrade(r) {
+		got = csrfFromSubprotocol(r)
+	}
+	return constantEq(got, s.CSRF)
 }
 
 func (a *Authenticator) setCookie(w http.ResponseWriter, r *http.Request, name, value string, maxAge int, httpOnly bool) {
