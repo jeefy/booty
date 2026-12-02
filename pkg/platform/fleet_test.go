@@ -135,3 +135,61 @@ func TestFleetHelmTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetTelemetryAndImageChecks(t *testing.T) {
+	st := fleetState()
+	st.Monitoring = MonitoringPrometheus
+	st.Addons.Fleet.Telemetry = true
+	st.Addons.Fleet.ImageChecks.Enabled = true
+	if err := ValidateState(st); err != nil {
+		t.Fatal(err)
+	}
+	files := RenderAddonFiles("http://git/r.git", st)
+	for _, f := range append(append([]string{}, TelemetryFiles...), ImageCheckFiles...) {
+		if _, ok := files[f]; !ok {
+			t.Errorf("missing %s", f)
+		}
+	}
+	if !strings.Contains(string(files["envoy-gateway/routes/flightctl.yaml"]), `"telemetry.fleet.home.lan"`) {
+		t.Error("no telemetry route")
+	}
+	if !strings.Contains(string(files["flightctl/values.yaml"]), TelemetryCollectorOTLP) {
+		t.Error("gateway not forwarding")
+	}
+	docs := helmTemplate(t, "flightctl", FleetNamespace, "oci://quay.io/flightctl/charts/flightctl", "", FleetChartVersion, string(files["flightctl/values.yaml"]))
+	cm := findObject(docs, "ConfigMap", "flightctl-telemetry-gateway-config")
+	if b, _ := yaml.Marshal(cm); !strings.Contains(string(b), "fleet-telemetry-opentelemetry-collector") {
+		t.Errorf("gateway config lacks forward: %s", b)
+	}
+	otel := helmTemplate(t, "fleet-telemetry", TelemetryNamespace, "opentelemetry-collector", "https://open-telemetry.github.io/opentelemetry-helm-charts", OTelCollectorChartVersion, string(files["fleet-telemetry/values.yaml"]))
+	svc := findObject(otel, "Service", "fleet-telemetry-opentelemetry-collector")
+	if svc == nil || findObject(otel, "ServiceMonitor", "fleet-telemetry-opentelemetry-collector") == nil {
+		t.Fatal("collector Service/ServiceMonitor missing")
+	}
+	ports := servicePorts(svc)
+	if !containsInt(ports, 4318) || !containsInt(ports, 9464) {
+		t.Errorf("collector ports %v", ports)
+	}
+	var rule map[string]any
+	if err := yaml.Unmarshal(files["monitoring/rules/fleet-telemetry.yaml"], &rule); err != nil || !strings.Contains(string(files["monitoring/rules/fleet-telemetry.yaml"]), "WorkstationStale") {
+		t.Errorf("rules: %v", err)
+	}
+	st.Monitoring = MonitoringLite
+	if ValidateState(st) == nil {
+		t.Error("telemetry accepted without prometheus")
+	}
+	st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled = false, false
+	del := strings.Join(DisabledAddonDeletePaths(st), ",")
+	if !strings.Contains(del, "fleet-telemetry/values.yaml") || !strings.Contains(del, "trivy/values.yaml") {
+		t.Error("disabled telemetry/trivy not pruned")
+	}
+}
+
+func containsInt(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}

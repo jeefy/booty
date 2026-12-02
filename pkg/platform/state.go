@@ -444,6 +444,9 @@ func ValidateState(st State) error {
 	if err := ValidateMetalLBPool(st.Networking.MetalLBPool); err != nil {
 		return err
 	}
+	if st.Addons.Fleet.Enabled && st.Addons.Fleet.Telemetry && st.Monitoring != MonitoringPrometheus {
+		return errors.New("fleet.telemetry needs monitoring: prometheus (the collector exports to Prometheus)")
+	}
 	return ValidateAddons(st.Addons)
 }
 

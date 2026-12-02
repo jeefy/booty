@@ -12,12 +12,24 @@ import (
 	"strings"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"github.com/jeefy/booty/pkg/imagecheck"
 )
 
 // FleetChartVersion is the pinned Flight Control Helm chart
 // (oci://quay.io/flightctl/charts/flightctl); Renovate bumps the Argo CD
 // Application's targetRevision.
 const FleetChartVersion = "1.4.1"
+
+// Telemetry and image-check charts (Renovate bumps the Applications).
+const (
+	OTelCollectorChartVersion = "0.184.1"
+	OTelCollectorImage        = "otel/opentelemetry-collector-contrib"
+	TrivyChartVersion         = "0.29.0"
+	// TelemetryNamespace runs the OpenTelemetry Collector.
+	TelemetryNamespace = "fleet-telemetry"
+	// TelemetryCollectorOTLP is the collector's OTLP/HTTP Service.
+	TelemetryCollectorOTLP = "http://fleet-telemetry-opentelemetry-collector." + TelemetryNamespace + ".svc.cluster.local:4318"
+)
 
 // Flight Control deployment constants shared by the renderer, Booty's
 // client discovery (pkg/fleet) and the docs.
@@ -65,6 +77,20 @@ type FleetConfig struct {
 	DBStorageSize string `json:"dbStorageSize,omitempty"`
 	// StorageClass for the PostgreSQL volume (default: cluster default).
 	StorageClass string `json:"storageClass,omitempty"`
+	// Telemetry turns on workstation telemetry: devices send OTLP to
+	// telemetry.<Domain> (mTLS with their device certificates), the
+	// flightctl telemetry gateway forwards it to an in-cluster OpenTelemetry
+	// Collector that Prometheus scrapes. Needs monitoring: prometheus.
+	Telemetry bool `json:"telemetry,omitempty"`
+	// ImageChecks scans OS images (Trivy server + Cosign) before a fleet
+	// rolls them out.
+	ImageChecks ImageChecksConfig `json:"imageChecks,omitzero"`
+}
+
+// ImageChecksConfig deploys the Trivy server and sets the rollout policy.
+type ImageChecksConfig struct {
+	Enabled bool `json:"enabled"`
+	imagecheck.Policy
 }
 
 var (
@@ -122,6 +148,11 @@ func validateFleet(a AddonsConfig) error {
 	}
 	if !f.Enabled {
 		return nil
+	}
+	if f.ImageChecks.Enabled {
+		if err := f.ImageChecks.Policy.Validate(); err != nil {
+			return fmt.Errorf("fleet.%w", err)
+		}
 	}
 	if f.Domain != "" && !dnsNameRe.MatchString(strings.Trim(f.Domain, ".")) {
 		return fmt.Errorf("fleet.domain %q is not a DNS name", f.Domain)
@@ -194,7 +225,7 @@ db:
       size: %s
 kv:
   passwordSecretName: %s
-# Remote console (F4): flightctl-remote-access relays console sessions;
+%s# Remote console (F4): flightctl-remote-access relays console sessions;
 # devices dial agent-remote-access.<domain>, derived by the agent from its
 # agent-api URL. On by default in the chart; pinned here so a chart default
 # change cannot silently break the console.
@@ -216,7 +247,7 @@ alertmanagerProxy:
   enabled: false
 `, yamlQuote(st.FleetDomain()), yamlQuote(f.StorageClass), yamlQuote(f.IssuerCA), yamlQuote(st.FleetIssuer()),
 		yamlQuote(st.FleetClientID()), yamlQuote(FleetOrganization),
-		FleetDBMasterSecretName, FleetDBAppSecretName, FleetDBMigrationSecretName, yamlQuote(size), FleetKVSecretName)
+		FleetDBMasterSecretName, FleetDBAppSecretName, FleetDBMigrationSecretName, yamlQuote(size), FleetKVSecretName, telemetryGatewayValues(st))
 	return b.String()
 }
 
@@ -265,6 +296,9 @@ func fleetRoutes(st State) []fleetRoute {
 		{"flightctl-agent-api", "agent-api." + d, "flightctl-api-agent", 7443},
 		{"flightctl-agent-remote-access", "agent-remote-access." + d, "flightctl-remote-access-agent", 7444},
 	}
+	if st.Addons.Fleet.Telemetry {
+		rs = append(rs, fleetRoute{"flightctl-telemetry", "telemetry." + d, "flightctl-telemetry-gateway", 4317})
+	}
 	return rs
 }
 
@@ -286,14 +320,31 @@ func renderFleetGatewayListener(st State) string {
 }
 
 func renderFleetFiles(repoURL string, st State) map[string][]byte {
-	return map[string][]byte{
+	files := map[string][]byte{
 		"argocd-apps/flightctl.yaml":          []byte(renderMultiSourceApp("flightctl", FleetNamespace, "quay.io/flightctl/charts", "flightctl", FleetChartVersion, repoURL, "flightctl/values.yaml")),
 		"flightctl/values.yaml":               []byte(renderFleetValues(st)),
 		"envoy-gateway/routes/flightctl.yaml": []byte(renderFleetRoutes(st)),
 	}
+	if st.Addons.Fleet.Telemetry {
+		files["argocd-apps/fleet-telemetry.yaml"] = []byte(renderMultiSourceApp("fleet-telemetry", TelemetryNamespace, "https://open-telemetry.github.io/opentelemetry-helm-charts", "opentelemetry-collector", OTelCollectorChartVersion, repoURL, "fleet-telemetry/values.yaml"))
+		files["fleet-telemetry/values.yaml"] = []byte(renderTelemetryValues())
+		files["monitoring/rules/fleet-telemetry.yaml"] = []byte(renderTelemetryRules())
+	}
+	if st.Addons.Fleet.ImageChecks.Enabled {
+		files["argocd-apps/trivy.yaml"] = []byte(renderMultiSourceWithDirApp("trivy", imagecheck.Namespace, "https://aquasecurity.github.io/helm-charts", "trivy", TrivyChartVersion, repoURL, "trivy/values.yaml", "trivy/extra", "", false))
+		files["trivy/values.yaml"] = []byte(renderTrivyValues())
+		files["trivy/extra/imagecheck-podtemplate.yaml"] = []byte(renderImageCheckPodTemplate())
+	}
+	return files
 }
 
 var fleetFiles = []string{"argocd-apps/flightctl.yaml", "flightctl/values.yaml", "envoy-gateway/routes/flightctl.yaml"}
+
+// TelemetryFiles and ImageCheckFiles are pruned when their toggle is off.
+var (
+	TelemetryFiles  = []string{"argocd-apps/fleet-telemetry.yaml", "fleet-telemetry/values.yaml", "monitoring/rules/fleet-telemetry.yaml"}
+	ImageCheckFiles = []string{"argocd-apps/trivy.yaml", "trivy/values.yaml", "trivy/extra/imagecheck-podtemplate.yaml"}
+)
 
 // renderDexFleetClient adds the flightctl static client to the bundled Dex:
 // confidential, client_credentials for Booty's service identity (tokens
