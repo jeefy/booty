@@ -26,6 +26,7 @@ func addFlightctlCmds(fleet *cobra.Command, opts *cliOptions) {
 		newFleetDevicesCmd(opts),
 		newFleetFleetsCmd(opts),
 		newFleetEventsCmd(opts),
+		newFleetConsoleCmd(opts),
 	)
 }
 
@@ -387,7 +388,94 @@ func newFleetDevicesCmd(opts *cliOptions) *cobra.Command {
 			return err
 		},
 	}
-	cmd.AddCommand(list, get, label)
+	cmd.AddCommand(list, get, label, newFleetResumeCmd(opts), newFleetDecommissionCmd(opts), newFleetRenderedCmd(opts))
+	return cmd
+}
+
+func newFleetResumeCmd(opts *cliOptions) *cobra.Command {
+	return &cobra.Command{
+		Use:   "resume <name>",
+		Short: "Resume a device paused after a spec conflict",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var res struct {
+				Resumed int `json:"resumed"`
+			}
+			if _, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/devices/"+url.PathEscape(args[0])+"/resume", map[string]any{}, &res); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: resumed %d device(s)\n", args[0], res.Resumed)
+			return err
+		},
+	}
+}
+
+func newFleetDecommissionCmd(opts *cliOptions) *cobra.Command {
+	var target, confirm string
+	cmd := &cobra.Command{
+		Use:   "decommission <name> --confirm <name>",
+		Short: "Decommission a device (Unenroll or FactoryReset); irreversible",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if confirm != args[0] {
+				return fmt.Errorf("type the device name: --confirm %s", args[0])
+			}
+			body := map[string]any{"target": target, "confirm": confirm}
+			if _, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/devices/"+url.PathEscape(args[0])+"/decommission", body, nil); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: decommission (%s) requested\n", args[0], target)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&target, "target", "Unenroll", "Unenroll or FactoryReset")
+	cmd.Flags().StringVar(&confirm, "confirm", "", "The device name, to confirm")
+	return cmd
+}
+
+func newFleetRenderedCmd(opts *cliOptions) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "rendered <name>",
+		Short: "Show a device's rendered spec and its drift from the fleet template",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var v struct {
+				Fleet, Base, TemplateVersion, FleetTemplateVersion, RenderedVersion string
+				Outdated, ConflictPaused                                            bool
+				Diff                                                                []struct {
+					Path, Op      string
+					Parameterized bool
+				}
+			}
+			raw, err := opts.client().doJSON(cmd.Context(), http.MethodGet, "/api/fleet/devices/"+url.PathEscape(args[0])+"/rendered", nil, &v)
+			if err != nil || asJSON {
+				if err != nil {
+					return err
+				}
+				return printRaw(cmd, raw)
+			}
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "fleet: %s  base: %s  template: %s (fleet at %s)  rendered: %s\n", dash(v.Fleet), v.Base, dash(v.TemplateVersion), dash(v.FleetTemplateVersion), dash(v.RenderedVersion))
+			if v.Outdated {
+				_, _ = fmt.Fprintln(out, "device renders an outdated template version")
+			}
+			if v.ConflictPaused {
+				_, _ = fmt.Fprintln(out, "device is paused after a conflict (bootyctl fleet devices resume)")
+			}
+			if len(v.Diff) == 0 {
+				_, err = fmt.Fprintln(out, "no drift")
+				return err
+			}
+			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "PATH\tCHANGE\tPARAMETERIZED")
+			for _, d := range v.Diff {
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%v\n", d.Path, d.Op, d.Parameterized)
+			}
+			return tw.Flush()
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print raw JSON")
 	return cmd
 }
 
