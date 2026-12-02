@@ -1,0 +1,112 @@
+package platform
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestValidateZFSDatasetName(t *testing.T) {
+	for _, ok := range []string{"tank", "tank/k8s", "Pool1/a_b-c.d:e"} {
+		if err := ValidateZFSDatasetName("f", ok); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "/tank", "tank/", "tank//a", "tank/../a", "1tank/a", "mirror0/a", "log/a", "c0t0/a",
+		"tank/a@snap", "tank/a#bm", "tank/a b", "tank/%a", strings.Repeat("a", 256)} {
+		if err := ValidateZFSDatasetName("f", bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestValidateStorage(t *testing.T) {
+	ok := func() AddonsConfig {
+		a := DefaultAddonsConfig(ModeSolo)
+		a.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", ReclaimPolicy: StorageReclaimRetain, DefaultClass: StorageDefaultZvol, Zvol: true}
+		return a
+	}
+	if err := ValidateAddons(ok()); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]func(*StorageConfig){
+		"parentDataset when enabled": func(c *StorageConfig) { c.ParentDataset = "" },
+		"not a pool root":            func(c *StorageConfig) { c.ParentDataset = "tank" },
+		"storage.parentDataset":      func(c *StorageConfig) { c.ParentDataset = "tank/a@b" },
+		"storage.snapshotParent":     func(c *StorageConfig) { c.SnapshotParentDataset = "tank/x y" },
+		"must not equal or nest":     func(c *StorageConfig) { c.SnapshotParentDataset = "tank/k8s/snaps" },
+		"nest with":                  func(c *StorageConfig) { c.SnapshotParentDataset = "tank" },
+		"reclaimPolicy":              func(c *StorageConfig) { c.ReclaimPolicy = "Recycle" },
+		"defaultClass \"nfs\"":       func(c *StorageConfig) { c.DefaultClass = "nfs" },
+		"requires storage.zvol":      func(c *StorageConfig) { c.Zvol = false },
+	}
+	for want, mutate := range bad {
+		a := ok()
+		mutate(&a.Storage)
+		if err := ValidateAddons(a); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+	// Disabled with nothing configured is valid (the default).
+	if err := ValidateAddons(DefaultAddonsConfig(ModeSolo)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenderStorageAddon(t *testing.T) {
+	st := DefaultState(ModeSolo, "10.0.0.1")
+	files := RenderAddonFiles("http://gitea/homelab.git", st)
+	for _, p := range storageFiles {
+		if _, ok := files[p]; ok {
+			t.Errorf("%s rendered while storage disabled", p)
+		}
+	}
+	if del := DisabledAddonDeletePaths(st); !slices.Contains(del, "argocd-apps/democratic-csi-dataset.yaml") {
+		t.Errorf("disabled storage not pruned: %v", del)
+	}
+
+	st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", DefaultClass: StorageDefaultDataset}
+	files = RenderAddonFiles("http://gitea/homelab.git", st)
+	app := string(files["argocd-apps/democratic-csi-dataset.yaml"])
+	for _, want := range []string{"chart: democratic-csi", "targetRevision: " + DemocraticCSIChartVersion,
+		"$values/storage/values-dataset.yaml", "SkipDryRunOnMissingResource=true", "resources-finalizer.argocd.argoproj.io",
+		"pod-security.kubernetes.io/enforce: privileged"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("dataset app missing %q:\n%s", want, app)
+		}
+	}
+	sc := string(files["argocd-apps/snapshot-controller.yaml"])
+	if !strings.Contains(sc, "chart: snapshot-controller") || !strings.Contains(sc, "targetRevision: "+SnapshotControllerChartVersion) {
+		t.Errorf("snapshot-controller app:\n%s", sc)
+	}
+	vals := string(files["storage/values-dataset.yaml"])
+	for _, want := range []string{"driver: zfs-local-dataset", "datasetParentName: tank/k8s/datasets",
+		"detachedSnapshotsDatasetParentName: tank/k8s-snapshots/datasets", "booty.dev/zfs: \"true\"",
+		"defaultClass: true", "reclaimPolicy: Delete", "name: " + CSIDriverDataset, "tag: " + DemocraticCSIImageTag} {
+		if !strings.Contains(vals, want) {
+			t.Errorf("dataset values missing %q:\n%s", want, vals)
+		}
+	}
+	if _, ok := files["argocd-apps/democratic-csi-zvol.yaml"]; ok {
+		t.Error("zvol app rendered without storage.zvol")
+	}
+	if del := DisabledAddonDeletePaths(st); !slices.Contains(del, "storage/values-zvol.yaml") || slices.Contains(del, "storage/values-dataset.yaml") {
+		t.Errorf("deletes = %v", del)
+	}
+
+	st.Addons.Storage.Zvol = true
+	st.Addons.Storage.DefaultClass = StorageDefaultZvol
+	st.Addons.Storage.SnapshotParentDataset = "tank/snaps"
+	st.Addons.Storage.ReclaimPolicy = StorageReclaimRetain
+	files = RenderAddonFiles("http://gitea/homelab.git", st)
+	zv := string(files["storage/values-zvol.yaml"])
+	for _, want := range []string{"driver: zfs-local-zvol", "datasetParentName: tank/k8s/zvols", "tank/snaps/zvols",
+		"defaultClass: true", "reclaimPolicy: Retain", "fsType: ext4"} {
+		if !strings.Contains(zv, want) {
+			t.Errorf("zvol values missing %q:\n%s", want, zv)
+		}
+	}
+	if !strings.Contains(string(files["storage/values-dataset.yaml"]), "defaultClass: false") {
+		t.Error("dataset class still default")
+	}
+}

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
+	"strings"
 )
 
 // ZFSNodeLabel selects the nodes booty-zfs-agent runs on. Booty sets it at
@@ -14,6 +16,46 @@ const ZFSNodeLabel = "booty.dev/zfs"
 
 // ZFSNamespace is where the agent runs.
 const ZFSNamespace = "booty-zfs"
+
+var zfsComponentRe = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+
+// zfsReservedPoolRe matches names zpool reserves for vdev types.
+var zfsReservedPoolRe = regexp.MustCompile(`^((mirror|raidz|draid|spare|c[0-9]).*|log)$`)
+
+// ValidateZFSDatasetName checks name against ZFS dataset naming rules
+// (pool[/component...]; components [A-Za-z0-9_.:-], pool starting with a
+// letter and not a reserved vdev word; at most 255 bytes) without
+// snapshot (@) or bookmark (#) suffixes.
+func ValidateZFSDatasetName(field, name string) error {
+	bad := func(why string) error { return fmt.Errorf("invalid %s %q: %s", field, name, why) }
+	if name == "" {
+		return bad("empty")
+	}
+	if len(name) > 255 {
+		return bad("longer than 255 bytes")
+	}
+	parts := strings.Split(name, "/")
+	for i, c := range parts {
+		if c == "" {
+			return bad("empty path component")
+		}
+		if c == "." || c == ".." {
+			return bad("'.' and '..' components are not allowed")
+		}
+		if !zfsComponentRe.MatchString(c) {
+			return bad("components may only contain letters, digits, '_', '-', '.', ':'")
+		}
+		if i == 0 {
+			if c[0] < 'A' || (c[0] > 'Z' && c[0] < 'a') || c[0] > 'z' {
+				return bad("pool name must start with a letter")
+			}
+			if zfsReservedPoolRe.MatchString(c) {
+				return bad("pool name begins with a reserved word")
+			}
+		}
+	}
+	return nil
+}
 
 //go:embed manifests/zfs/crds/*.yaml
 var zfsCRDs embed.FS

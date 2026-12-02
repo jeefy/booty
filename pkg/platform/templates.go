@@ -246,6 +246,8 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		"argocd-apps/velero.yaml", "velero/**",
 		"argocd-apps/adguard.yaml", "adguard/**",
 		"argocd-apps/coredns.yaml", "coredns/**",
+		"argocd-apps/democratic-csi-dataset.yaml", "argocd-apps/democratic-csi-zvol.yaml", "storage/**",
+		"argocd-apps/snapshot-controller.yaml", "snapshot-controller/**",
 	}
 	for _, app := range extraStateful {
 		app = strings.TrimSpace(app)

@@ -181,6 +181,51 @@ type DNSConfig struct {
 	Rewrites           []DNSRewrite `json:"rewrites,omitempty"`           // extra custom DNS rewrites
 }
 
+// StorageReclaimPolicy is a StorageClass reclaimPolicy.
+type StorageReclaimPolicy string
+
+const (
+	StorageReclaimDelete StorageReclaimPolicy = "Delete"
+	StorageReclaimRetain StorageReclaimPolicy = "Retain"
+)
+
+// StorageDefaultClass selects which democratic-csi StorageClass, if any, is
+// annotated as the cluster default.
+type StorageDefaultClass string
+
+const (
+	StorageDefaultNone    StorageDefaultClass = ""
+	StorageDefaultDataset StorageDefaultClass = "dataset"
+	StorageDefaultZvol    StorageDefaultClass = "zvol"
+)
+
+// StorageConfig configures the democratic-csi ZFS local storage addon
+// (zfs-local-dataset, optionally zfs-local-zvol) on booty.dev/zfs=true nodes.
+type StorageConfig struct {
+	Enabled bool `json:"enabled"`
+	// ParentDataset holds provisioned volumes: filesystems under
+	// <parent>/datasets, zvols under <parent>/zvols (e.g. tank/k8s).
+	ParentDataset string `json:"parentDataset,omitempty"`
+	// SnapshotParentDataset holds detached snapshots/clones; default
+	// <parentDataset>-snapshots. Must not overlap ParentDataset.
+	SnapshotParentDataset string               `json:"snapshotParentDataset,omitempty"`
+	DefaultClass          StorageDefaultClass  `json:"defaultClass,omitempty"`
+	Zvol                  bool                 `json:"zvol"`
+	ReclaimPolicy         StorageReclaimPolicy `json:"reclaimPolicy,omitempty"` // default Delete
+}
+
+// EffectiveSnapshotParent returns the snapshot parent dataset, derived from
+// ParentDataset when unset.
+func (c StorageConfig) EffectiveSnapshotParent() string {
+	if v := strings.TrimSpace(c.SnapshotParentDataset); v != "" {
+		return v
+	}
+	if p := strings.TrimSpace(c.ParentDataset); p != "" {
+		return p + "-snapshots"
+	}
+	return ""
+}
+
 // AddonsConfig bundles Booty's built-in homelab infrastructure addons.
 type AddonsConfig struct {
 	Initialized bool              `json:"initialized,omitempty"`
@@ -189,6 +234,7 @@ type AddonsConfig struct {
 	Descheduler DeschedulerConfig `json:"descheduler"`
 	Spegel      SpegelConfig      `json:"spegel"`
 	DNS         DNSConfig         `json:"dns"`
+	Storage     StorageConfig     `json:"storage"`
 }
 
 // DefaultAddonsConfig returns Booty's opinionated out-of-the-box addon defaults:
@@ -245,6 +291,7 @@ func DefaultAddonsConfig(mode Mode) AddonsConfig {
 			AdGuardReplicas: adguardReplicas,
 			Upstreams:       []string{"1.1.1.1", "9.9.9.9"},
 		},
+		Storage: StorageConfig{ReclaimPolicy: StorageReclaimDelete},
 	}
 }
 
@@ -437,6 +484,9 @@ func ValidateAddons(a AddonsConfig) error {
 		return errors.New("descheduler lowNodePodThreshold must be less than targetPodThreshold")
 	}
 	if err := validateAddonValues(a); err != nil {
+		return err
+	}
+	if err := validateStorage(a.Storage); err != nil {
 		return err
 	}
 	for _, reg := range a.Spegel.MirroredRegistries {
@@ -647,6 +697,9 @@ func applyStateDefaults(st *State) {
 	}
 	if st.Addons.Spegel.NodePort <= 0 {
 		st.Addons.Spegel.NodePort = def.Spegel.NodePort
+	}
+	if st.Addons.Storage.ReclaimPolicy == "" {
+		st.Addons.Storage.ReclaimPolicy = def.Storage.ReclaimPolicy
 	}
 	if st.Addons.DNS.AdGuardReplicas <= 0 {
 		st.Addons.DNS.AdGuardReplicas = def.DNS.AdGuardReplicas
@@ -956,6 +1009,47 @@ func validatePositiveDuration(field, v string) error {
 
 // validateAddonValues checks addon settings for meaning (not just safe
 // characters), so mistakes fail here rather than as Argo CD sync errors.
+func validateStorage(c StorageConfig) error {
+	switch c.ReclaimPolicy {
+	case "", StorageReclaimDelete, StorageReclaimRetain:
+	default:
+		return fmt.Errorf("invalid storage.reclaimPolicy %q: want Delete or Retain", c.ReclaimPolicy)
+	}
+	switch c.DefaultClass {
+	case StorageDefaultNone, StorageDefaultDataset:
+	case StorageDefaultZvol:
+		if !c.Zvol {
+			return errors.New("storage.defaultClass zvol requires storage.zvol")
+		}
+	default:
+		return fmt.Errorf("invalid storage.defaultClass %q: want dataset, zvol or empty", c.DefaultClass)
+	}
+	parent := c.ParentDataset
+	if parent == "" {
+		if c.Enabled {
+			return errors.New("storage requires storage.parentDataset when enabled")
+		}
+		if c.SnapshotParentDataset != "" {
+			return errors.New("storage.snapshotParentDataset requires storage.parentDataset")
+		}
+		return nil
+	}
+	if err := ValidateZFSDatasetName("storage.parentDataset", parent); err != nil {
+		return err
+	}
+	if !strings.Contains(parent, "/") {
+		return fmt.Errorf("invalid storage.parentDataset %q: use a child dataset (pool/name), not a pool root", parent)
+	}
+	snap := c.EffectiveSnapshotParent()
+	if err := ValidateZFSDatasetName("storage.snapshotParentDataset", snap); err != nil {
+		return err
+	}
+	if snap == parent || strings.HasPrefix(snap, parent+"/") || strings.HasPrefix(parent, snap+"/") {
+		return fmt.Errorf("storage.snapshotParentDataset %q must not equal or nest with parentDataset %q", snap, parent)
+	}
+	return nil
+}
+
 func validateAddonValues(a AddonsConfig) error {
 	for _, c := range []struct {
 		field, expr string

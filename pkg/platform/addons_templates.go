@@ -71,7 +71,13 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 		files["envoy-gateway/routes/adguard.yaml"] = []byte(RenderHTTPRoute("adguard", "adguard", "adguard-http", 3000, st.ServiceHost("adguard")))
 	}
 
-	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard"} {
+	if addons.Storage.Enabled {
+		for k, v := range renderStorageFiles(repoURL, addons.Storage) {
+			files[k] = v
+		}
+	}
+
+	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard", "democratic-csi-dataset", "democratic-csi-zvol", "snapshot-controller"} {
 		key := "argocd-apps/" + name + ".yaml"
 		if app, ok := files[key]; ok {
 			files[key] = withCascadeDelete(string(app))
@@ -128,6 +134,11 @@ func DisabledAddonDeletePaths(st State) []string {
 			"adguard/adguard.yaml",
 			"envoy-gateway/routes/adguard.yaml",
 		)
+	}
+	if !addons.Storage.Enabled {
+		deletes = append(deletes, storageFiles...)
+	} else if !addons.Storage.Zvol {
+		deletes = append(deletes, "argocd-apps/democratic-csi-zvol.yaml", "storage/values-zvol.yaml")
 	}
 	return deletes
 }
