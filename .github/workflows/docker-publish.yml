@@ -114,14 +114,18 @@ jobs:
           args: --build-tags=e2e ./e2e
 
   zfs-integration:
-    # Runs the pkg/zfs/exec parsers against live output from file-backed
-    # pools. `-j` JSON output needs OpenZFS >= 2.3; Ubuntu 24.04 ships 2.2,
-    # so this job uses the 26.04 runner image.
+    # Runs the pkg/zfs/exec parsers and the agent against file-backed pools.
+    # `-j` JSON output needs OpenZFS >= 2.3; Ubuntu 24.04 ships 2.2, so the
+    # pinned upstream release is built against the runner's kernel (cached
+    # per kernel) and its modules are loaded in place of the in-tree ones.
     needs: changes
     if: needs.changes.outputs.code == 'true' || startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
+    env:
+      ZFS_VERSION: 2.4.4
+      ZFS_SHA256: 2a3c70d55a37cc71618a95a60e81ad66530201eb118d37741dc92efcf848c8b1
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -132,16 +136,53 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Kernel release
+        id: kernel
+        run: echo "release=$(uname -r)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OpenZFS build
+        id: zfs-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/zfs-stage
+          key: openzfs-${{ env.ZFS_VERSION }}-${{ steps.kernel.outputs.release }}
+
+      - name: Build OpenZFS
+        if: steps.zfs-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential autoconf automake libtool \
+            gawk alien fakeroot dkms libblkid-dev uuid-dev libudev-dev libssl-dev zlib1g-dev libaio-dev \
+            libattr1-dev libelf-dev libtirpc-dev libffi-dev python3 python3-dev python3-setuptools \
+            python3-cffi linux-headers-"$(uname -r)"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o zfs.tar.gz "https://github.com/openzfs/zfs/releases/download/zfs-${ZFS_VERSION}/zfs-${ZFS_VERSION}.tar.gz"
+          echo "${ZFS_SHA256}  zfs.tar.gz" | sha256sum -c -
+          tar xzf zfs.tar.gz
+          cd "zfs-${ZFS_VERSION}"
+          ./configure --prefix=/usr/local --with-config=all --with-linux=/usr/src/linux-headers-"$(uname -r)"
+          make -j"$(nproc)"
+          make install DESTDIR="$RUNNER_TEMP/zfs-stage"
+
       - name: Install OpenZFS
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zfsutils-linux
-          sudo modprobe zfs
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libtirpc3 libaio1t64 || true
+          sudo cp -a "$RUNNER_TEMP"/zfs-stage/. /
+          sudo ldconfig
+          sudo modprobe -r zfs spl 2>/dev/null || true
+          dir=$(find /lib/modules/"$(uname -r)"/extra -name spl.ko -printf '%h' -quit)
+          sudo insmod "$dir/spl.ko"
+          sudo insmod "$(find /lib/modules/"$(uname -r)"/extra -name zfs.ko -print -quit)"
+          echo /usr/local/sbin >> "$GITHUB_PATH"
+          export PATH=/usr/local/sbin:$PATH
           zfs version
-          # Fail loudly rather than skip if the runner image regresses below 2.3.
+          # Fail loudly rather than skip if the build regresses below 2.3.
           v=$(zfs version | head -1 | sed -E 's/^zfs-([0-9]+)\.([0-9]+).*/\1 \2/')
           set -- $v
           [ "$1" -gt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -ge 3 ]; } || { echo "OpenZFS >= 2.3 required for -j"; exit 1; }
+          k=$(cat /sys/module/zfs/version)
+          case "$k" in 2.[3-9]*|[3-9]*) ;; *) echo "loaded zfs module is $k, need >= 2.3"; exit 1;; esac
 
       - name: ZFS integration test
         run: |
