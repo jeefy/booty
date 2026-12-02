@@ -99,7 +99,7 @@ generate-check: generate
 
 # Needs root, zfsutils and the zfs kernel module; see .github/workflows.
 test-zfs-integration:
-	go test -tags=zfsintegration -v -count=1 ./pkg/zfs/exec/
+	go test -tags=zfsintegration -v -count=1 ./pkg/zfs/exec/ ./pkg/zfs/agent/
 
 clean:
 	rm -rf bin/ web/dist/
