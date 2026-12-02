@@ -86,7 +86,11 @@ func (l *AuditLog) push(e AuditEntry) {
 
 // Record logs e to the server log, the ring and the file.
 func (l *AuditLog) Record(e AuditEntry) {
-	slog.Info("Audit", "user", e.User, "role", e.Role.String(), "method", e.Method, "route", e.Route, "target", e.Target, "status", e.Status, "result", e.Result, "remote", e.Remote, "auth", e.Auth, "event", e.Event, "session", e.Session, "reason", e.Reason, "bytesIn", e.BytesIn, "bytesOut", e.BytesOut, "end", e.End)
+	attrs := []any{"user", e.User, "role", e.Role.String(), "method", e.Method, "route", e.Route, "target", e.Target, "status", e.Status, "result", e.Result, "remote", e.Remote, "auth", e.Auth}
+	if e.Event != "" {
+		attrs = append(attrs, "event", e.Event, "session", e.Session, "reason", e.Reason, "bytesIn", e.BytesIn, "bytesOut", e.BytesOut, "end", e.End)
+	}
+	slog.Info("Audit", attrs...)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.push(e)
