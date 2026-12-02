@@ -42,6 +42,12 @@ type Server struct {
 	Approvals map[string]fleet.Approval
 	// DenyCSR makes the CSR endpoint answer 403.
 	DenyCSR bool
+	// Rendered overrides a device's rendered spec (default: its spec).
+	Rendered map[string]json.RawMessage
+	// Decommissions records decommission targets by device.
+	Decommissions map[string]string
+	// Consoles records console sessions (see console.go).
+	Consoles []ConsoleSession
 }
 
 // CAPEM is the server certificate, for fleet.Config.CAPEM/IssuerCAPEM.
@@ -60,6 +66,7 @@ func New() *Server {
 		ERs: map[string]*fleet.EnrollmentRequest{}, Devices: map[string]*fleet.Device{},
 		Fleets: map[string]*fleet.Fleet{}, TVs: map[string][]fleet.TemplateVersion{},
 		RSs: map[string]*fleet.ResourceSync{}, Repos: map[string]*fleet.Repository{}, CSRs: map[string]map[string]any{}, Approvals: map[string]fleet.Approval{},
+		Rendered: map[string]json.RawMessage{}, Decommissions: map[string]string{},
 	}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	return s
@@ -283,6 +290,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		write(w, 401, map[string]any{"message": "unauthorized"})
 		return
 	}
+	if strings.HasPrefix(p, "/ws/v1/devices/") && strings.HasSuffix(p, "/console") {
+		s.serveConsole(w, r, strings.TrimSuffix(strings.TrimPrefix(p, "/ws/v1/devices/"), "/console"))
+		return
+	}
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 	s.Requests = append(s.Requests, r.Method+" "+r.URL.RequestURI())
@@ -331,6 +342,46 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			out = append(out, d)
 		}
 		write(w, 200, map[string]any{"items": out, "metadata": map[string]any{}})
+	case parts[0] == "deviceactions" && len(parts) == 2 && parts[1] == "resume" && r.Method == http.MethodPost:
+		var body struct {
+			FieldSelector string `json:"fieldSelector"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		n := 0
+		if name, ok := strings.CutPrefix(body.FieldSelector, "metadata.name="); ok {
+			if d, ok := s.Devices[name]; ok && d.Metadata.Annotations[fleet.AnnotationConflictPaused] == "true" {
+				delete(d.Metadata.Annotations, fleet.AnnotationConflictPaused)
+				n = 1
+			}
+		}
+		write(w, 200, map[string]int{"resumedDevices": n})
+	case parts[0] == "devices" && len(parts) == 3 && parts[2] == "decommission" && r.Method == http.MethodPut:
+		d, ok := s.Devices[parts[1]]
+		if !ok {
+			notFound(w)
+			return
+		}
+		var body struct {
+			Target string `json:"target"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if !fleet.ValidDecommissionTarget(body.Target) {
+			write(w, 400, map[string]any{"message": "invalid target"})
+			return
+		}
+		s.Decommissions[parts[1]] = body.Target
+		write(w, 200, d)
+	case parts[0] == "devices" && len(parts) == 3 && parts[2] == "rendered" && get:
+		d, ok := s.Devices[parts[1]]
+		if !ok {
+			notFound(w)
+			return
+		}
+		out := *d
+		if spec, ok := s.Rendered[parts[1]]; ok {
+			out.Spec = spec
+		}
+		write(w, 200, out)
 	case parts[0] == "devices" && len(parts) == 2 && get:
 		if d, ok := s.Devices[parts[1]]; ok {
 			write(w, 200, d)
