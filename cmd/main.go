@@ -149,6 +149,8 @@ func init() {
 	flags.StringSlice(config.AuthAdmins, nil, "Groups (or user:<name>, or *) mapped to the admin role")
 	flags.StringSlice(config.AuthOperators, nil, "Groups (or user:<name>, or *) mapped to the operator role")
 	flags.StringSlice(config.AuthViewers, nil, "Groups (or user:<name>, or *) mapped to the viewer role")
+	flags.Duration(config.FleetConsoleIdleTimeout, 15*time.Minute, "Close a fleet device console after this long without input or output")
+	flags.Duration(config.FleetConsoleMaxDuration, 2*time.Hour, "Close a fleet device console after this long regardless of activity")
 	flags.String(config.AuthDefaultRole, "none", "Role of an authenticated user matching no mapping: none, viewer, operator or admin")
 
 	for _, name := range []string{config.OCIGC, config.OCIGCEmpty} {

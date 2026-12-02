@@ -89,6 +89,9 @@ func (s *Server) routeRole(r *http.Request) auth.Role {
 		}
 		return auth.RoleOperator
 	}
+	if isFleetConsolePath(p) {
+		return auth.RoleOperator
+	}
 	if !auth.Mutating(r.Method) || readOnlyPosts[strings.TrimRight(p, "/")] {
 		return auth.RoleViewer
 	}

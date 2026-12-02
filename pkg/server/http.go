@@ -158,11 +158,13 @@ type Server struct {
 	zfsSvc *service.Service
 	// fleetOverride replaces the flightctl client (tests only).
 	fleetOverride *fleet.Client
-	fleetCache    fleetClientCache
-	bundles       bundleStore
-	auth          *auth.Authenticator
-	nowFunc       func() time.Time
-	handler       http.Handler
+	// consoleIdle/consoleMax override the console timeouts (tests).
+	consoleIdle, consoleMax time.Duration
+	fleetCache              fleetClientCache
+	bundles                 bundleStore
+	auth                    *auth.Authenticator
+	nowFunc                 func() time.Time
+	handler                 http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

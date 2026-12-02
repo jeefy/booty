@@ -62,6 +62,10 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleFleetStatus(w, r)
 		return
 	}
+	if len(parts) == 3 && parts[0] == "devices" && parts[2] == "console" {
+		s.handleFleetConsole(w, r, parts[1])
+		return
+	}
 	h := fleetRouteFor(r.Method, parts)
 	if h == nil {
 		writeError(w, http.StatusNotFound, "unknown fleet endpoint")
@@ -107,6 +111,8 @@ func fleetRouteFor(method string, parts []string) fleetHandler {
 		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
 			fleetSetLabels(c, w, r, parts[1])
 		}
+	case n == 3 && parts[0] == "devices" && fleetDeviceRoute(method, parts[1], parts[2]) != nil:
+		return fleetDeviceRoute(method, parts[1], parts[2])
 	case n >= 1 && (parts[0] == "fleets" || parts[0] == "gitsources"):
 		return fleetsRoute(method, parts)
 	case n == 1 && parts[0] == "events" && get:

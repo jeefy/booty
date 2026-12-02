@@ -118,6 +118,9 @@ const (
 	AuthViewers          = "authViewers"
 	AuthDefaultRole      = "authDefaultRole"
 
+	FleetConsoleIdleTimeout = "fleetConsoleIdleTimeout"
+	FleetConsoleMaxDuration = "fleetConsoleMaxDuration"
+
 	AutopilotIssueTitlePrefix = "autopilotIssueTitlePrefix"
 )
 
@@ -548,6 +551,8 @@ func LoadConfig() {
 	viper.SetDefault(Auth, "")
 	viper.SetDefault(OIDCGroupsClaim, "groups")
 	viper.SetDefault(AuthSessionTTL, 12*time.Hour)
+	viper.SetDefault(FleetConsoleIdleTimeout, 15*time.Minute)
+	viper.SetDefault(FleetConsoleMaxDuration, 2*time.Hour)
 }
 
 func bindEnv(key, env string) {

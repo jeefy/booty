@@ -30,7 +30,7 @@ var Keys = []string{
 	Auth, OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCClientSecretFile,
 	OIDCCLIClientID, OIDCScopes, OIDCGroupsClaim, OIDCUsernameClaim,
 	AuthPublicURL, AuthSessionTTL, AuthAdmins, AuthOperators, AuthViewers,
-	AuthDefaultRole,
+	AuthDefaultRole, FleetConsoleIdleTimeout, FleetConsoleMaxDuration,
 }
 
 // Where a setting's effective value comes from, mirroring viper's
