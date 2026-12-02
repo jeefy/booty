@@ -237,6 +237,7 @@ type AddonsConfig struct {
 	DNS         DNSConfig         `json:"dns"`
 	Storage     StorageConfig     `json:"storage"`
 	Dex         DexConfig         `json:"dex"`
+	Fleet       FleetConfig       `json:"fleet"`
 }
 
 // DefaultAddonsConfig returns Booty's opinionated out-of-the-box addon defaults:
@@ -496,6 +497,9 @@ func ValidateAddons(a AddonsConfig) error {
 		return err
 	}
 	if err := validateDex(a.Dex); err != nil {
+		return err
+	}
+	if err := validateFleet(a); err != nil {
 		return err
 	}
 	for _, reg := range a.Spegel.MirroredRegistries {

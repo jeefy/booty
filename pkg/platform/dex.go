@@ -125,6 +125,16 @@ func yamlQuote(s string) string { return fmt.Sprintf("%q", s) }
 
 func renderDexValues(st State) string {
 	d := st.Addons.Dex
+	fleet := st.Addons.Fleet.Enabled && st.FleetUsesBundledDex()
+	fleetEnv := ""
+	if fleet {
+		fleetEnv = "  - name: FLIGHTCTL_OIDC_CLIENT_SECRET\n    valueFrom:\n      secretKeyRef:\n        name: " + FleetDexClientSecretName + "\n        key: clientSecret\n        optional: true\n"
+	}
+	grant, fleetClient := "", ""
+	if fleet {
+		grant = "      - client_credentials\n"
+		fleetClient = renderDexFleetClient(st)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `# Rendered by Booty (addons.dex). Edits are overwritten on the next sync.
 envVars:
@@ -139,7 +149,7 @@ envVars:
         name: %s
         key: clientSecret
         optional: true
-config:
+%sconfig:
   issuer: %s
   storage:
     type: kubernetes
@@ -152,7 +162,7 @@ config:
       - authorization_code
       - refresh_token
       - urn:ietf:params:oauth:grant-type:device_code
-  enablePasswordDB: %t
+%s  enablePasswordDB: %t
   staticClients:
     - id: %s
       name: Booty
@@ -162,8 +172,8 @@ config:
     - id: %s
       name: bootyctl
       public: true
-`, DexClientSecretName, DexConnectorSecretName, yamlQuote(st.DexIssuer()), d.AdminEmail != "",
-		DexWebClientID, yamlQuote(strings.TrimRight(d.BootyURL, "/")+"/auth/callback"), DexCLIClientID)
+%s`, DexClientSecretName, DexConnectorSecretName, fleetEnv, yamlQuote(st.DexIssuer()), grant, d.AdminEmail != "",
+		DexWebClientID, yamlQuote(strings.TrimRight(d.BootyURL, "/")+"/auth/callback"), DexCLIClientID, fleetClient)
 	if d.AdminEmail != "" {
 		fmt.Fprintf(&b, `  staticPasswords:
     - email: %s

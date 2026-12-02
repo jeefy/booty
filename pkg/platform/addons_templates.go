@@ -83,7 +83,13 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 		}
 	}
 
-	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard", "democratic-csi-dataset", "democratic-csi-zvol", "snapshot-controller", "dex"} {
+	if addons.Fleet.Enabled {
+		for k, v := range renderFleetFiles(repoURL, st) {
+			files[k] = v
+		}
+	}
+
+	for _, name := range []string{"flightctl", "velero", "kured", "descheduler", "spegel", "adguard", "democratic-csi-dataset", "democratic-csi-zvol", "snapshot-controller", "dex"} {
 		key := "argocd-apps/" + name + ".yaml"
 		if app, ok := files[key]; ok {
 			files[key] = withCascadeDelete(string(app))
@@ -118,6 +124,9 @@ func DisabledAddonDeletePaths(st State) []string {
 	}
 	if !addons.Dex.Enabled {
 		deletes = append(deletes, dexFiles...)
+	}
+	if !addons.Fleet.Enabled {
+		deletes = append(deletes, fleetFiles...)
 	}
 	if !addons.Descheduler.Enabled {
 		deletes = append(deletes,

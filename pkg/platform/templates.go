@@ -248,6 +248,7 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		"argocd-apps/coredns.yaml", "coredns/**",
 		"argocd-apps/democratic-csi-dataset.yaml", "argocd-apps/democratic-csi-zvol.yaml", "storage/**",
 		"argocd-apps/snapshot-controller.yaml", "snapshot-controller/**",
+		"argocd-apps/flightctl.yaml", "flightctl/**",
 	}
 	for _, app := range extraStateful {
 		app = strings.TrimSpace(app)
@@ -600,7 +601,15 @@ spec:
         certificateRefs:
           - kind: Secret
             name: homelab-wildcard-tls
-`, serviceType)
+`, serviceType) + fleetListener(st)
+}
+
+func fleetListener(st State) string {
+	a := st.Addons
+	if !a.Initialized || !a.Fleet.Enabled {
+		return ""
+	}
+	return renderFleetGatewayListener(st)
 }
 
 func renderClusterIssuers(st State) string {
