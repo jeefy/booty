@@ -308,6 +308,9 @@ type fleetConfigPatch struct {
 	IssuerCA      *string `json:"issuerCA,omitempty"`
 	DBStorageSize *string `json:"dbStorageSize,omitempty"`
 	StorageClass  *string `json:"storageClass,omitempty"`
+	Telemetry     *bool   `json:"telemetry,omitempty"`
+	// ImageChecks replaces the whole image-check config when set.
+	ImageChecks *platform.ImageChecksConfig `json:"imageChecks,omitempty"`
 	// Write-only: the flightctl OIDC client secret (stored in Secrets).
 	ClientSecret *string `json:"clientSecret,omitempty"`
 }
@@ -521,6 +524,12 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 				set(&f.IssuerCA, fp.IssuerCA)
 				set(&f.DBStorageSize, fp.DBStorageSize)
 				set(&f.StorageClass, fp.StorageClass)
+				if fp.Telemetry != nil {
+					f.Telemetry = *fp.Telemetry
+				}
+				if fp.ImageChecks != nil {
+					f.ImageChecks = *fp.ImageChecks
+				}
 			}
 			if sp := req.Addons.Spegel; sp != nil {
 				if sp.Enabled != nil {

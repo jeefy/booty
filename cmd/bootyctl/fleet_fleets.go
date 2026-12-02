@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/imagecheck"
 )
 
 // fleetWrite is the server's write result.
@@ -25,6 +26,7 @@ type fleetWrite struct {
 		Patch         string `json:"patch"`
 		Message       string `json:"message"`
 	} `json:"gitops"`
+	ImageCheck *imagecheck.Report `json:"imageCheck"`
 }
 
 func printFleetWrite(out io.Writer, name, verb string, raw []byte) error {
@@ -32,6 +34,7 @@ func printFleetWrite(out io.Writer, name, verb string, raw []byte) error {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return err
 	}
+	printImageReport(out, w.ImageCheck)
 	if w.Mode != "patch" || w.GitOps == nil {
 		_, err := fmt.Fprintf(out, "%s %s\n", verb, name)
 		return err
@@ -90,7 +93,7 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 		},
 	}
 
-	var file string
+	var file, override string
 	apply := &cobra.Command{
 		Use: "apply -f <fleet.yaml>", Short: "Create or replace a fleet (prints a Git patch for GitOps-managed fleets)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -109,7 +112,11 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 			if _, err := c.doJSON(cmd.Context(), http.MethodGet, path, nil, nil); err != nil {
 				method, verb, path = http.MethodPost, "created", "/api/fleet/fleets"
 			}
-			raw, err := c.doJSON(cmd.Context(), method, path, map[string]any{"fleet": o}, nil)
+			body := map[string]any{"fleet": o}
+			if override != "" {
+				body["imageCheckOverride"] = override
+			}
+			raw, err := c.doJSON(cmd.Context(), method, path, body, nil)
 			if err != nil {
 				return err
 			}
@@ -117,6 +124,7 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 		},
 	}
 	apply.Flags().StringVarP(&file, "file", "f", "", "Fleet manifest (YAML or JSON; - for stdin)")
+	apply.Flags().StringVar(&override, "override-image-check", "", "Roll out an image the image check blocked: type the image reference (audited)")
 
 	var confirm string
 	del := &cobra.Command{

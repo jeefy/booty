@@ -520,6 +520,14 @@ func newPlatformFleetCmd(opts *cliOptions) *cobra.Command {
 			p.str("client-secret", "clientSecret")
 			p.str("db-size", "dbStorageSize")
 			p.str("storage-class", "storageClass")
+			p.boolean("telemetry", "telemetry")
+			if f := p.flags; f.Changed("image-checks") || f.Changed("image-severity") || f.Changed("image-public-key") || f.Changed("image-keyless-identity") || f.Changed("image-keyless-issuer") || f.Changed("image-ignore-unfixed") {
+				ic, err := imageChecksPatch(f)
+				if err != nil {
+					return err
+				}
+				p.m["imageChecks"] = ic
+			}
 			return nil
 		})
 	addEnableDisable(cmd, "Flight Control")
@@ -530,5 +538,34 @@ func newPlatformFleetCmd(opts *cliOptions) *cobra.Command {
 	f.String("client-secret", "", "Secret of that client at an external IdP (generated for the bundled Dex)")
 	f.String("db-size", "", "PostgreSQL volume size (default 10Gi)")
 	f.String("storage-class", "", "StorageClass for the PostgreSQL volume (default: cluster default)")
+	f.Bool("telemetry", false, "Workstation telemetry: OTel collector + telemetry.<domain> route (needs monitoring: prometheus)")
+	f.Bool("image-checks", false, "Scan OS images (Trivy + Cosign) before fleet rollouts; image-check flags replace the whole policy")
+	f.String("image-severity", "", "Block on findings at or above LOW|MEDIUM|HIGH|CRITICAL, or NONE (default CRITICAL)")
+	f.Bool("image-ignore-unfixed", false, "Ignore vulnerabilities without a fix")
+	f.StringArray("image-public-key", nil, "Cosign public key PEM file allowed to sign images (repeatable)")
+	f.String("image-keyless-identity", "", "Keyless signer identity regexp (with --image-keyless-issuer)")
+	f.String("image-keyless-issuer", "", "Keyless signer OIDC issuer URL")
 	return cmd
+}
+
+func imageChecksPatch(f *pflag.FlagSet) (map[string]any, error) {
+	on, _ := f.GetBool("image-checks")
+	sev, _ := f.GetString("image-severity")
+	unfixed, _ := f.GetBool("image-ignore-unfixed")
+	files, _ := f.GetStringArray("image-public-key")
+	id, _ := f.GetString("image-keyless-identity")
+	iss, _ := f.GetString("image-keyless-issuer")
+	keys := []string{}
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, string(b))
+	}
+	if !f.Changed("image-checks") {
+		on = true
+	}
+	return map[string]any{"enabled": on, "severityThreshold": sev, "ignoreUnfixed": unfixed, "publicKeys": keys,
+		"keylessIdentity": id, "keylessIssuer": iss}, nil
 }

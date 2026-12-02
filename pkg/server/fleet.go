@@ -18,9 +18,13 @@ type fleetStatus struct {
 	APIURL   string `json:"apiURL,omitempty"`
 	AgentURL string `json:"agentURL,omitempty"`
 	Issuer   string `json:"issuer,omitempty"`
-	Version  string `json:"version,omitempty"`
-	Devices  *int   `json:"devices,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// Domain is the fleet base domain (telemetry.<Domain> for OTLP).
+	Domain      string `json:"domain,omitempty"`
+	Telemetry   bool   `json:"telemetry,omitempty"`
+	ImageChecks bool   `json:"imageChecks,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Devices     *int   `json:"devices,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // handleFleetStatus reports whether Flight Control is configured and, when
@@ -41,6 +45,7 @@ func (s *Server) handleFleetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.APIURL, out.AgentURL, out.Issuer = st.FleetAPIURL(), st.FleetAgentURL(), st.FleetIssuer()
+	out.Domain, out.Telemetry, out.ImageChecks = st.FleetDomain(), st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	c, err := s.fleetClient(ctx, st)

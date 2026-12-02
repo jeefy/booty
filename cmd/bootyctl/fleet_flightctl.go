@@ -27,6 +27,9 @@ func addFlightctlCmds(fleet *cobra.Command, opts *cliOptions) {
 		newFleetFleetsCmd(opts),
 		newFleetEventsCmd(opts),
 		newFleetConsoleCmd(opts),
+		newFleetImageCheckCmd(opts),
+		newFleetTelemetryCmd(opts),
+		newFleetHealthCmd(opts),
 	)
 }
 
