@@ -253,3 +253,24 @@ func TestHostRunnerCommand(t *testing.T) {
 		t.Errorf("run = %q %v", out, err)
 	}
 }
+
+func TestParseZpoolStatusDraidSpecialDedup(t *testing.T) {
+	pools, err := ParseZpoolStatus(fixture(t, "zpool_status_draid_special_dedup.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pools[0]
+	if len(p.Root.Children) != 1 || p.Root.Children[0].Type != "draid" || len(p.Root.Leaves()) != 4 {
+		t.Fatalf("data vdevs = %+v", p.Root.Children)
+	}
+	if len(p.Special) != 1 || p.Special[0].Type != "mirror" || p.Special[0].Class != "special" || len(p.Special[0].Leaves()) != 2 {
+		t.Errorf("special = %+v", p.Special)
+	}
+	if len(p.Dedup) != 1 || p.Dedup[0].Class != "dedup" || len(p.Dedup[0].Leaves()) != 2 {
+		t.Errorf("dedup = %+v", p.Dedup)
+	}
+	// dRAID distributed spares are listed with type dspare.
+	if len(p.Spares) != 1 || p.Spares[0].Type != "dspare" || p.Spares[0].State != "AVAIL" {
+		t.Errorf("spares = %+v", p.Spares)
+	}
+}

@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	osexec "os/exec"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Runner runs a host command and returns its stdout.
@@ -33,16 +35,28 @@ func (e *ExitError) Error() string {
 
 // HostRunner runs commands with os/exec. With Nsenter set, every command is
 // wrapped in `nsenter -t 1 -m --` so it runs in the host mount namespace
-// (the agent is a privileged pod with hostPID).
+// (the agent is a privileged pod with hostPID). With Chroot set (e.g.
+// /proc/1/root, the host root as seen through PID 1), the command runs
+// chrooted there through the host's /usr/bin/env, so the container image
+// needs no nsenter and no shell.
 type HostRunner struct {
 	Nsenter bool
 	// NsenterPath defaults to "nsenter".
 	NsenterPath string
+	// Chroot, when set, is the directory commands are chrooted into.
+	Chroot string
 }
+
+// chrootPATH is the search path inside the chroot (Bluefin's sysexts put
+// zpool and zfs in /usr/sbin).
+const chrootPATH = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // Command returns the argv HostRunner would execute.
 func (r HostRunner) Command(name string, args ...string) []string {
 	argv := append([]string{name}, args...)
+	if r.Chroot != "" {
+		return append([]string{"/usr/bin/env", "-i", chrootPATH, "LC_ALL=C"}, argv...)
+	}
 	if !r.Nsenter {
 		return argv
 	}
@@ -56,7 +70,7 @@ func (r HostRunner) Command(name string, args ...string) []string {
 // Run implements Runner.
 func (r HostRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	argv := r.Command(name, args...)
-	cmd := osexec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := r.cmd(ctx, argv)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -68,6 +82,50 @@ func (r HostRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 		return nil, fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}
 	return stdout.Bytes(), nil
+}
+
+func (r HostRunner) cmd(ctx context.Context, argv []string) *osexec.Cmd {
+	cmd := osexec.CommandContext(ctx, argv[0], argv[1:]...)
+	if r.Chroot != "" {
+		// argv[0] is absolute, so os/exec does no PATH lookup in the
+		// container; the kernel resolves it after the chroot.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: r.Chroot}
+		cmd.Dir = "/"
+	}
+	return cmd
+}
+
+// Stream implements Streamer.
+func (r HostRunner) Stream(ctx context.Context, name string, args ...string) (io.ReadCloser, error) {
+	argv := r.Command(name, args...)
+	cmd := r.cmd(ctx, argv)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	}
+	return &streamCloser{ReadCloser: out, cmd: cmd, stderr: &stderr, argv: argv}, nil
+}
+
+type streamCloser struct {
+	io.ReadCloser
+	cmd    *osexec.Cmd
+	stderr *bytes.Buffer
+	argv   []string
+}
+
+func (s *streamCloser) Close() error {
+	_ = s.ReadCloser.Close()
+	err := s.cmd.Wait()
+	var ee *osexec.ExitError
+	if errors.As(err, &ee) {
+		return &ExitError{Cmd: strings.Join(s.argv, " "), Code: ee.ExitCode(), Stderr: s.stderr.String()}
+	}
+	return err
 }
 
 // FakeResponse is a canned result for FakeRunner.
@@ -107,4 +165,13 @@ func (f *FakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return nil, fmt.Errorf("fake runner: no response for %q", key)
 	}
 	return resp.Stdout, resp.Err
+}
+
+// Stream implements Streamer with the canned stdout of the command line.
+func (f *FakeRunner) Stream(ctx context.Context, name string, args ...string) (io.ReadCloser, error) {
+	b, err := f.Run(ctx, name, args...)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
 }
