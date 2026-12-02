@@ -27,6 +27,10 @@ var Keys = []string{
 	Kubeconfig, ControlPlaneDisk, K0sVersion, EFIBootloader, SecureBoot,
 	SecureBootIPXEShim, SecureBootIPXE, FedoraShimVersion, FedoraGrubVersion,
 	SecureBootTrusted, Platform,
+	Auth, OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCClientSecretFile,
+	OIDCCLIClientID, OIDCScopes, OIDCGroupsClaim, OIDCUsernameClaim,
+	AuthPublicURL, AuthSessionTTL, AuthAdmins, AuthOperators, AuthViewers,
+	AuthDefaultRole,
 }
 
 // Where a setting's effective value comes from, mirroring viper's

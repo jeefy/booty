@@ -102,6 +102,22 @@ const (
 	RebootSSHKey        = "rebootSSHKey"
 	Platform            = "platform"
 
+	Auth                 = "auth"
+	OIDCIssuer           = "oidcIssuer"
+	OIDCClientID         = "oidcClientID"
+	OIDCClientSecret     = "oidcClientSecret"
+	OIDCClientSecretFile = "oidcClientSecretFile"
+	OIDCCLIClientID      = "oidcCLIClientID"
+	OIDCScopes           = "oidcScopes"
+	OIDCGroupsClaim      = "oidcGroupsClaim"
+	OIDCUsernameClaim    = "oidcUsernameClaim"
+	AuthPublicURL        = "authPublicURL"
+	AuthSessionTTL       = "authSessionTTL"
+	AuthAdmins           = "authAdmins"
+	AuthOperators        = "authOperators"
+	AuthViewers          = "authViewers"
+	AuthDefaultRole      = "authDefaultRole"
+
 	AutopilotIssueTitlePrefix = "autopilotIssueTitlePrefix"
 )
 
@@ -529,6 +545,9 @@ func LoadConfig() {
 	viper.SetDefault(AutopilotIssueTitlePrefix, "")
 	viper.SetDefault(RebootSSHKey, "")
 	viper.SetDefault(Platform, PlatformOff)
+	viper.SetDefault(Auth, "")
+	viper.SetDefault(OIDCGroupsClaim, "groups")
+	viper.SetDefault(AuthSessionTTL, 12*time.Hour)
 }
 
 func bindEnv(key, env string) {
