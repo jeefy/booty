@@ -19,6 +19,12 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
+// InputRunner runs a command with stdin (key material for zfs load-key,
+// clevis). Key bytes never appear on a command line.
+type InputRunner interface {
+	RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
+}
+
 // ExitError is a command that ran but exited non-zero. Stdout is kept
 // because smartctl reports device state in its exit-status bitmask while
 // still printing valid JSON.
@@ -95,6 +101,23 @@ func (r HostRunner) cmd(ctx context.Context, argv []string) *osexec.Cmd {
 	return cmd
 }
 
+// RunInput implements InputRunner.
+func (r HostRunner) RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	argv := r.Command(name, args...)
+	cmd := r.cmd(ctx, argv)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &stdout, &stderr
+	err := cmd.Run()
+	var ee *osexec.ExitError
+	if errors.As(err, &ee) {
+		return stdout.Bytes(), &ExitError{Cmd: strings.Join(argv, " "), Code: ee.ExitCode(), Stdout: stdout.Bytes(), Stderr: stderr.String()}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	}
+	return stdout.Bytes(), nil
+}
+
 // Stream implements Streamer.
 func (r HostRunner) Stream(ctx context.Context, name string, args ...string) (io.ReadCloser, error) {
 	argv := r.Command(name, args...)
@@ -140,6 +163,8 @@ type FakeRunner struct {
 	mu        sync.Mutex
 	Responses map[string]FakeResponse
 	Calls     []string
+	// Inputs maps a call's index in Calls to the stdin it was given.
+	Inputs map[int][]byte
 }
 
 // NewFakeRunner returns an empty FakeRunner.
@@ -174,4 +199,22 @@ func (f *FakeRunner) Stream(ctx context.Context, name string, args ...string) (i
 		return nil, err
 	}
 	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+// RunInput implements InputRunner: like Run, recording stdin.
+func (f *FakeRunner) RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	if f.Inputs == nil {
+		f.Inputs = map[int][]byte{}
+	}
+	f.Inputs[len(f.Calls)] = append([]byte(nil), stdin...)
+	f.mu.Unlock()
+	return f.Run(ctx, name, args...)
+}
+
+// CallsSnapshot returns a copy of the recorded calls.
+func (f *FakeRunner) CallsSnapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.Calls...)
 }
