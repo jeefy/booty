@@ -89,4 +89,92 @@ describe('ZFSView', () => {
     expect(w.find('[data-test="zfs-block"]').exists()).toBe(true)
     expect(w.find('[data-test="zfs-confirm"]').exists()).toBe(false)
   })
+
+  it('renders snapshot list, directory listing and diff as tables', async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      if (url.startsWith('/api/zfs/snapshots/list')) {
+        return jsonResponse({
+          dataset: 'tank/data',
+          snapshots: [{ name: 'daily', guid: '42', creation: '2026-12-01T00:00:00Z' }]
+        })
+      }
+      if (url.startsWith('/api/zfs/snapshots/browse')) {
+        const path = new URL(url, 'http://x').searchParams.get('path')
+        if (path === '/etc') {
+          return jsonResponse({
+            path: '/etc',
+            entries: [
+              {
+                name: 'hosts',
+                type: 'file',
+                size: 2048,
+                mode: '-rw-r--r--',
+                modTime: '2026-12-01T00:00:00Z'
+              }
+            ],
+            truncated: false
+          })
+        }
+        return jsonResponse({
+          path: '/',
+          entries: [
+            { name: 'etc', type: 'dir', size: 0, mode: 'drwxr-xr-x', modTime: '' },
+            { name: 'l', type: 'symlink', size: 0, mode: 'L', modTime: '', target: 'etc' }
+          ],
+          truncated: true
+        })
+      }
+      if (url.startsWith('/api/zfs/snapshots/diff')) {
+        return jsonResponse({
+          dataset: 'tank/data',
+          from: 'daily',
+          to: '',
+          entries: [
+            { time: 1, change: 'M', type: 'F', path: '/etc/hosts' },
+            { time: 2, change: 'R', type: '/', path: '/a', newPath: '/b' }
+          ],
+          truncated: false
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+    const w = mount(ZFSView)
+    await flushPromises()
+    await w.find('[data-test="tab-snapshots"]').trigger('click')
+    await w.find('[data-test="snap-dataset"]').setValue('tank/data')
+    await w.find('[data-test="snap-list"]').trigger('click')
+    await flushPromises()
+    const rows = w.findAll('[data-test="snap-row"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('daily')
+
+    await rows[0]!.find('a').trigger('click')
+    await flushPromises()
+    const ents = w.findAll('[data-test="snap-entry"]')
+    expect(ents).toHaveLength(2)
+    expect(ents[1]!.text()).toContain('→ etc')
+    expect(w.find('[data-test="snap-truncated"]').exists()).toBe(true)
+
+    await ents[0]!.find('a').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="snap-path"]').text()).toBe('tank/data@daily:/etc')
+    const file = w.find('[data-test="snap-entry"] a')
+    expect(file.attributes('href')).toBe(
+      '/api/zfs/snapshots/file?dataset=tank%2Fdata&snapshot=daily&path=%2Fetc%2Fhosts'
+    )
+    expect(w.find('[data-test="snap-entry"]').text()).toContain('2.00 KiB')
+
+    await w.find('[data-test="snap-diff"]').trigger('click')
+    await flushPromises()
+    const d = w.findAll('[data-test="snap-diff-row"]')
+    expect(d[0]!.text()).toContain('modified')
+    expect(d[0]!.text()).toContain('file')
+    expect(d[1]!.text()).toContain('renamed')
+    expect(d[1]!.text()).toContain('/a → /b')
+    expect(
+      urls.some((u) => u.startsWith('/api/zfs/snapshots/browse') && u.includes('path=%2Fetc'))
+    ).toBe(true)
+  })
 })

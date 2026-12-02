@@ -8,9 +8,11 @@ import {
   zfsList,
   zfsMetrics,
   zfsPreview,
+  zfsSnapshotBrowse,
+  zfsSnapshotDiff,
+  zfsSnapshotList,
   zfsSnapshotURL,
-  ApiError,
-  apiGet
+  ApiError
 } from '@/api'
 import {
   ZFS_JOB_ACTIONS,
@@ -19,7 +21,15 @@ import {
   type ZFSObject,
   type ZFSPreview,
   type ZFSResource,
-  type ZFSSample
+  type ZFSSample,
+  type ZFSSnapshotDiff,
+  type ZFSSnapshotEntry,
+  type ZFSSnapshotList,
+  type ZFSSnapshotListing,
+  ZFS_DIFF_CHANGES,
+  ZFS_DIFF_TYPES,
+  joinSnapshotPath,
+  parentSnapshotPath
 } from '@/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -243,63 +253,56 @@ function openSnapshots(d: ZFSObject) {
 }
 function pickSnapshot(sn: string) {
   snapName.value = sn.split('@').pop() ?? sn
+  snapPath.value = '/'
   void browse()
 }
 
 // Snapshot browser
 const snapDataset = ref('')
-const snapList = ref<unknown>(null)
+const snapList = ref<ZFSSnapshotList | null>(null)
 const snapName = ref('')
-const snapPath = ref('')
-const snapEntries = ref<unknown>(null)
+const snapPath = ref('/')
+const snapListing = ref<ZFSSnapshotListing | null>(null)
 const snapDiffFrom = ref('')
 const snapDiffTo = ref('')
-const snapDiff = ref<unknown>(null)
-function snapshotsOf(v: unknown): string[] {
-  const arr = Array.isArray(v)
-    ? v
-    : v && typeof v === 'object' && Array.isArray((v as { snapshots?: unknown[] }).snapshots)
-      ? (v as { snapshots: unknown[] }).snapshots
-      : []
-  return arr.map((x) =>
-    typeof x === 'string' ? x : String((x as { name?: string }).name ?? JSON.stringify(x))
-  )
-}
-async function snapGet(set: (v: unknown) => void, url: string) {
+const snapDiff = ref<ZFSSnapshotDiff | null>(null)
+async function snapRun(fn: () => Promise<void>) {
   try {
-    set(await apiGet<unknown>(url))
+    await fn()
     error.value = ''
   } catch (err) {
     error.value = errorMessage(err)
   }
 }
 const listSnapshots = () =>
-  snapGet((v) => (snapList.value = v), zfsSnapshotURL('list', { dataset: snapDataset.value }))
+  snapRun(async () => {
+    snapList.value = await zfsSnapshotList(snapDataset.value)
+  })
 const browse = () =>
-  snapGet(
-    (v) => (snapEntries.value = v),
-    zfsSnapshotURL('browse', {
-      dataset: snapDataset.value,
-      snapshot: snapName.value,
-      path: snapPath.value
-    })
-  )
+  snapRun(async () => {
+    snapListing.value = await zfsSnapshotBrowse(snapDataset.value, snapName.value, snapPath.value)
+    snapPath.value = snapListing.value.path
+  })
+function openEntry(e: ZFSSnapshotEntry) {
+  if (e.type !== 'dir') return
+  snapPath.value = joinSnapshotPath(snapListing.value?.path ?? snapPath.value, e.name)
+  void browse()
+}
+function browseUp() {
+  snapPath.value = parentSnapshotPath(snapListing.value?.path ?? snapPath.value)
+  void browse()
+}
 const diff = () =>
-  snapGet(
-    (v) => (snapDiff.value = v),
-    zfsSnapshotURL('diff', {
-      dataset: snapDataset.value,
-      from: snapDiffFrom.value,
-      to: snapDiffTo.value
-    })
-  )
-const downloadURL = computed(() =>
-  zfsSnapshotURL('file', {
+  snapRun(async () => {
+    snapDiff.value = await zfsSnapshotDiff(snapDataset.value, snapDiffFrom.value, snapDiffTo.value)
+  })
+function fileURL(e: ZFSSnapshotEntry): string {
+  return zfsSnapshotURL('file', {
     dataset: snapDataset.value,
     snapshot: snapName.value,
-    path: snapPath.value
+    path: joinSnapshotPath(snapListing.value?.path ?? '/', e.name)
   })
-)
+}
 
 // Analytics
 const nodes = computed(() => {
@@ -539,24 +542,111 @@ const arcHitRatio = computed(() => {
             List
           </button>
         </div>
-        <ul v-if="snapList" class="small">
-          <li v-for="sn in snapshotsOf(snapList)" :key="sn">
-            <a href="#" @click.prevent="pickSnapshot(sn)">{{ sn }}</a>
-          </li>
-        </ul>
+        <table v-if="snapList" class="table table-sm small" data-test="snap-list-table">
+          <thead>
+            <tr>
+              <th>Snapshot</th>
+              <th>Created</th>
+              <th>GUID</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="!snapList.snapshots.length">
+              <td colspan="3" class="text-muted">No snapshots</td>
+            </tr>
+            <tr v-for="sn in snapList.snapshots" :key="sn.guid || sn.name" data-test="snap-row">
+              <td>
+                <a href="#" @click.prevent="pickSnapshot(sn.name)">{{ sn.name }}</a>
+              </td>
+              <td>{{ sn.creation }}</td>
+              <td class="font-monospace">{{ sn.guid }}</td>
+            </tr>
+          </tbody>
+        </table>
         <div class="input-group input-group-sm mb-2">
           <input v-model="snapName" class="form-control" placeholder="snapshot" />
           <input v-model="snapPath" class="form-control" placeholder="path" />
-          <button class="btn btn-outline-primary" @click="browse">Browse</button>
-          <a class="btn btn-outline-secondary" :href="downloadURL" download>Download</a>
+          <button class="btn btn-outline-primary" data-test="snap-browse" @click="browse">
+            Browse
+          </button>
         </div>
-        <pre v-if="snapEntries" class="small">{{ JSON.stringify(snapEntries, null, 2) }}</pre>
+        <div v-if="snapListing" class="mb-3">
+          <div class="small mb-1">
+            <span class="font-monospace" data-test="snap-path"
+              >{{ snapDataset }}@{{ snapName }}:{{ snapListing.path }}</span
+            >
+            <button
+              v-if="snapListing.path !== '/'"
+              class="btn btn-link btn-sm"
+              data-test="snap-up"
+              @click="browseUp"
+            >
+              ..
+            </button>
+          </div>
+          <table class="table table-sm small" data-test="snap-browse-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Type</th>
+                <th class="text-end">Size</th>
+                <th>Mode</th>
+                <th>Modified</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!snapListing.entries.length">
+                <td colspan="5" class="text-muted">Empty directory</td>
+              </tr>
+              <tr v-for="e in snapListing.entries" :key="e.name" data-test="snap-entry">
+                <td>
+                  <a v-if="e.type === 'dir'" href="#" @click.prevent="openEntry(e)"
+                    >{{ e.name }}/</a
+                  >
+                  <a v-else-if="e.type === 'file'" :href="fileURL(e)" download>{{ e.name }}</a>
+                  <span v-else>{{ e.name }}</span>
+                  <span v-if="e.target" class="text-muted"> → {{ e.target }}</span>
+                </td>
+                <td>{{ e.type }}</td>
+                <td class="text-end">{{ e.type === 'file' ? formatBytes(e.size) : '' }}</td>
+                <td class="font-monospace">{{ e.mode }}</td>
+                <td>{{ e.modTime }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="snapListing.truncated" class="text-warning small" data-test="snap-truncated">
+            Listing truncated.
+          </div>
+        </div>
         <div class="input-group input-group-sm mb-2">
           <input v-model="snapDiffFrom" class="form-control" placeholder="from snapshot" />
           <input v-model="snapDiffTo" class="form-control" placeholder="to (empty: live)" />
-          <button class="btn btn-outline-primary" @click="diff">Diff</button>
+          <button class="btn btn-outline-primary" data-test="snap-diff" @click="diff">Diff</button>
         </div>
-        <pre v-if="snapDiff" class="small">{{ JSON.stringify(snapDiff, null, 2) }}</pre>
+        <div v-if="snapDiff">
+          <table class="table table-sm small" data-test="snap-diff-table">
+            <thead>
+              <tr>
+                <th>Change</th>
+                <th>Type</th>
+                <th>Path</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!snapDiff.entries.length">
+                <td colspan="3" class="text-muted">No changes</td>
+              </tr>
+              <tr v-for="(d, i) in snapDiff.entries" :key="i" data-test="snap-diff-row">
+                <td>{{ ZFS_DIFF_CHANGES[d.change] ?? d.change }}</td>
+                <td>{{ ZFS_DIFF_TYPES[d.type] ?? d.type }}</td>
+                <td class="font-monospace">
+                  {{ d.path }}<template v-if="d.newPath"> → {{ d.newPath }}</template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="snapDiff.truncated" class="text-warning small">Diff truncated.</div>
+        </div>
       </section>
 
       <section v-if="tab === 'jobs'">

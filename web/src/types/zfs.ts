@@ -105,3 +105,75 @@ export const ZFS_JOB_ACTIONS: Record<string, string[]> = {
     'dataset.fioBenchmark'
   ]
 }
+
+/** GET /api/zfs/snapshots/list (agent handleSnapshots). */
+export interface ZFSSnapshotList {
+  dataset: string
+  snapshots: Array<{ name: string; guid: string; creation: string }>
+}
+
+/** One entry of GET /api/zfs/snapshots/browse (agent SnapshotEntry). */
+export interface ZFSSnapshotEntry {
+  name: string
+  type: 'file' | 'dir' | 'symlink' | 'other'
+  size: number
+  mode: string
+  modTime: string
+  target?: string
+}
+
+export interface ZFSSnapshotListing {
+  path: string
+  entries: ZFSSnapshotEntry[]
+  truncated: boolean
+}
+
+/** One line of `zfs diff -FHt` (pkg/zfs/exec DiffEntry). */
+export interface ZFSDiffEntry {
+  time: number
+  change: '-' | '+' | 'M' | 'R'
+  type: string
+  path: string
+  newPath?: string
+}
+
+export interface ZFSSnapshotDiff {
+  dataset: string
+  from: string
+  to: string
+  entries: ZFSDiffEntry[]
+  truncated: boolean
+}
+
+export const ZFS_DIFF_CHANGES: Record<string, string> = {
+  '-': 'removed',
+  '+': 'created',
+  M: 'modified',
+  R: 'renamed'
+}
+
+/** File type indicators of `zfs diff -F`. */
+export const ZFS_DIFF_TYPES: Record<string, string> = {
+  F: 'file',
+  '/': 'dir',
+  '@': 'symlink',
+  B: 'block',
+  C: 'char',
+  P: 'pipe',
+  '=': 'socket',
+  '>': 'door',
+  '|': 'event port'
+}
+
+/** Joins a snapshot directory path and an entry name. */
+export function joinSnapshotPath(dir: string, name: string): string {
+  const base = dir.replace(/\/+$/, '')
+  return `${base}/${name}`.replace(/^\/*/, '/')
+}
+
+/** Parent of a snapshot directory path ("/" stays "/"). */
+export function parentSnapshotPath(dir: string): string {
+  const parts = dir.split('/').filter(Boolean)
+  parts.pop()
+  return '/' + parts.join('/')
+}

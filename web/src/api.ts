@@ -27,7 +27,10 @@ import {
   type ZFSObject,
   type ZFSPreview,
   type ZFSResource,
-  type ZFSSample
+  type ZFSSample,
+  type ZFSSnapshotDiff,
+  type ZFSSnapshotList,
+  type ZFSSnapshotListing
 } from '@/types'
 
 export class ApiError extends Error {
@@ -225,6 +228,37 @@ export function zfsMetrics(node: string): Promise<ZFSSample[]> {
   return request<{ samples?: ZFSSample[] }>(
     `/api/zfs/metrics?node=${encodeURIComponent(node)}`
   ).then((r) => r.samples ?? [])
+}
+
+export function zfsSnapshotList(dataset: string): Promise<ZFSSnapshotList> {
+  return request<ZFSSnapshotList>(zfsSnapshotURL('list', { dataset })).then((r) => ({
+    dataset: r.dataset ?? dataset,
+    snapshots: r.snapshots ?? []
+  }))
+}
+
+export function zfsSnapshotBrowse(
+  dataset: string,
+  snapshot: string,
+  path: string
+): Promise<ZFSSnapshotListing> {
+  return request<ZFSSnapshotListing>(zfsSnapshotURL('browse', { dataset, snapshot, path })).then(
+    (r) => ({ path: r.path ?? '/', entries: r.entries ?? [], truncated: !!r.truncated })
+  )
+}
+
+export function zfsSnapshotDiff(
+  dataset: string,
+  from: string,
+  to: string
+): Promise<ZFSSnapshotDiff> {
+  return request<ZFSSnapshotDiff>(zfsSnapshotURL('diff', { dataset, from, to })).then((r) => ({
+    dataset: r.dataset ?? dataset,
+    from: r.from ?? from,
+    to: r.to ?? to,
+    entries: r.entries ?? [],
+    truncated: !!r.truncated
+  }))
 }
 
 export function zfsSnapshotURL(
