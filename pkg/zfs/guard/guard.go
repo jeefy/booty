@@ -173,7 +173,7 @@ func Vdevs(vdevs []zfsv1.Vdev) Findings {
 			out = append(out, Finding{Block, CodeInvalidVdev, fmt.Sprintf("vdev %d has no devices", i)})
 			continue
 		}
-		redundant := layout != "stripe" && !(layout == "mirror" && len(v.Devices) < 2)
+		redundant := layout != "stripe" && (layout != "mirror" || len(v.Devices) >= 2)
 		if layout == "mirror" && len(v.Devices) < 2 {
 			out = append(out, Finding{Block, CodeInvalidVdev, fmt.Sprintf("vdev %d: a mirror needs at least 2 devices", i)})
 		}

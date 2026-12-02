@@ -29,7 +29,7 @@ type mw struct {
 func (m *mw) g(name, help string, v float64, labels ...string) {
 	if !m.seen[name] {
 		m.seen[name] = true
-		fmt.Fprintf(m.w, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
+		_, _ = fmt.Fprintf(m.w, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
 	}
 	var b strings.Builder
 	for i := 0; i+1 < len(labels); i += 2 {
@@ -39,9 +39,9 @@ func (m *mw) g(name, help string, v float64, labels ...string) {
 		fmt.Fprintf(&b, "%s=%q", labels[i], labels[i+1])
 	}
 	if b.Len() > 0 {
-		fmt.Fprintf(m.w, "%s{%s} %g\n", name, b.String(), v)
+		_, _ = fmt.Fprintf(m.w, "%s{%s} %g\n", name, b.String(), v)
 	} else {
-		fmt.Fprintf(m.w, "%s %g\n", name, v)
+		_, _ = fmt.Fprintf(m.w, "%s %g\n", name, v)
 	}
 }
 

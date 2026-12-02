@@ -150,7 +150,7 @@ func validateFleet(a AddonsConfig) error {
 		return nil
 	}
 	if f.ImageChecks.Enabled {
-		if err := f.ImageChecks.Policy.Validate(); err != nil {
+		if err := f.ImageChecks.Validate(); err != nil {
 			return fmt.Errorf("fleet.%w", err)
 		}
 	}

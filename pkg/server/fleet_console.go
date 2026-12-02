@@ -85,7 +85,7 @@ func consoleMetadata(r *http.Request) fleet.ConsoleMetadata {
 	q := r.URL.Query()
 	m := fleet.ConsoleMetadata{TTY: q.Get("tty") != "false" && q.Get("tty") != "0"}
 	if t := q.Get("term"); t != "" && len(t) <= 64 && strings.IndexFunc(t, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '.' || r == '_')
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != '_'
 	}) < 0 {
 		m.Term = t
 	} else if m.TTY {
@@ -170,7 +170,7 @@ func (s *Server) handleFleetConsole(w http.ResponseWriter, r *http.Request, name
 		fleetError(w, err)
 		return
 	}
-	defer up.Close()
+	defer func() { _ = up.Close() }()
 
 	upg := websocket.Upgrader{
 		Subprotocols: []string{fleet.ConsoleProtocol},
@@ -181,7 +181,7 @@ func (s *Server) handleFleetConsole(w http.ResponseWriter, r *http.Request, name
 	if err != nil {
 		return // Upgrade answered the client
 	}
-	defer down.Close()
+	defer func() { _ = down.Close() }()
 	down.SetReadLimit(consoleMaxMessage)
 	up.SetReadLimit(consoleMaxMessage)
 

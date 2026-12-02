@@ -35,7 +35,7 @@ func (c *Client) DialConsole(ctx context.Context, name string, meta ConsoleMetad
 	conn, resp, err := d.DialContext(ctx, u, h)
 	if err != nil {
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			return nil, &APIError{Method: http.MethodGet, Path: "/ws/v1/devices/" + name + "/console", Status: resp.StatusCode, Message: strings.TrimSpace(string(b))}
 		}

@@ -143,7 +143,7 @@ func readObject(cmd *cobra.Command, file string) (map[string]any, error) {
 	if file == "" {
 		return nil, errors.New("-f is required")
 	}
-	var r io.Reader = cmd.InOrStdin()
+	r := io.Reader(cmd.InOrStdin())
 	if file != "-" {
 		f, err := os.Open(file)
 		if err != nil {
@@ -350,7 +350,7 @@ func newZFSSnapshotsCmd(opts *cliOptions) *cobra.Command {
 					return err
 				}
 				defer func() { _ = resp.Body.Close() }()
-				var w io.Writer = cmd.OutOrStdout()
+				w := cmd.OutOrStdout()
 				if download && output != "-" {
 					if output == "" {
 						output = args[len(args)-1][strings.LastIndexByte(args[len(args)-1], '/')+1:]

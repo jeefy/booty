@@ -154,7 +154,7 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 			}()
 		}
 		if need == Optional && errors.Is(err, ErrUnauthenticated) {
-			id, err = nil, nil
+			id = nil
 			ctx := r.Context()
 			if t != nil {
 				ctx = context.WithValue(ctx, auditKey, t)

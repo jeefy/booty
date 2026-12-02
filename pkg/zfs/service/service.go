@@ -207,8 +207,3 @@ func decode(in, out any) error {
 	}
 	return json.Unmarshal(b, out)
 }
-
-func toObject(in any) (Object, error) {
-	var o Object
-	return o, decode(in, &o)
-}

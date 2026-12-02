@@ -100,7 +100,7 @@ func TestConsoleURLAndDial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, m, err := conn.ReadMessage(); err != nil || m[0] != fleet.ConsoleStdout {
 		t.Fatalf("prompt %q %v", m, err)
 	}

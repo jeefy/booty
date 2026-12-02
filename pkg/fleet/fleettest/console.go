@@ -39,7 +39,7 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request, name strin
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	s.Mu.Lock()
 	s.Consoles = append(s.Consoles, ConsoleSession{Device: name, Protocols: websocket.Subprotocols(r), Metadata: meta})
 	idx := len(s.Consoles) - 1

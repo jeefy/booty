@@ -29,7 +29,7 @@ func TestClientVersionUsesClientCredentials(t *testing.T) {
 	defer issuer.Close()
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer idt" {
-			http.Error(w, "unauthorized", 401)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		_, _ = w.Write([]byte(`{"version":"v1.4.1"}`))
