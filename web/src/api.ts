@@ -20,6 +20,13 @@ import {
   type RawPowerStatus,
   type RawStorage,
   type Storage,
+  type EnrollmentBundle,
+  type EnrollmentDecision,
+  type EnrollmentRequest,
+  type FleetEventQuery,
+  type FlightctlDevice,
+  type FlightctlEvent,
+  type FlightctlFleet,
   type ZFSApplyResult,
   type ZFSEvent,
   type ZFSJobRequest,
@@ -267,4 +274,66 @@ export function zfsSnapshotURL(
 ): string {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== ''))
   return `/api/zfs/snapshots/${endpoint}?${q.toString()}`
+}
+
+// Flight Control (/api/fleet), proxied by Booty with its service identity.
+
+export function fleetEnrollments(state = 'pending'): Promise<EnrollmentRequest[]> {
+  const q = state ? `?state=${encodeURIComponent(state)}` : ''
+  return request<{ items?: EnrollmentRequest[] }>(`/api/fleet/enrollmentrequests${q}`).then(
+    (r) => r.items ?? []
+  )
+}
+
+export function fleetDecide(
+  name: string,
+  approve: boolean,
+  decision: EnrollmentDecision = {}
+): Promise<unknown> {
+  const verb = approve ? 'approve' : 'deny'
+  return apiPost(`/api/fleet/enrollmentrequests/${encodeURIComponent(name)}/${verb}`, decision)
+}
+
+export function fleetCreateBundle(
+  ttl: string,
+  labels: Record<string, string>
+): Promise<EnrollmentBundle> {
+  return apiPost<EnrollmentBundle>('/api/fleet/enrollment-bundles', { ttl, labels })
+}
+
+export function fleetDevices(
+  q: { labelSelector?: string; status?: string; fleet?: string } = {}
+): Promise<FlightctlDevice[]> {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v)
+  const qs = p.toString()
+  return request<{ items?: FlightctlDevice[] }>(`/api/fleet/devices${qs ? '?' + qs : ''}`).then(
+    (r) => r.items ?? []
+  )
+}
+
+export function fleetDevice(name: string): Promise<FlightctlDevice> {
+  return request<FlightctlDevice>(`/api/fleet/devices/${encodeURIComponent(name)}`)
+}
+
+export function fleetSetDeviceLabels(
+  name: string,
+  labels: Record<string, string>
+): Promise<FlightctlDevice> {
+  return apiPut<FlightctlDevice>(`/api/fleet/devices/${encodeURIComponent(name)}/labels`, {
+    labels
+  })
+}
+
+export function fleetFleets(): Promise<FlightctlFleet[]> {
+  return request<{ items?: FlightctlFleet[] }>('/api/fleet/fleets').then((r) => r.items ?? [])
+}
+
+export function fleetEvents(q: FleetEventQuery = {}): Promise<FlightctlEvent[]> {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v)
+  const qs = p.toString()
+  return request<{ items?: FlightctlEvent[] }>(`/api/fleet/events${qs ? '?' + qs : ''}`).then(
+    (r) => r.items ?? []
+  )
 }
