@@ -45,18 +45,19 @@ rendered CLI preview and typed confirmation.
   confirmation (`spec.confirm` == target name).
 - Desired-state reconcile for `ZFSPool` create/expand and `ZFSDataset`
   create/properties/encryption (tpm2, tang-clevis, kubernetes-secret,
-  passphrase, raw-keyfile; vault deferred to a follow-up).
+  passphrase, raw-keyfile).
 
 ### Z4. Protection
 - `ZFSSnapshotPolicy` (retention buckets, bookmarks, optional CSI quiesce
   hooks) and `ZFSReplicationPipeline` (`zfs send -w -c`, resumable,
-  bandwidth limit, ssh transport; KubeStellar tunnel deferred).
+  bandwidth limit, ssh transport).
 - Snapshot browse (`.zfs/snapshot` listing + single-file download) and
   `zfs diff`, served by the agent and proxied by Booty.
 
 ### Z5. democratic-csi addon
 - `AddonsConfig.Storage` (`enabled`, `parentDataset`, `defaultClass`,
-  `zvol`), validated; rendered as an Argo CD App with StorageClasses and a
+  `zvol`), validated; rendered as an Argo CD Helm App (upstream
+  democratic-csi chart, Renovate-tracked) with StorageClasses and a
   VolumeSnapshotClass (+ snapshot-controller CRDs if absent).
 - `ZFSDataset.status.csiVolumeRef` filled from PV volume handles.
 
@@ -68,8 +69,6 @@ rendered CLI preview and typed confirmation.
 - Web: Storage views (pools/topology, disks, datasets, protection,
   analytics), CLI preview and typed confirmation on every mutation.
 - `bootyctl zfs ...` mirrors the API.
-- Optional: publish the homeserver KubeStellar dashboards when the
-  `kubestellar` extension is present.
 
 ## A1. Login (prerequisite for fleet)
 - OIDC login for the web UI and API (Dex bundled as a platform addon, or an
@@ -82,8 +81,8 @@ rendered CLI preview and typed confirmation.
   current token-based access.
 
 ## Fleet (Flight Control)
-- F1: `flightctl` addon (api, worker, PostgreSQL, Redis) via Kustomize/Argo
-  CD, TLS via cert-manager, OIDC wired to A1's issuer.
+- F1: `flightctl` addon (api, worker, PostgreSQL, Redis) via its upstream
+  Helm chart as an Argo CD Helm App, TLS via cert-manager, OIDC wired to A1's issuer.
 - F2: Booty proxy for enrollment tokens (CLI/QR/Ignition snippet),
   approve/reject with labels, device list/detail, events.
 - F3: fleets, `TemplateVersion` history, rollouts (BatchSequence,
@@ -94,10 +93,13 @@ rendered CLI preview and typed confirmation.
   Cosign checks on rollout target images.
 
 ## Open items
-- Vault key provider, KubeStellar tunnel transport, MCP tools, Harbor/Argo
-  Workflows image factory: deferred.
-- Helm vs. the spec's no-Helm rule: democratic-csi and flightctl ship Helm
-  charts; render them to plain manifests at build time to keep Argo CD Apps
-  Helm-free for these components.
-- Nothing here has been tested on real ZFS hardware; Z2 needs fixtures
-  captured from a Bluefin host with the `zfs` sysext.
+- Out of scope (decided): Vault key provider, KubeStellar tunnel transport,
+  Harbor/Argo Workflows image factory. MCP tools deferred.
+- Helm: consume upstream charts directly as Argo CD Helm Applications
+  (`spec.source.chart` + `targetRevision`), as the existing Helm addons do,
+  with Booty-rendered values and Renovate bumping the chart version. The
+  spec's no-Helm rule is not adopted.
+- Testing: parsers use captured fixtures; CI runs agent integration tests
+  against file-backed pools (`truncate` + `zpool create` on a runner with
+  `zfsutils-linux`). SMART, SES enclosures, TPM2/Tang and real disks have no
+  e2e environment and are covered by fixture tests only.
