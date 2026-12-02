@@ -29,9 +29,9 @@ func TestCRDsGenerated(t *testing.T) {
 		var crd struct {
 			Kind string
 			Spec struct {
-				Group string
-				Scope string
-				Names struct{ Plural string }
+				Group    string
+				Scope    string
+				Names    struct{ Plural string }
 				Versions []struct {
 					Name   string
 					Schema struct {
