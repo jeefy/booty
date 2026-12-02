@@ -51,6 +51,8 @@ type options struct {
 	maxDatasets  int
 	kubeconfig   string
 	noKube       bool
+	maxFile      int64
+	sshDir       string
 }
 
 func main() {
@@ -92,6 +94,8 @@ func newRootCmd() *cobra.Command {
 	f.IntVar(&o.maxDatasets, "max-datasets", 500, "cap on datasets adopted per node (0: none)")
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
 	f.BoolVar(&o.noKube, "no-kube", false, "observe and serve /metrics only, no Kubernetes writes")
+	f.Int64Var(&o.maxFile, "max-download-bytes", agent.DefaultMaxFileBytes, "size cap for snapshot file downloads")
+	f.StringVar(&o.sshDir, "ssh-dir", agent.DefaultSSHDir, "host directory (tmpfs) where replication ssh keys are staged per transfer")
 	return cmd
 }
 
@@ -103,7 +107,7 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter)
 
-	a := &agent.Agent{Node: o.nodeName, Runner: r, Host: agent.Host{Root: o.hostRoot}, Log: log, SMARTInterval: o.smartEvery, MaxDatasets: o.maxDatasets}
+	a := &agent.Agent{Node: o.nodeName, Runner: r, Host: agent.Host{Root: o.hostRoot}, Log: log, SMARTInterval: o.smartEvery, MaxDatasets: o.maxDatasets, SSHDir: o.sshDir}
 	if o.exclude != "" {
 		re, err := regexp.Compile(o.exclude)
 		if err != nil {
@@ -123,6 +127,7 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 			return fmt.Errorf("kubernetes client: %w", err)
 		}
 		a.Kube = agent.KubeClient{C: c}
+		a.Cluster = agent.KubeClient{C: c}
 		if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
 			a.Namespace = ns
 		}
@@ -130,6 +135,8 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 	}
 	mux := newMux(r, o.probeTimeout)
 	mux.Handle("GET /metrics", a.MetricsHandler(filepath.Join(o.hostRoot, zexec.ARCStatsPath)))
+	mux.Handle("/api/v1/snapshots", a.BrowseHandler(o.maxFile))
+	mux.Handle("/api/v1/snapshots/", a.BrowseHandler(o.maxFile))
 	go loop(ctx, a, o.interval, log)
 	if a.Events != nil {
 		if s, ok := r.(zexec.Streamer); ok {
@@ -168,6 +175,12 @@ func loop(ctx context.Context, a *agent.Agent, every time.Duration, log *slog.Lo
 		}
 		if err := a.ReconcileJobs(ctx); err != nil {
 			log.Warn("jobs", "error", err)
+		}
+		if err := a.ReconcilePolicies(ctx); err != nil {
+			log.Warn("snapshot policies", "error", err)
+		}
+		if err := a.ReconcileReplication(ctx); err != nil {
+			log.Warn("replication", "error", err)
 		}
 		select {
 		case <-ctx.Done():
