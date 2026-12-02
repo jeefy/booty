@@ -41,8 +41,10 @@ var datasetProps = []string{
 // managedProps are DatasetProperties' ZFS names.
 var managedProps = []string{"compression", "recordsize", "volblocksize", "atime", "sync", "copies", "dedup", "direct", "quota", "refquota", "reservation"}
 
-// Agent discovers and reports one node's ZFS state. It never runs a
-// command that changes the host.
+// Agent discovers and reports one node's ZFS state, runs ZFSJobs and
+// reconciles user-created ZFSPool/ZFSDataset objects. It never destroys
+// data implicitly: pools and datasets are only created or grown, never
+// removed, and destructive jobs need typed confirmation.
 type Agent struct {
 	Node   string
 	Runner zexec.Runner
@@ -60,6 +62,16 @@ type Agent struct {
 	MaxDatasets int
 	// Events receives Kubernetes Events (adoption, zed); may be nil.
 	Events *EventSink
+	// Namespace holds key Secrets (default DefaultNamespace).
+	Namespace string
+	// PollInterval is how often a running job's progress is refreshed
+	// (default 10s).
+	PollInterval time.Duration
+	// ManageAdopted lets desired-state reconcile act on adopted objects
+	// too (otherwise only objects users created are reconciled).
+	ManageAdopted bool
+
+	jobs jobState
 
 	mu    sync.Mutex
 	smart map[string]smartEntry
@@ -459,12 +471,12 @@ func (a *Agent) reconcilePools(ctx context.Context, pools []PoolObs, datasets []
 			errs = append(errs, err)
 		}
 	}
-	// Objects for pools that are not imported here: Z2 never creates a
-	// pool, so they only get a condition saying so.
+	// Objects for pools that are not imported here get a condition; a
+	// managed pool with vdevs is created by ReconcileDesired.
 	for _, o := range existing {
 		st := o.Status
 		st.Conditions = append([]metav1.Condition(nil), st.Conditions...)
-		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondReady, Status: metav1.ConditionFalse, Reason: "NotImported", Message: "pool " + o.Spec.PoolName + " is not imported on " + a.Node + "; the agent does not create pools", ObservedGeneration: o.Generation})
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondReady, Status: metav1.ConditionFalse, Reason: "NotImported", Message: "pool " + o.Spec.PoolName + " is not imported on " + a.Node + "; see the Reconciled condition", ObservedGeneration: o.Generation})
 		st.ObservedGeneration = o.Generation
 		if err := a.Kube.ApplyStatus(ctx, KindPool, o.Name, statusPatch(KindPool, o.Name, st)); err != nil {
 			errs = append(errs, err)
@@ -612,7 +624,7 @@ func (a *Agent) reconcileDatasets(ctx context.Context, datasets []zexec.Dataset,
 	for _, o := range existing {
 		st := o.Status
 		st.Conditions = append([]metav1.Condition(nil), st.Conditions...)
-		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondReady, Status: metav1.ConditionFalse, Reason: "NotFound", Message: "dataset " + o.Spec.Path + " does not exist on " + a.Node + "; the agent does not create datasets", ObservedGeneration: o.Generation})
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondReady, Status: metav1.ConditionFalse, Reason: "NotFound", Message: "dataset " + o.Spec.Path + " does not exist on " + a.Node + "; see the Reconciled condition", ObservedGeneration: o.Generation})
 		st.ObservedGeneration = o.Generation
 		if err := a.Kube.ApplyStatus(ctx, KindDataset, o.Name, statusPatch(KindDataset, o.Name, st)); err != nil {
 			errs = append(errs, err)

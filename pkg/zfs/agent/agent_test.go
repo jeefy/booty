@@ -21,9 +21,13 @@ type memKube struct {
 	mu     sync.Mutex
 	objs   map[string]map[string]map[string]any
 	events []map[string]any
+	// secrets are keyed namespace/name.
+	secrets map[string]map[string][]byte
 }
 
-func newMemKube() *memKube { return &memKube{objs: map[string]map[string]map[string]any{}} }
+func newMemKube() *memKube {
+	return &memKube{objs: map[string]map[string]map[string]any{}, secrets: map[string]map[string][]byte{}}
+}
 
 func (k *memKube) Get(_ context.Context, kind, name string, dst any) error {
 	k.mu.Lock()
@@ -85,6 +89,41 @@ func (k *memKube) CreateEvent(_ context.Context, _ string, ev any) error {
 	defer k.mu.Unlock()
 	k.events = append(k.events, roundtrip(ev))
 	return nil
+}
+
+func (k *memKube) ListJobs(ctx context.Context, dst any) error {
+	return k.List(ctx, KindJob, dst)
+}
+
+func (k *memKube) ApplyJobStatus(_ context.Context, namespace, name string, obj any) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	o, ok := k.objs[KindJob][namespace+"/"+name]
+	if !ok {
+		return k8s.ErrNotFound
+	}
+	o["status"] = roundtrip(obj)["status"]
+	return nil
+}
+
+func (k *memKube) GetSecret(_ context.Context, namespace, name string) (map[string][]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s, ok := k.secrets[namespace+"/"+name]
+	if !ok {
+		return nil, k8s.ErrNotFound
+	}
+	return s, nil
+}
+
+// put stores obj (any typed object) under kind/key as JSON.
+func (k *memKube) put(kind, key string, obj any) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.objs[kind] == nil {
+		k.objs[kind] = map[string]map[string]any{}
+	}
+	k.objs[kind][key] = roundtrip(obj)
 }
 
 func fx(t *testing.T, name string) []byte {

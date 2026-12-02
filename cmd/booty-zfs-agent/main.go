@@ -3,11 +3,13 @@
 // executes zpool, zfs and smartctl in the host mount namespace through
 // `nsenter -t 1 -m --`.
 //
-// Phase Z2: read-only discovery. Disks, pools and datasets found on the
-// host are adopted into ZFSBlockDevice/ZFSPool/ZFSDataset objects and their
-// status is kept current; /metrics exports pool, vdev, disk and ARC stats;
-// zed events (`zpool events -f`) become Kubernetes Events. The agent never
-// creates or changes pools or datasets.
+// Disks, pools and datasets found on the host are adopted into
+// ZFSBlockDevice/ZFSPool/ZFSDataset objects (adopted objects are only
+// observed) and their status is kept current; /metrics exports pool, vdev,
+// disk and ARC stats; zed events (`zpool events -f`) become Kubernetes
+// Events. ZFSJobs for the node are validated, rendered, checked against
+// guardrails and run; pools and datasets users declare are created or
+// grown. Nothing is destroyed implicitly.
 package main
 
 import (
@@ -121,6 +123,9 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 			return fmt.Errorf("kubernetes client: %w", err)
 		}
 		a.Kube = agent.KubeClient{C: c}
+		if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
+			a.Namespace = ns
+		}
 		a.Events = &agent.EventSink{Kube: a.Kube, Node: o.nodeName, Log: log}
 	}
 	mux := newMux(r, o.probeTimeout)
@@ -157,6 +162,12 @@ func loop(ctx context.Context, a *agent.Agent, every time.Duration, log *slog.Lo
 	for {
 		if err := a.Reconcile(ctx); err != nil {
 			log.Warn("reconcile", "error", err)
+		}
+		if err := a.ReconcileDesired(ctx); err != nil {
+			log.Warn("desired state", "error", err)
+		}
+		if err := a.ReconcileJobs(ctx); err != nil {
+			log.Warn("jobs", "error", err)
 		}
 		select {
 		case <-ctx.Done():

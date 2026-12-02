@@ -64,11 +64,40 @@ rules:
     resources: ["zfsblockdevices", "zfspools", "zfsdatasets"]
     verbs: ["get", "list", "watch", "create", "patch"]
   - apiGroups: ["storage.bluefin.io"]
-    resources: ["zfsblockdevices/status", "zfspools/status", "zfsdatasets/status"]
+    resources: ["zfsblockdevices/status", "zfspools/status", "zfsdatasets/status", "zfsjobs/status"]
     verbs: ["get", "patch"]
+  - apiGroups: ["storage.bluefin.io"]
+    resources: ["zfsjobs"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
+---
+# Dataset key Secrets (kubernetes-secret, passphrase) live in the agent's
+# namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: booty-zfs-agent-keys
+  namespace: %[1]s
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: booty-zfs-agent-keys
+  namespace: %[1]s
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: booty-zfs-agent-keys
+subjects:
+  - kind: ServiceAccount
+    name: booty-zfs-agent
+    namespace: %[1]s
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -118,6 +147,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           securityContext:
             privileged: true
             runAsUser: 0

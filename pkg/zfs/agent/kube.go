@@ -1,8 +1,10 @@
 // Package agent is the per-node logic of booty-zfs-agent: it discovers
 // disks, pools and datasets on the host, adopts what exists into
-// ZFSBlockDevice/ZFSPool/ZFSDataset objects (it never creates or changes
-// anything on the host), keeps their status current, exports Prometheus
-// metrics and forwards zed events as Kubernetes Events.
+// ZFSBlockDevice/ZFSPool/ZFSDataset objects (adopted objects are only
+// observed), keeps their status current, exports Prometheus metrics,
+// forwards zed events as Kubernetes Events, runs ZFSJobs (validate,
+// render, guardrails, dry-run, run) and creates or grows the pools and
+// datasets users declare.
 package agent
 
 import (
@@ -22,13 +24,23 @@ const (
 	KindBlockDevice = "ZFSBlockDevice"
 	KindPool        = "ZFSPool"
 	KindDataset     = "ZFSDataset"
+	KindJob         = "ZFSJob"
 )
 
 // Labels and annotations the agent sets on objects it adopts.
 const (
 	LabelNode         = "storage.bluefin.io/node"
 	AnnotationAdopted = "storage.bluefin.io/adopted"
+	// AnnotationManage set to "true" opts an adopted object into
+	// desired-state reconcile.
+	AnnotationManage = "storage.bluefin.io/manage"
+	// AnnotationRequestedBy names the user a ZFSJob was created for. Booty
+	// sets it; until login (A1) exists it is informational only.
+	AnnotationRequestedBy = "storage.bluefin.io/requested-by"
 )
+
+// DefaultNamespace is the agent's namespace, where key Secrets live.
+const DefaultNamespace = "booty-zfs"
 
 // EventNamespace is where Events about the cluster-scoped ZFS objects go
 // (kubectl describe looks there for cluster-scoped objects).
@@ -44,6 +56,12 @@ type Kube interface {
 	// ApplyStatus server-side-applies obj to the status subresource.
 	ApplyStatus(ctx context.Context, kind, name string, obj any) error
 	CreateEvent(ctx context.Context, namespace string, ev any) error
+	// ListJobs lists ZFSJobs in all namespaces.
+	ListJobs(ctx context.Context, dst any) error
+	// ApplyJobStatus server-side-applies obj to a ZFSJob's status.
+	ApplyJobStatus(ctx context.Context, namespace, name string, obj any) error
+	// GetSecret returns a Secret's decoded data.
+	GetSecret(ctx context.Context, namespace, name string) (map[string][]byte, error)
 }
 
 // KubeClient implements Kube with Booty's Kubernetes client.
@@ -112,6 +130,29 @@ func (k KubeClient) CreateEvent(ctx context.Context, namespace string, ev any) e
 		return err
 	}
 	return k.C.CreateResource(ctx, p, b)
+}
+
+// ListJobs implements Kube.
+func (k KubeClient) ListJobs(ctx context.Context, dst any) error {
+	return k.C.ListResources(ctx, "/apis/"+apiVersion+"/zfsjobs", dst)
+}
+
+// ApplyJobStatus implements Kube.
+func (k KubeClient) ApplyJobStatus(ctx context.Context, namespace, name string, obj any) error {
+	p, err := k8s.ResourcePath(apiVersion, KindJob, namespace, name)
+	if err != nil {
+		return err
+	}
+	return k.apply(ctx, p+"/status", obj)
+}
+
+// GetSecret implements Kube.
+func (k KubeClient) GetSecret(ctx context.Context, namespace, name string) (map[string][]byte, error) {
+	s, err := k.C.GetSecret(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.Data, nil
 }
 
 // statusPatch is the SSA body for a status subresource apply.
