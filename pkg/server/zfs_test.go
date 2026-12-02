@@ -1,0 +1,120 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jeefy/booty/pkg/zfs/service"
+)
+
+type zfsFakeKube struct{ created []service.Object }
+
+var zfsTestPool = service.Object{"apiVersion": service.APIVersion, "kind": "ZFSPool",
+	"metadata": map[string]any{"name": "tank", "resourceVersion": "1"},
+	"spec":     map[string]any{"nodeName": "n1", "poolName": "tank"},
+	"status":   map[string]any{"health": "ONLINE"}}
+
+func cp(o service.Object) service.Object {
+	var c service.Object
+	b, _ := json.Marshal(o)
+	_ = json.Unmarshal(b, &c)
+	return c
+}
+
+func (f *zfsFakeKube) List(_ context.Context, k service.KindInfo, _ string) ([]service.Object, error) {
+	if k.Kind == "ZFSPool" {
+		return []service.Object{cp(zfsTestPool)}, nil
+	}
+	return nil, nil
+}
+func (f *zfsFakeKube) Get(_ context.Context, k service.KindInfo, _, name string) (service.Object, error) {
+	if k.Kind == "ZFSPool" && name == "tank" {
+		return cp(zfsTestPool), nil
+	}
+	return nil, service.ErrNotFound
+}
+func (f *zfsFakeKube) Apply(context.Context, service.KindInfo, service.Object) error { return nil }
+func (f *zfsFakeKube) Create(_ context.Context, _ service.KindInfo, o service.Object) error {
+	f.created = append(f.created, o)
+	return nil
+}
+func (f *zfsFakeKube) Events(context.Context) ([]service.Event, error) { return nil, nil }
+func (f *zfsFakeKube) Agent(context.Context, string, string, url.Values) (*http.Response, error) {
+	return nil, service.ErrNoAgent
+}
+
+func zfsTestServer() (*Server, *zfsFakeKube) {
+	k := &zfsFakeKube{}
+	return &Server{zfsSvc: &service.Service{Kube: k}}, k
+}
+
+func TestZFSAPIListGetJob(t *testing.T) {
+	s, k := zfsTestServer()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.handleZFS(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if w := do("GET", "/api/zfs/pools", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"tank"`) {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	if w := do("GET", "/api/zfs/pools/tank", ""); w.Code != 200 {
+		t.Fatalf("get: %d %s", w.Code, w.Body)
+	}
+	if w := do("GET", "/api/zfs/pools/nope", ""); w.Code != 404 {
+		t.Fatalf("missing: %d", w.Code)
+	}
+	if w := do("GET", "/api/zfs/bogus", ""); w.Code != 404 {
+		t.Fatalf("bogus: %d", w.Code)
+	}
+	job := `{"action":"pool.scrub","targetRef":{"kind":"ZFSPool","name":"tank"}`
+	if w := do("POST", "/api/zfs/jobs", job+`}`); w.Code != 422 || !strings.Contains(w.Body.String(), "confirmName") {
+		t.Fatalf("unconfirmed: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/api/zfs/jobs", job+`,"confirm":"tank"}`); w.Code != 201 || len(k.created) != 1 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/api/zfs/preview", `{"object":{"kind":"ZFSJob","spec":{"action":"pool.scrub","targetRef":{"kind":"ZFSPool","name":"tank"}}}}`); w.Code != 200 || !strings.Contains(w.Body.String(), "zpool scrub tank") {
+		t.Fatalf("preview: %d %s", w.Code, w.Body)
+	}
+	if w := do("GET", "/api/zfs/metrics?node=n1", ""); w.Code != 503 {
+		t.Fatalf("metrics: %d", w.Code)
+	}
+}
+
+func TestZFSAPIStream(t *testing.T) {
+	s, _ := zfsTestServer()
+	old := zfsStreamInterval
+	zfsStreamInterval = 10 * time.Millisecond
+	defer func() { zfsStreamInterval = old }()
+	srv := httptest.NewServer(http.HandlerFunc(s.handleZFS))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/zfs/stream", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	sc := bufio.NewScanner(resp.Body)
+	var saw []string
+	for sc.Scan() {
+		if l := sc.Text(); strings.HasPrefix(l, "event: ") {
+			saw = append(saw, l[7:])
+			if l == "event: ready" {
+				break
+			}
+		}
+	}
+	if len(saw) != 2 || saw[0] != "object" {
+		t.Fatalf("events: %v", saw)
+	}
+}

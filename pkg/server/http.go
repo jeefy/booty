@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jeefy/booty/pkg/zfs/service"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -149,8 +150,10 @@ type Server struct {
 	alertsManager   *alerts.Manager
 	monitorService  *monitor.Monitor
 	joinMinter      *kubeadm.Minter
-	nowFunc         func() time.Time
-	handler         http.Handler
+	// zfsSvc overrides the ZFS service (tests only).
+	zfsSvc  *service.Service
+	nowFunc func() time.Time
+	handler http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +221,8 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("/power", s.handlePowerRequest)
 	mux.HandleFunc("/power/", s.handlePowerRequest)
 	mux.HandleFunc("/storage", handleStorageRequest)
+	mux.HandleFunc("/api/zfs", s.handleZFS)
+	mux.HandleFunc("/api/zfs/", s.handleZFS)
 	mux.Handle("/data/", http.StripPrefix("/data/", newDataHandler(viper.GetString(config.DataDir))))
 	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(uiFileSystem(o))))
 
