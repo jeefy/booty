@@ -55,7 +55,7 @@ func TestFleetRenderFiles(t *testing.T) {
 		}
 	}
 	dex := string(files["dex/values.yaml"])
-	for _, w := range []string{"client_credentials", "FLIGHTCTL_OIDC_CLIENT_SECRET", `id: "flightctl"`, FleetServiceRoleGroup} {
+	for _, w := range []string{"client_credentials", "FLIGHTCTL_OIDC_CLIENT_SECRET", `id: "flightctl"`, FleetServiceRoleGroup, FleetInstallerRoleGroup} {
 		if !strings.Contains(dex, w) {
 			t.Errorf("dex values lack %q", w)
 		}

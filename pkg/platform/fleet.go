@@ -28,6 +28,9 @@ const (
 	FleetGatewayListener  = "fleet-tls"
 	FleetOrganization     = "default"
 	FleetServiceRoleGroup = "flightctl-operator"
+	// FleetInstallerRoleGroup lets Booty create enrollment certificates
+	// (certificatesigningrequests create), which flightctl-operator lacks.
+	FleetInstallerRoleGroup = "flightctl-installer"
 	// FleetClientSecretName (namespace flightctl, keys clientID and
 	// clientSecret) is the OIDC client Booty uses (client_credentials).
 	FleetClientSecretName = "booty-fleet-client"
@@ -277,7 +280,7 @@ var fleetFiles = []string{"argocd-apps/flightctl.yaml", "flightctl/values.yaml",
 
 // renderDexFleetClient adds the flightctl static client to the bundled Dex:
 // confidential, client_credentials for Booty's service identity (tokens
-// carry the flightctl-operator group).
+// carry the flightctl-operator and flightctl-installer groups).
 func renderDexFleetClient(st State) string {
 	return fmt.Sprintf(`    - id: %s
       name: Flight Control
@@ -285,7 +288,8 @@ func renderDexFleetClient(st State) string {
       clientCredentialsClaims:
         groups:
           - %s
-`, yamlQuote(st.FleetClientID()), FleetServiceRoleGroup)
+          - %s
+`, yamlQuote(st.FleetClientID()), FleetServiceRoleGroup, FleetInstallerRoleGroup)
 }
 
 // FleetSecretsInput are the credentials SyncFleetSecrets stores.
