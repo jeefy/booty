@@ -2,7 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jeefy/booty/pkg/fleet"
@@ -72,9 +76,37 @@ func (s *Server) fleetClient(ctx context.Context, st platform.State) (*fleet.Cli
 	if len(caPEM) == 0 {
 		caPEM = ca.Data["ca.crt"]
 	}
-	return fleet.New(fleet.Config{
+	cfg := fleet.Config{
 		APIURL: st.FleetAPIURL(), CAPEM: caPEM, Issuer: st.FleetIssuer(),
 		IssuerCAPEM: []byte(st.Addons.Fleet.IssuerCA),
 		ClientID:    string(cred.Data["clientID"]), ClientSecret: string(cred.Data["clientSecret"]),
-	})
+	}
+	return s.fleetCache.get(cfg)
+}
+
+// fleetClientCache keeps one client (and its cached token) per
+// configuration, so the SSE stream does not fetch a token every poll.
+type fleetClientCache struct {
+	mu  sync.Mutex
+	key string
+	c   *fleet.Client
+}
+
+func (f *fleetClientCache) get(cfg fleet.Config) (*fleet.Client, error) {
+	h := sha256.New()
+	for _, v := range []string{cfg.APIURL, string(cfg.CAPEM), cfg.Issuer, string(cfg.IssuerCAPEM), cfg.ClientID, cfg.ClientSecret} {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(v), v)
+	}
+	key := hex.EncodeToString(h.Sum(nil))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.c != nil && f.key == key {
+		return f.c, nil
+	}
+	c, err := fleet.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	f.key, f.c = key, c
+	return c, nil
 }

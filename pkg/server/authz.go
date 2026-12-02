@@ -43,6 +43,7 @@ var machinePrefixes = []string{
 	bluefinPathPrefix,  // Bluefin netboot UKI, Ignition, DDI
 	"/alerts/webhook/", // Alertmanager bridge
 	"/monitor/apps",    // deploy-watchdog
+	"/fleet/bundle/",   // single-use flightctl enrollment bundle (random id)
 }
 
 // optionalPaths serve both machines and users; the handler checks the

@@ -139,9 +139,9 @@ func (s DeviceStatus) MarshalJSON() ([]byte, error) {
 
 // Fleet is a flightctl Fleet.
 type Fleet struct {
-	APIVersion string   `json:"apiVersion"`
-	Kind       string   `json:"kind"`
-	Metadata   Meta     `json:"metadata"`
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   Meta   `json:"metadata"`
 	Spec       struct {
 		Selector *struct {
 			MatchLabels map[string]string `json:"matchLabels,omitempty"`
@@ -198,6 +198,9 @@ func listAll[T any](ctx context.Context, c *Client, path string, q url.Values) (
 	return out, nil
 }
 
+// ErrInvalidQuery is a filter value that would break the selector.
+var ErrInvalidQuery = errors.New("invalid query")
+
 // ValidName rejects names that are not a single path segment.
 func ValidName(name string) error {
 	if name == "" || len(name) > 253 || strings.ContainsAny(name, "/?#% \t\n") || name == "." || name == ".." {
@@ -251,6 +254,8 @@ func (c *Client) GetEnrollmentRequest(ctx context.Context, name string) (*Enroll
 type Approval struct {
 	Approved bool              `json:"approved"`
 	Labels   map[string]string `json:"labels,omitempty"`
+	// ReplaceLabels drops the labels the agent asked for.
+	ReplaceLabels bool `json:"replaceLabels,omitempty"`
 }
 
 // ApproveEnrollmentRequest approves or denies a request.
@@ -347,7 +352,7 @@ func (c *Client) ListEvents(ctx context.Context, eq EventQuery) ([]Event, error)
 			continue
 		}
 		if strings.ContainsAny(kv[1], ",=!<> ") {
-			return nil, fmt.Errorf("invalid %s %q", kv[0], kv[1])
+			return nil, fmt.Errorf("%w: %s %q", ErrInvalidQuery, kv[0], kv[1])
 		}
 		sel = append(sel, kv[0]+"="+kv[1])
 	}

@@ -28,7 +28,7 @@ booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
 | Role | Can |
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
-| operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs) |
+| operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment and device labels) |
 | admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings` |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
@@ -60,6 +60,7 @@ user credentials, so these stay open (kept in sync with `machinePaths` /
 | `/update-check`, `/version.txt`, `/version.json` | node update timer, scripts |
 | `/booted`, `/health`, `/cluster/ready` | install, health and control-plane callbacks |
 | `/fleet/enroll`, `/fleet/k0s`, `/fleet/join.sh` | `bootyctl join` (enrollment token checked) |
+| `/fleet/bundle/<id>` | Flight Control enrollment bundle: single use, random 128-bit id, 15 min |
 | `/alerts/notify`, `/alerts/webhook/`, `/monitor/apps` | in-cluster jobs, Alertmanager, deploy-watchdog |
 | `/ui/` | static UI assets (its API calls are protected) |
 | `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`, `/auth/config` | the login flow |

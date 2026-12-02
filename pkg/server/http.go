@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/fleet"
 	"github.com/jeefy/booty/pkg/zfs/service"
 	"io"
 	"io/fs"
@@ -154,10 +155,14 @@ type Server struct {
 	monitorService  *monitor.Monitor
 	joinMinter      *kubeadm.Minter
 	// zfsSvc overrides the ZFS service (tests only).
-	zfsSvc  *service.Service
-	auth    *auth.Authenticator
-	nowFunc func() time.Time
-	handler http.Handler
+	zfsSvc *service.Service
+	// fleetOverride replaces the flightctl client (tests only).
+	fleetOverride *fleet.Client
+	fleetCache    fleetClientCache
+	bundles       bundleStore
+	auth          *auth.Authenticator
+	nowFunc       func() time.Time
+	handler       http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +242,8 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("/power/", s.handlePowerRequest)
 	mux.HandleFunc("/storage", handleStorageRequest)
 	mux.HandleFunc("/api/fleet/status", s.handleFleetStatus)
+	mux.HandleFunc("/api/fleet/", s.handleFleetAPI)
+	mux.HandleFunc("/fleet/bundle/", s.handleFleetBundleDownload)
 	mux.HandleFunc("/api/zfs", s.handleZFS)
 	mux.HandleFunc("/api/zfs/", s.handleZFS)
 	mux.Handle("/data/", http.StripPrefix("/data/", newDataHandler(viper.GetString(config.DataDir))))

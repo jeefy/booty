@@ -32,6 +32,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/apimachinery v0.37.3
 	oras.land/oras-go/v2 v2.6.4
+	rsc.io/qr v0.2.0
 )
 
 require (
