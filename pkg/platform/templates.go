@@ -167,6 +167,10 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 		}
 	}
 
+	for k, v := range RenderZFSFiles(repoURL, opts.BootyImage, opts.State) {
+		files[k] = v
+	}
+
 	for k, v := range RenderAddonFiles(repoURL, opts.State) {
 		files[k] = v
 	}
