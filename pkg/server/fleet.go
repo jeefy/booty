@@ -1,0 +1,80 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/platform"
+)
+
+type fleetStatus struct {
+	Enabled  bool   `json:"enabled"`
+	APIURL   string `json:"apiURL,omitempty"`
+	AgentURL string `json:"agentURL,omitempty"`
+	Issuer   string `json:"issuer,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Devices  *int   `json:"devices,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// handleFleetStatus reports whether Flight Control is configured and, when
+// it is, whether Booty can reach it with its service identity.
+func (s *Server) handleFleetStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if s.platformManager == nil {
+		writeJSON(w, http.StatusOK, fleetStatus{})
+		return
+	}
+	st := s.platformManager.State()
+	out := fleetStatus{Enabled: st.Addons.Fleet.Enabled}
+	if !out.Enabled {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	out.APIURL, out.AgentURL, out.Issuer = st.FleetAPIURL(), st.FleetAgentURL(), st.FleetIssuer()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	c, err := s.fleetClient(ctx, st)
+	if err == nil {
+		out.Version, err = c.Version(ctx)
+	}
+	if err == nil {
+		var n int
+		if n, err = c.DeviceCount(ctx); err == nil {
+			out.Devices = &n
+		}
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) fleetClient(ctx context.Context, st platform.State) (*fleet.Client, error) {
+	k, err := s.k8sClient()
+	if err != nil {
+		return nil, err
+	}
+	cred, err := k.GetSecret(ctx, platform.FleetNamespace, platform.FleetClientSecretName)
+	if err != nil {
+		return nil, err
+	}
+	ca, err := k.GetSecret(ctx, platform.FleetNamespace, "flightctl-ca-bundle")
+	if err != nil {
+		return nil, err
+	}
+	caPEM := ca.Data["ca-bundle.crt"]
+	if len(caPEM) == 0 {
+		caPEM = ca.Data["ca.crt"]
+	}
+	return fleet.New(fleet.Config{
+		APIURL: st.FleetAPIURL(), CAPEM: caPEM, Issuer: st.FleetIssuer(),
+		IssuerCAPEM: []byte(st.Addons.Fleet.IssuerCA),
+		ClientID:    string(cred.Data["clientID"]), ClientSecret: string(cred.Data["clientSecret"]),
+	})
+}

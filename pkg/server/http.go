@@ -236,6 +236,7 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("/power", s.handlePowerRequest)
 	mux.HandleFunc("/power/", s.handlePowerRequest)
 	mux.HandleFunc("/storage", handleStorageRequest)
+	mux.HandleFunc("/api/fleet/status", s.handleFleetStatus)
 	mux.HandleFunc("/api/zfs", s.handleZFS)
 	mux.HandleFunc("/api/zfs/", s.handleZFS)
 	mux.Handle("/data/", http.StripPrefix("/data/", newDataHandler(viper.GetString(config.DataDir))))
