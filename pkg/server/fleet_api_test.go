@@ -264,4 +264,3 @@ func TestFleetAPIRolesAndAudit(t *testing.T) {
 		t.Fatalf("audit: %s", body)
 	}
 }
-
