@@ -27,6 +27,7 @@ func newPlatformCmd(opts *cliOptions) *cobra.Command {
 		newPlatformBackupsCmd(opts),
 		newPlatformKuredCmd(opts),
 		newPlatformDeschedulerCmd(opts),
+		newPlatformDexCmd(opts),
 		newPlatformSpegelCmd(opts),
 		newPlatformStorageCmd(opts),
 		newPlatformDNSCmd(opts),
@@ -479,5 +480,31 @@ func newPlatformDNSCmd(opts *cliOptions) *cobra.Command {
 	f.String("adguard-secondary-ip", "", "Static MetalLB IP for secondary AdGuard DNS; empty = auto")
 	f.String("upstreams", "", "Comma-separated fallback DNS servers (e.g. 1.1.1.1,9.9.9.9)")
 	f.StringArray("rewrite", nil, "DNS rewrite as domain=ip (repeatable). Replaces the whole list; --rewrite \"\" clears it")
+	return cmd
+}
+
+func newPlatformDexCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "dex", "Configure the bundled Dex OIDC provider for Booty login",
+		"dex", "Dex configuration updated.", func(cmd *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("issuer", "issuer")
+			p.str("booty-url", "bootyURL")
+			p.str("admin-email", "adminEmail")
+			p.str("admin-password-hash", "adminPasswordHash")
+			if v := strings.TrimSpace(os.Getenv("BOOTY_OIDC_CLIENT_SECRET")); v != "" {
+				p.m["clientSecret"] = v
+			}
+			if v := strings.TrimSpace(os.Getenv("BOOTY_DEX_CONNECTOR_SECRET")); v != "" {
+				p.m["connectorSecret"] = v
+			}
+			return nil
+		})
+	addEnableDisable(cmd, "Dex")
+	f := cmd.Flags()
+	f.String("issuer", "", "Dex external URL (default https://dex.<domain>); set --oidcIssuer to it")
+	f.String("booty-url", "", "Booty external URL (redirect <url>/auth/callback)")
+	f.String("admin-email", "", "Static admin user's email")
+	f.String("admin-password-hash", "", "bcrypt hash of the static admin's password (htpasswd -nbBC 10 '' pw | cut -d: -f2)")
+	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config."
 	return cmd
 }

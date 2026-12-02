@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -235,6 +236,7 @@ type AddonsConfig struct {
 	Spegel      SpegelConfig      `json:"spegel"`
 	DNS         DNSConfig         `json:"dns"`
 	Storage     StorageConfig     `json:"storage"`
+	Dex         DexConfig         `json:"dex"`
 }
 
 // DefaultAddonsConfig returns Booty's opinionated out-of-the-box addon defaults:
@@ -493,6 +495,9 @@ func ValidateAddons(a AddonsConfig) error {
 	if err := validateStorage(a.Storage); err != nil {
 		return err
 	}
+	if err := validateDex(a.Dex); err != nil {
+		return err
+	}
 	for _, reg := range a.Spegel.MirroredRegistries {
 		r := strings.TrimSpace(reg)
 		if r == "" {
@@ -732,6 +737,11 @@ func (m *Manager) State() State {
 	}
 	if len(m.state.Addons.Spegel.MirroredRegistries) > 0 {
 		cp.Addons.Spegel.MirroredRegistries = append([]string(nil), m.state.Addons.Spegel.MirroredRegistries...)
+	}
+	if c := m.state.Addons.Dex.Connector; c != nil {
+		cc := *c
+		cc.Config = maps.Clone(c.Config)
+		cp.Addons.Dex.Connector = &cc
 	}
 	if len(m.state.Addons.DNS.Upstreams) > 0 {
 		cp.Addons.DNS.Upstreams = append([]string(nil), m.state.Addons.DNS.Upstreams...)

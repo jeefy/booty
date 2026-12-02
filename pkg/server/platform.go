@@ -286,7 +286,22 @@ type storageConfigPatch struct {
 	ReclaimPolicy         *platform.StorageReclaimPolicy `json:"reclaimPolicy,omitempty"`
 }
 
+type dexConfigPatch struct {
+	Enabled           *bool                  `json:"enabled,omitempty"`
+	Issuer            *string                `json:"issuer,omitempty"`
+	BootyURL          *string                `json:"bootyURL,omitempty"`
+	AdminEmail        *string                `json:"adminEmail,omitempty"`
+	AdminPasswordHash *string                `json:"adminPasswordHash,omitempty"`
+	Connector         *platform.DexConnector `json:"connector,omitempty"`
+	// ClearConnector removes the upstream connector.
+	ClearConnector bool `json:"clearConnector,omitempty"`
+	// Write-only: stored in Secrets in the dex namespace, never in state/Git.
+	ClientSecret    *string `json:"clientSecret,omitempty"`
+	ConnectorSecret *string `json:"connectorSecret,omitempty"`
+}
+
 type platformAddonsPatch struct {
+	Dex         *dexConfigPatch         `json:"dex,omitempty"`
 	Backups     *backupConfigPatch      `json:"backups,omitempty"`
 	Kured       *kuredConfigPatch       `json:"kured,omitempty"`
 	Descheduler *deschedulerConfigPatch `json:"descheduler,omitempty"`
@@ -452,6 +467,31 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 					cur.Addons.Descheduler.TargetPodThreshold = *d.TargetPodThreshold
 				}
 			}
+			if dx := req.Addons.Dex; dx != nil {
+				d := &cur.Addons.Dex
+				if dx.Enabled != nil {
+					d.Enabled = *dx.Enabled
+				}
+				if dx.Issuer != nil {
+					d.Issuer = strings.TrimSpace(*dx.Issuer)
+				}
+				if dx.BootyURL != nil {
+					d.BootyURL = strings.TrimSpace(*dx.BootyURL)
+				}
+				if dx.AdminEmail != nil {
+					d.AdminEmail = strings.TrimSpace(*dx.AdminEmail)
+				}
+				if dx.AdminPasswordHash != nil {
+					d.AdminPasswordHash = strings.TrimSpace(*dx.AdminPasswordHash)
+				}
+				if dx.ClearConnector {
+					d.Connector = nil
+				}
+				if dx.Connector != nil {
+					c := *dx.Connector
+					d.Connector = &c
+				}
+			}
 			if sp := req.Addons.Spegel; sp != nil {
 				if sp.Enabled != nil {
 					cur.Addons.Spegel.Enabled = *sp.Enabled
@@ -546,6 +586,27 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			syncedCreds = true
+		}
+	}
+
+	if req.Addons != nil && req.Addons.Dex != nil && (req.Addons.Dex.ClientSecret != nil || req.Addons.Dex.ConnectorSecret != nil) {
+		dx := req.Addons.Dex
+		if dx.ClientSecret == nil || strings.TrimSpace(*dx.ClientSecret) == "" {
+			writeError(w, http.StatusBadRequest, "dex clientSecret (the Booty web client's secret, same as --oidcClientSecret) is required when setting Dex secrets")
+			return
+		}
+		client, err := s.k8sClient()
+		if err != nil {
+			writeError(w, http.StatusConflict, fmt.Sprintf("cannot store Dex secrets without a Kubernetes connection: %v", err))
+			return
+		}
+		conn := ""
+		if dx.ConnectorSecret != nil {
+			conn = *dx.ConnectorSecret
+		}
+		if err := platform.SyncDexSecrets(r.Context(), client, strings.TrimSpace(*dx.ClientSecret), conn); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
 		}
 	}
 

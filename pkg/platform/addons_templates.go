@@ -77,7 +77,13 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 		}
 	}
 
-	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard", "democratic-csi-dataset", "democratic-csi-zvol", "snapshot-controller"} {
+	if addons.Dex.Enabled {
+		for k, v := range renderDexFiles(repoURL, st) {
+			files[k] = v
+		}
+	}
+
+	for _, name := range []string{"velero", "kured", "descheduler", "spegel", "adguard", "democratic-csi-dataset", "democratic-csi-zvol", "snapshot-controller", "dex"} {
 		key := "argocd-apps/" + name + ".yaml"
 		if app, ok := files[key]; ok {
 			files[key] = withCascadeDelete(string(app))
@@ -109,6 +115,9 @@ func DisabledAddonDeletePaths(st State) []string {
 		)
 	} else if !addons.Kured.UncordonSafetyNet {
 		deletes = append(deletes, "kured/uncordon-safety-net.yaml")
+	}
+	if !addons.Dex.Enabled {
+		deletes = append(deletes, dexFiles...)
 	}
 	if !addons.Descheduler.Enabled {
 		deletes = append(deletes,
