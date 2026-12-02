@@ -67,6 +67,7 @@ bootyctl platform backups --enable --provider s3 --bucket homelab-backups --endp
 bootyctl platform dns --rewrite nas.home.lan=192.168.50.5   # replaces the rewrite list
 bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset   # democratic-csi ZFS PVs (docs/zfs.md)
 bootyctl platform addons
+bootyctl zfs list pools; bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank   # ZFS API/UI (/ui/zfs, docs/zfs.md)
 
 # 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes
 bootyctl fleet promote --endpoint 192.168.50.10 --yes

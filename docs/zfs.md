@@ -224,6 +224,61 @@ handle equals the dataset's last path component (democratic-csi names each
 volume `<parent>/<handle>`). The CSI quiesce hooks of snapshot policies use
 the same mapping.
 
+## Z6: Booty API, UI and CLI
+
+Booty serves the ZFS resources under `/api/zfs` through the Kubernetes API
+(`pkg/zfs/service`, routes in `pkg/server/zfs.go`). Every route has a role
+(`read` or `write`) for the coming auth middleware (A1); until then all
+requests are allowed and `X-Booty-User` (default `booty`) is recorded as
+`storage.bluefin.io/requested-by`.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/zfs/{pools,devices,datasets,policies,pipelines,jobs}[?namespace=]` | list |
+| GET | `/api/zfs/<resource>/<name>` (namespaced: `/<ns>/<name>`) | get |
+| POST | `/api/zfs/preview` `{object, gitops}` | host CLI, guardrail findings, `confirmName`, manifest, GitOps patch |
+| POST | `/api/zfs/jobs` `{action, targetRef, parameters, dryRun, confirm}` | create a ZFSJob |
+| POST | `/api/zfs/objects` `{object, confirm, gitops}` | create/patch desired state |
+| GET | `/api/zfs/events`, `/api/zfs/stream` (SSE) | Events; `object`/`event`/`ready` deltas, polled every 5 s |
+| GET | `/api/zfs/metrics?node=` | the agent's `booty_zfs_*` samples |
+| GET | `/api/zfs/snapshots/{list,browse,file,diff}?dataset=&snapshot=&path=&from=&to=[&node=]` | proxied to the agent pod on the dataset's node |
+
+Mutations re-run the preview on the server: Block findings refuse with 422
+(the body carries the preview), and `confirm` must equal the preview's
+`confirmName` (pool name, dataset path, device path or object name).
+Destructive jobs also get `spec.confirm`, so the agent checks again.
+Dry-run jobs need no confirmation. Guardrail facts come from the target
+node's ZFSBlockDevice/ZFSPool status; the dedup RAM check runs only on the
+agent.
+
+GitOps: objects labelled or annotated `argocd.argoproj.io/instance` are
+never applied directly. If the instance is `booty-zfs` and the file exists
+in Booty's repo under `zfs/resources/<plural>/[<ns>/]<name>.yaml`, Booty
+commits the change; new objects are committed there with `gitops: true`.
+Objects owned by other Applications get mode `patch`: nothing changes and
+the merge patch is returned for the owner's repo. The `booty-zfs`
+Application now syncs `zfs/` recursively, so `zfs/crds` and
+`zfs/resources` are applied.
+
+UI: `/ui/zfs` (tabs for pools, disks, datasets, protection, snapshots,
+jobs with live progress and Events, analytics from agent metrics). Every
+change shows the preview and needs the typed name.
+
+CLI:
+
+```sh
+bootyctl zfs list pools
+bootyctl zfs get jobs booty-zfs pool-scrub-x7k2b
+bootyctl zfs preview -f pool.yaml
+bootyctl zfs apply -f dataset.yaml --confirm tank/data [--gitops] [--dry-run]
+bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank
+bootyctl zfs job create dataset.rollback --target ZFSDataset/tank-data --param snapshot=daily --dry-run
+bootyctl zfs snapshots list tank/data
+bootyctl zfs snapshots browse tank/data daily /etc
+bootyctl zfs snapshots download tank/data daily /etc/hosts -o hosts
+bootyctl zfs snapshots diff tank/data daily
+```
+
 ## Testing
 
 `make test-zfs-integration` (root, or `ZFS_SUDO=1`) runs the integration
