@@ -20,7 +20,7 @@ type apiClient struct {
 func newAPIClient(baseURL string) *apiClient {
 	return &apiClient{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		http:    &http.Client{Timeout: defaultRequestTimeout},
+		http:    &http.Client{Timeout: defaultRequestTimeout, Transport: &bearerTransport{server: strings.TrimRight(strings.TrimSpace(baseURL), "/"), base: http.DefaultTransport}},
 	}
 }
 
@@ -98,7 +98,12 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, in, out any
 		var apiErr struct {
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(data, &apiErr) == nil && apiErr.Error != "" {
+		if resp.StatusCode == http.StatusUnauthorized {
+			apiErr.Error = "not logged in or the login expired; run `bootyctl login`"
+		} else if json.Unmarshal(data, &apiErr) != nil {
+			apiErr.Error = ""
+		}
+		if apiErr.Error != "" {
 			return data, fmt.Errorf("%s %s (%d): %s", method, path, resp.StatusCode, apiErr.Error)
 		}
 		return data, fmt.Errorf("%s %s (%d): %s", method, path, resp.StatusCode, strings.TrimSpace(string(data)))

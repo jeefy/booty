@@ -64,6 +64,20 @@ func New(t testing.TB) *Provider {
 	return p
 }
 
+// ApproveDevice lets the pending device grant succeed.
+func (p *Provider) ApproveDevice() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.DeviceApproved = true
+}
+
+// Counts returns the device polls and refresh grants so far.
+func (p *Provider) Counts() (devicePolls, refreshes int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.DevicePolls, p.Refreshes
+}
+
 // Issuer is the issuer URL.
 func (p *Provider) Issuer() string { return p.URL }
 
