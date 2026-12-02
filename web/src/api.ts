@@ -27,6 +27,9 @@ import {
   type FlightctlDevice,
   type FlightctlEvent,
   type FlightctlFleet,
+  type FleetDetail,
+  type FleetTemplateVersion,
+  type FleetWriteResult,
   type ZFSApplyResult,
   type ZFSEvent,
   type ZFSJobRequest,
@@ -327,6 +330,37 @@ export function fleetSetDeviceLabels(
 
 export function fleetFleets(): Promise<FlightctlFleet[]> {
   return request<{ items?: FlightctlFleet[] }>('/api/fleet/fleets').then((r) => r.items ?? [])
+}
+
+const fleetPath = (name: string) => `/api/fleet/fleets/${encodeURIComponent(name)}`
+
+export function fleetGet(name: string): Promise<FleetDetail> {
+  return request<FleetDetail>(fleetPath(name))
+}
+
+export function fleetVersions(name: string): Promise<FleetTemplateVersion[]> {
+  return request<{ items?: FleetTemplateVersion[] }>(`${fleetPath(name)}/templateversions`).then(
+    (r) => r.items ?? []
+  )
+}
+
+export function fleetCreate(fleet: FlightctlFleet): Promise<FleetWriteResult> {
+  return apiPost<FleetWriteResult>('/api/fleet/fleets', { fleet })
+}
+
+export function fleetReplace(fleet: FlightctlFleet): Promise<FleetWriteResult> {
+  return apiPut<FleetWriteResult>(fleetPath(fleet.metadata.name), { fleet })
+}
+
+export function fleetResume(name: string, successThreshold = ''): Promise<FleetWriteResult> {
+  return apiPost<FleetWriteResult>(`${fleetPath(name)}/resume`, { confirm: name, successThreshold })
+}
+
+export function fleetRollback(name: string, templateVersion: string): Promise<FleetWriteResult> {
+  return apiPost<FleetWriteResult>(`${fleetPath(name)}/rollback`, {
+    confirm: name,
+    templateVersion
+  })
 }
 
 export function fleetEvents(q: FleetEventQuery = {}): Promise<FlightctlEvent[]> {

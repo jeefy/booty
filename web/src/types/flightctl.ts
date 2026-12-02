@@ -13,6 +13,9 @@ export interface FlightctlMeta {
   labels?: Record<string, string>
   owner?: string
   creationTimestamp?: string
+  annotations?: Record<string, string>
+  generation?: number
+  resourceVersion?: string
 }
 
 export type EnrollmentState = 'Pending' | 'Approved' | 'Denied'
@@ -64,9 +67,90 @@ export interface FleetDeviceState {
   owner?: string
 }
 
+export interface FlightctlBatch {
+  selector?: { matchLabels?: Record<string, string> }
+  limit?: number | string
+  successThreshold?: string
+}
+
+export interface FlightctlRolloutPolicy {
+  deviceSelection?: { strategy: 'BatchSequence'; sequence: FlightctlBatch[] }
+  disruptionBudget?: { groupBy?: string[]; minAvailable?: number; maxUnavailable?: number }
+  successThreshold?: string
+  defaultUpdateTimeout?: string
+}
+
 export interface FlightctlFleet {
   metadata: FlightctlMeta
-  spec: { selector?: { matchLabels?: Record<string, string> } }
+  spec: {
+    selector?: { matchLabels?: Record<string, string> }
+    rolloutPolicy?: FlightctlRolloutPolicy
+    template?: { metadata?: { labels?: Record<string, string> }; spec: Record<string, unknown> }
+  }
+  managedBy?: string
+  osImage?: string
+}
+
+export interface FleetBatchProgress {
+  index: number
+  name: string
+  selector: string
+  limit?: string
+  successThreshold: string
+  state: 'Pending' | 'Active' | 'Suspended' | 'Complete'
+  matching: number
+  selected: number
+  updated: number
+}
+
+export interface FleetRolloutStatus {
+  state: string
+  message?: string
+  templateVersion?: string
+  deployingTemplateVersion?: string
+  currentBatch?: number
+  batchName?: string
+  approved: boolean
+  lastBatchReport?: {
+    batchName: string
+    successPercentage: number
+    total: number
+    successful: number
+    failed: number
+    timedOut: number
+  }
+  batches: FleetBatchProgress[]
+  devices: number
+  upToDate: number
+  canResume: boolean
+  resumeReason?: string
+}
+
+export interface FleetDetail {
+  fleet: FlightctlFleet
+  managedBy?: string
+  rollout: FleetRolloutStatus
+}
+
+export interface FleetTemplateVersion {
+  metadata: FlightctlMeta
+  spec: { fleet: string }
+  status?: Record<string, unknown>
+}
+
+export interface FleetWriteResult {
+  mode: 'applied' | 'patch' | 'deleted'
+  fleet?: FlightctlFleet
+  gitops?: {
+    resourceSync: string
+    repository?: string
+    repositoryURL?: string
+    targetRevision?: string
+    path?: string
+    patch: string
+    manifest?: string
+    message: string
+  }
 }
 
 export interface FlightctlEvent {

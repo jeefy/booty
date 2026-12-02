@@ -25,11 +25,13 @@ import {
 } from '@/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import FleetFleets from '@/components/FleetFleets.vue'
 
-type Tab = 'enrollments' | 'devices' | 'bundle' | 'events'
+type Tab = 'enrollments' | 'devices' | 'fleets' | 'bundle' | 'events'
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: 'enrollments', label: 'Enrollments' },
   { id: 'devices', label: 'Devices' },
+  { id: 'fleets', label: 'Fleets & rollouts' },
   { id: 'bundle', label: 'Enroll a device' },
   { id: 'events', label: 'Events' }
 ]
@@ -389,6 +391,10 @@ onBeforeUnmount(() => source?.close())
           </li>
         </ul>
       </div>
+    </section>
+
+    <section v-if="tab === 'fleets'">
+      <FleetFleets />
     </section>
 
     <section v-if="tab === 'bundle'">
