@@ -185,7 +185,7 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: source.nodeName is required
-              rule: self.source.nodeName != ''
+              rule: has(self.source.nodeName) && size(self.source.nodeName) > 0
             - message: target.ssh is required
               rule: has(self.target.ssh)
           status:

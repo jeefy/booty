@@ -582,7 +582,7 @@ type SSHEndpoint struct {
 type Transport string
 
 // ZFSReplicationPipelineSpec is a zfs send/recv pipeline.
-// +kubebuilder:validation:XValidation:rule="self.source.nodeName != ''",message="source.nodeName is required"
+// +kubebuilder:validation:XValidation:rule="has(self.source.nodeName) && size(self.source.nodeName) > 0",message="source.nodeName is required"
 // +kubebuilder:validation:XValidation:rule="has(self.target.ssh)",message="target.ssh is required"
 type ZFSReplicationPipelineSpec struct {
 	Source ReplicationEndpoint `json:"source"`
