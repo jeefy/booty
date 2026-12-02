@@ -112,4 +112,16 @@ func TestAppsAndAlertsHTTPAPI(t *testing.T) {
 	if pm.State().Monitoring != platform.MonitoringPrometheus {
 		t.Fatal("rejected request changed state")
 	}
+
+	// Storage addon: invalid dataset names are rejected, valid ones saved.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(`{"addons":{"storage":{"enabled":true,"parentDataset":"tank/a@b"}}}`)))
+	if rec.Code != http.StatusBadRequest || pm.State().Addons.Storage.Enabled {
+		t.Fatalf("bad storage config = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(`{"addons":{"storage":{"enabled":true,"parentDataset":" tank/k8s ","zvol":true,"defaultClass":"zvol","reclaimPolicy":""}}}`)))
+	if sc := pm.State().Addons.Storage; rec.Code != http.StatusOK || !sc.Enabled || sc.ParentDataset != "tank/k8s" || !sc.Zvol || sc.DefaultClass != platform.StorageDefaultZvol || sc.ReclaimPolicy != platform.StorageReclaimDelete {
+		t.Fatalf("storage config = %d %+v: %s", rec.Code, sc, rec.Body.String())
+	}
 }

@@ -48,6 +48,10 @@ func TestPlatformCommandsSendOnlyGivenFlags(t *testing.T) {
 			map[string]any{"addons": map[string]any{"kured": map[string]any{"enabled": false, "rebootDays": []any{}}}}},
 		{[]string{"descheduler", "--low-pods", "30"},
 			map[string]any{"addons": map[string]any{"descheduler": map[string]any{"lowNodePodThreshold": float64(30)}}}},
+		{[]string{"storage", "--enable", "--parent-dataset", "tank/k8s", "--zvol=false", "--default-class", "dataset"},
+			map[string]any{"addons": map[string]any{"storage": map[string]any{"enabled": true, "parentDataset": "tank/k8s", "zvol": false, "defaultClass": "dataset"}}}},
+		{[]string{"storage", "--reclaim-policy", "Retain"},
+			map[string]any{"addons": map[string]any{"storage": map[string]any{"reclaimPolicy": "Retain"}}}},
 		{[]string{"spegel", "--enable"},
 			map[string]any{"addons": map[string]any{"spegel": map[string]any{"enabled": true}}}},
 		{[]string{"backups", "--daily-ttl", "168h", "--namespaces", "a, b"},
@@ -74,8 +78,10 @@ func TestPlatformCommandsRejectBadInput(t *testing.T) {
 	for _, args := range [][]string{
 		{"kured"},                           // no flags
 		{"spegel", "--enable", "--disable"}, // mutually exclusive
-		{"dns", "--rewrite", "nas.lan"},     // malformed rewrite
-		{"bootstrap", "--gitea-url", "x"},   // removed flag
+		{"storage", "--enable", "--disable"},
+		{"storage"},
+		{"dns", "--rewrite", "nas.lan"},   // malformed rewrite
+		{"bootstrap", "--gitea-url", "x"}, // removed flag
 	} {
 		if out, err := runCLI(t, "", append([]string{"--server", srv.URL, "platform"}, args...)...); err == nil {
 			t.Fatalf("%v accepted:\n%s", args, out)

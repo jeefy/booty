@@ -28,6 +28,7 @@ func newPlatformCmd(opts *cliOptions) *cobra.Command {
 		newPlatformKuredCmd(opts),
 		newPlatformDeschedulerCmd(opts),
 		newPlatformSpegelCmd(opts),
+		newPlatformStorageCmd(opts),
 		newPlatformDNSCmd(opts),
 	)
 	return platCmd
@@ -300,6 +301,9 @@ func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 				a.Descheduler.Schedule, a.Descheduler.LowNodePodThreshold, a.Descheduler.TargetPodThreshold))
 			row("spegel", a.Spegel.Enabled, fmt.Sprintf("ports=%d/%d registries=%d",
 				a.Spegel.HostPort, a.Spegel.NodePort, len(a.Spegel.MirroredRegistries)))
+			row("storage", a.Storage.Enabled, fmt.Sprintf("parent=%s snapshots=%s zvol=%s default=%s reclaim=%s",
+				nonEmpty(a.Storage.ParentDataset, "<unset>"), nonEmpty(a.Storage.EffectiveSnapshotParent(), "<unset>"),
+				onOff(a.Storage.Zvol), nonEmpty(string(a.Storage.DefaultClass), "none"), nonEmpty(string(a.Storage.ReclaimPolicy), "Delete")))
 			row("coredns", a.DNS.CoreDNSEnabled, "upstreams="+strings.Join(a.DNS.Upstreams, ","))
 			row("adguard", a.DNS.AdGuardEnabled, fmt.Sprintf("replicas=%d ip=%s rewrites=%d",
 				a.DNS.AdGuardReplicas, nonEmpty(a.DNS.AdGuardIP, "auto"), len(a.DNS.Rewrites)))
@@ -417,6 +421,27 @@ func newPlatformSpegelCmd(opts *cliOptions) *cobra.Command {
 	f.String("registries", "", "Comma-separated mirrored registry URLs; empty clears the list")
 	f.Int("host-port", 0, "Host registry mirror port (server default 30020)")
 	f.Int("node-port", 0, "NodePort for the registry mirror (server default 30021)")
+	return cmd
+}
+
+func newPlatformStorageCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "storage", "Configure democratic-csi ZFS local storage (StorageClasses, snapshots)",
+		"storage", "Storage (democratic-csi) configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("parent-dataset", "parentDataset")
+			p.str("snapshot-parent-dataset", "snapshotParentDataset")
+			p.str("default-class", "defaultClass")
+			p.boolean("zvol", "zvol")
+			p.str("reclaim-policy", "reclaimPolicy")
+			return nil
+		})
+	addEnableDisable(cmd, "democratic-csi storage")
+	f := cmd.Flags()
+	f.String("parent-dataset", "", "Parent dataset for volumes (e.g. tank/k8s); datasets go under <parent>/datasets, zvols under <parent>/zvols")
+	f.String("snapshot-parent-dataset", "", "Parent dataset for detached snapshots; empty = <parent-dataset>-snapshots")
+	f.String("default-class", "", "Default StorageClass: dataset, zvol, or empty for none")
+	f.Bool("zvol", false, "Also deploy the zfs-local-zvol driver and zfs-zvol StorageClass (--zvol=false disables)")
+	f.String("reclaim-policy", "", "StorageClass reclaimPolicy: Delete or Retain (server default Delete)")
 	return cmd
 }
 

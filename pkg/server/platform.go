@@ -277,12 +277,22 @@ type dnsConfigPatch struct {
 	Rewrites           *[]platform.DNSRewrite `json:"rewrites,omitempty"`
 }
 
+type storageConfigPatch struct {
+	Enabled               *bool                          `json:"enabled,omitempty"`
+	ParentDataset         *string                        `json:"parentDataset,omitempty"`
+	SnapshotParentDataset *string                        `json:"snapshotParentDataset,omitempty"`
+	DefaultClass          *platform.StorageDefaultClass  `json:"defaultClass,omitempty"`
+	Zvol                  *bool                          `json:"zvol,omitempty"`
+	ReclaimPolicy         *platform.StorageReclaimPolicy `json:"reclaimPolicy,omitempty"`
+}
+
 type platformAddonsPatch struct {
 	Backups     *backupConfigPatch      `json:"backups,omitempty"`
 	Kured       *kuredConfigPatch       `json:"kured,omitempty"`
 	Descheduler *deschedulerConfigPatch `json:"descheduler,omitempty"`
 	Spegel      *spegelConfigPatch      `json:"spegel,omitempty"`
 	DNS         *dnsConfigPatch         `json:"dns,omitempty"`
+	Storage     *storageConfigPatch     `json:"storage,omitempty"`
 }
 
 type platformConfigRequest struct {
@@ -454,6 +464,30 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 				}
 				if sp.NodePort != nil {
 					cur.Addons.Spegel.NodePort = *sp.NodePort
+				}
+			}
+			if sc := req.Addons.Storage; sc != nil {
+				cs := &cur.Addons.Storage
+				if sc.Enabled != nil {
+					cs.Enabled = *sc.Enabled
+				}
+				if sc.ParentDataset != nil {
+					cs.ParentDataset = strings.TrimSpace(*sc.ParentDataset)
+				}
+				if sc.SnapshotParentDataset != nil {
+					cs.SnapshotParentDataset = strings.TrimSpace(*sc.SnapshotParentDataset)
+				}
+				if sc.DefaultClass != nil {
+					cs.DefaultClass = *sc.DefaultClass
+				}
+				if sc.Zvol != nil {
+					cs.Zvol = *sc.Zvol
+				}
+				if sc.ReclaimPolicy != nil {
+					cs.ReclaimPolicy = *sc.ReclaimPolicy
+					if cs.ReclaimPolicy == "" {
+						cs.ReclaimPolicy = platform.StorageReclaimDelete
+					}
 				}
 			}
 			if dn := req.Addons.DNS; dn != nil {
