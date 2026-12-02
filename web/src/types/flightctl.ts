@@ -151,6 +151,7 @@ export interface FleetWriteResult {
     manifest?: string
     message: string
   }
+  imageCheck?: ImageCheckReport
 }
 
 export interface FlightctlEvent {
@@ -226,4 +227,43 @@ export function labelList(l?: Record<string, string>): string[] {
   return Object.entries(l ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
+}
+
+export interface ImageCheckReport {
+  image: string
+  state: 'running' | 'done' | 'error'
+  error?: string
+  startedAt: string
+  checkedAt?: string
+  vulnerabilities: {
+    counts: Record<string, number>
+    total: number
+    top?: Array<{
+      id: string
+      package: string
+      severity: string
+      fixedVersion?: string
+      title?: string
+    }>
+    digest?: string
+  }
+  signature: { checked: boolean; verified: boolean; signer?: string; detail?: string }
+  decision: { blocked: boolean; reasons?: string[]; warnings?: string[] }
+}
+
+export interface ImageCheckResult {
+  enabled: boolean
+  report?: ImageCheckReport
+}
+
+export interface DeviceHealth {
+  available: boolean
+  message?: string
+  lastReport?: string
+  stale: boolean
+  cpuPercent?: number
+  memoryPercent?: number
+  diskPercent?: number
+  batteryPercent?: number
+  temperatureC?: number
 }

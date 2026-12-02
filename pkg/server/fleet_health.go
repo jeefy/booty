@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jeefy/booty/pkg/fleet"
 	"github.com/jeefy/booty/pkg/kubeadm"
 	"github.com/jeefy/booty/pkg/platform"
 )
@@ -121,4 +122,19 @@ func (s *Server) handleDeviceHealth(w http.ResponseWriter, r *http.Request, name
 	h.CPUPercent, h.MemoryPercent, h.DiskPercent = vals["cpu"], vals["mem"], vals["disk"]
 	h.BatteryPercent, h.TemperatureC = vals["battery"], vals["temp"]
 	writeJSON(w, http.StatusOK, h)
+}
+
+// handleTelemetryConfig returns the fleet template config provider that
+// installs the workstation otelcol config (the web editor inserts it).
+func (s *Server) handleTelemetryConfig(w http.ResponseWriter, _ *http.Request) {
+	if s.platformManager == nil {
+		writeError(w, http.StatusConflict, "the platform is not configured")
+		return
+	}
+	st := s.platformManager.State()
+	if !st.Addons.Fleet.Telemetry {
+		writeError(w, http.StatusConflict, "workstation telemetry is off")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"provider": fleet.TelemetryProvider(st.FleetDomain()), "name": fleet.TelemetryConfigName})
 }

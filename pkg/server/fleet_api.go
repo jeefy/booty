@@ -62,6 +62,10 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleFleetStatus(w, r)
 		return
 	}
+	if rest == "telemetryconfig" && r.Method == http.MethodGet {
+		s.handleTelemetryConfig(w, r)
+		return
+	}
 	if rest == "imagechecks" {
 		s.handleImageChecks(w, r)
 		return

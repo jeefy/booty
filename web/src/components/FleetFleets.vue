@@ -17,6 +17,10 @@ import type {
   FlightctlFleet
 } from '@/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import ImageCheckPanel from '@/components/ImageCheckPanel.vue'
+import { ApiError, fleetImageCheck, fleetStatus, fleetTelemetryProvider } from '@/api'
+import type { ImageCheckReport } from '@/types'
+import { setTelemetry, hasTelemetry } from '@/utils/fleet'
 
 /**
  * Fleets, their rollout progress per batch, template version history,
@@ -40,6 +44,51 @@ const creating = ref(false)
 const draft = ref('')
 const batches = ref<Array<{ selector: string; limit: string; successThreshold: string }>>([])
 const fleetThreshold = ref('')
+// Image check of the edited OS image and the typed override.
+const imageReport = ref<ImageCheckReport | null>(null)
+const override = ref('')
+const fleetDomain = ref('')
+const telemetryOn = ref(false)
+
+async function loadStatus() {
+  try {
+    const st = await fleetStatus()
+    fleetDomain.value = st.telemetry ? (st.domain ?? '') : ''
+  } catch {
+    fleetDomain.value = ''
+  }
+}
+
+function draftImage(): string {
+  try {
+    const f = JSON.parse(draft.value) as FlightctlFleet
+    return (f.spec?.template?.spec?.os as { image?: string } | undefined)?.image ?? ''
+  } catch {
+    return ''
+  }
+}
+
+async function checkImage() {
+  const img = draftImage()
+  if (!img) return
+  try {
+    const r = await fleetImageCheck(img)
+    imageReport.value = r.report ?? null
+  } catch (e) {
+    error.value = String(e)
+  }
+}
+
+async function toggleTelemetry() {
+  try {
+    const f = JSON.parse(draft.value) as FlightctlFleet
+    const p = telemetryOn.value ? (await fleetTelemetryProvider()).provider : null
+    setTelemetry(f, p)
+    draft.value = JSON.stringify(f, null, 2)
+  } catch (e) {
+    error.value = 'fleet JSON: ' + String(e)
+  }
+}
 
 async function load() {
   try {
@@ -80,6 +129,8 @@ async function report(p: Promise<FleetWriteResult>, done: string) {
   gitops.value = null
   try {
     const r = await p
+    imageReport.value = r.imageCheck ?? null
+    override.value = ''
     if (r.mode === 'patch') {
       gitops.value = r.gitops
     } else {
@@ -88,6 +139,8 @@ async function report(p: Promise<FleetWriteResult>, done: string) {
       if (r.fleet) await open(r.fleet.metadata.name)
     }
   } catch (e) {
+    if (e instanceof ApiError && e.details.imageCheck)
+      imageReport.value = e.details.imageCheck as ImageCheckReport
     error.value = String(e)
   } finally {
     busy.value = false
@@ -122,6 +175,8 @@ function startEdit() {
   const copy = { metadata: { ...f.metadata }, spec: { ...f.spec } }
   delete copy.spec.rolloutPolicy
   draft.value = JSON.stringify(copy, null, 2)
+  telemetryOn.value = hasTelemetry(f)
+  imageReport.value = null
 }
 
 function startCreate() {
@@ -178,7 +233,10 @@ function save() {
   } else {
     delete f.spec.rolloutPolicy
   }
-  void report(creating.value ? fleetCreate(f) : fleetReplace(f), `saved ${f.metadata.name}`)
+  void report(
+    creating.value ? fleetCreate(f, override.value) : fleetReplace(f, override.value),
+    `saved ${f.metadata.name}`
+  )
 }
 
 const stateClass: Record<string, string> = {
@@ -188,7 +246,10 @@ const stateClass: Record<string, string> = {
   Pending: 'text-bg-secondary'
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadStatus()
+})
 defineExpose({ load })
 </script>
 
@@ -202,6 +263,7 @@ defineExpose({ load })
         {{ gitops.repositoryURL }} {{ gitops.targetRevision }} {{ gitops.path }}
       </p>
       <pre v-if="gitops.patch" class="small mb-0" data-test="fleets-patch">{{ gitops.patch }}</pre>
+      <ImageCheckPanel v-if="imageReport" :report="imageReport" class="mt-2" />
     </div>
 
     <div class="d-flex justify-content-between mb-2">
@@ -386,6 +448,35 @@ defineExpose({ load })
         class="form-control mono small"
         data-test="fleet-draft"
       ></textarea>
+      <div class="d-flex gap-2 align-items-center mt-2">
+        <button
+          class="btn btn-sm btn-outline-secondary"
+          data-requires="operator"
+          data-test="fleet-check-image"
+          @click="checkImage"
+        >
+          Check image
+        </button>
+        <label v-if="fleetDomain" class="form-check-label small">
+          <input
+            v-model="telemetryOn"
+            type="checkbox"
+            class="form-check-input"
+            data-test="fleet-telemetry"
+            @change="void toggleTelemetry()"
+          />
+          Workstation telemetry (otelcol config)
+        </label>
+      </div>
+      <ImageCheckPanel v-if="imageReport" :report="imageReport" class="mt-2" />
+      <div v-if="imageReport && (imageReport.decision.blocked || imageReport.state === 'error')">
+        <label class="form-label small"> Type the image to roll it out anyway (audited) </label>
+        <input
+          v-model="override"
+          class="form-control form-control-sm mono"
+          data-test="fleet-image-override"
+        />
+      </div>
       <h4 class="h6 mt-3">Rollout batches</h4>
       <div v-for="(b, i) in batches" :key="i" class="row g-2 mb-1" data-test="fleet-batch-edit">
         <div class="col">

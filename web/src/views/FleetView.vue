@@ -30,6 +30,8 @@ import {
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import DeviceConsole from '../components/DeviceConsole.vue'
+import { fleetDeviceHealth } from '@/api'
+import type { DeviceHealth } from '@/types'
 import FleetFleets from '@/components/FleetFleets.vue'
 
 type Tab = 'enrollments' | 'devices' | 'fleets' | 'bundle' | 'events'
@@ -151,6 +153,11 @@ async function decommission() {
 const selected = ref<FlightctlDevice | null>(null)
 const deviceEvents = ref<FlightctlEvent[]>([])
 const labelEdit = ref('')
+const health = ref<DeviceHealth | null>(null)
+
+function pct(v?: number): string {
+  return v === undefined ? '—' : `${v.toFixed(0)}%`
+}
 
 async function showDevice(name: string) {
   try {
@@ -158,6 +165,10 @@ async function showDevice(name: string) {
     showConsole.value = false
     deviceMsg.value = ''
     void loadRendered(name)
+    health.value = null
+    fleetDeviceHealth(name)
+      .then((h) => (health.value = h))
+      .catch(() => (health.value = null))
     labelEdit.value = labelList(selected.value.metadata.labels).join(',')
     deviceEvents.value = await fleetEvents({ device: name })
   } catch (e) {
@@ -409,6 +420,25 @@ onBeforeUnmount(() => source?.close())
           <dt class="col-3">Owner</dt>
           <dd class="col-9">{{ selected.metadata.owner || '—' }}</dd>
         </dl>
+        <div v-if="health" class="mb-2 small" data-test="fleet-device-health">
+          <div v-if="!health.available" class="text-body-secondary">{{ health.message }}</div>
+          <dl v-else class="row mb-0">
+            <dt class="col-3">Last report</dt>
+            <dd class="col-9" :class="health.stale ? 'text-danger' : ''">
+              {{ health.lastReport || 'never' }}<span v-if="health.stale"> (stale)</span>
+            </dd>
+            <dt class="col-3">CPU / memory / disk</dt>
+            <dd class="col-9">
+              {{ pct(health.cpuPercent) }} / {{ pct(health.memoryPercent) }} /
+              {{ pct(health.diskPercent) }}
+            </dd>
+            <dt class="col-3">Battery / temperature</dt>
+            <dd class="col-9">
+              {{ pct(health.batteryPercent) }} /
+              {{ health.temperatureC === undefined ? '—' : health.temperatureC.toFixed(0) + ' °C' }}
+            </dd>
+          </dl>
+        </div>
         <form class="input-group input-group-sm mb-2" @submit.prevent="saveLabels">
           <input
             v-model="labelEdit"

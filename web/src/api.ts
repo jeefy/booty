@@ -30,6 +30,8 @@ import {
   type FleetDetail,
   type FleetTemplateVersion,
   type FleetWriteResult,
+  type ImageCheckResult,
+  type DeviceHealth,
   type ZFSApplyResult,
   type ZFSEvent,
   type ZFSJobRequest,
@@ -392,12 +394,36 @@ export function fleetVersions(name: string): Promise<FleetTemplateVersion[]> {
   )
 }
 
-export function fleetCreate(fleet: FlightctlFleet): Promise<FleetWriteResult> {
-  return apiPost<FleetWriteResult>('/api/fleet/fleets', { fleet })
+export function fleetCreate(
+  fleet: FlightctlFleet,
+  imageCheckOverride = ''
+): Promise<FleetWriteResult> {
+  return apiPost<FleetWriteResult>('/api/fleet/fleets', {
+    fleet,
+    ...(imageCheckOverride ? { imageCheckOverride } : {})
+  })
 }
 
-export function fleetReplace(fleet: FlightctlFleet): Promise<FleetWriteResult> {
-  return apiPut<FleetWriteResult>(fleetPath(fleet.metadata.name), { fleet })
+export function fleetReplace(
+  fleet: FlightctlFleet,
+  imageCheckOverride = ''
+): Promise<FleetWriteResult> {
+  return apiPut<FleetWriteResult>(fleetPath(fleet.metadata.name), {
+    fleet,
+    ...(imageCheckOverride ? { imageCheckOverride } : {})
+  })
+}
+
+export function fleetImageCheck(image: string, force = false): Promise<ImageCheckResult> {
+  return apiPost<ImageCheckResult>('/api/fleet/imagechecks', { image, force })
+}
+
+export function fleetImageCheckGet(image: string): Promise<ImageCheckResult> {
+  return apiGet<ImageCheckResult>(`/api/fleet/imagechecks?image=${encodeURIComponent(image)}`)
+}
+
+export function fleetDeviceHealth(name: string): Promise<DeviceHealth> {
+  return apiGet<DeviceHealth>(`/api/fleet/devices/${encodeURIComponent(name)}/health`)
 }
 
 export function fleetResume(name: string, successThreshold = ''): Promise<FleetWriteResult> {
@@ -418,4 +444,22 @@ export function fleetEvents(q: FleetEventQuery = {}): Promise<FlightctlEvent[]> 
   return request<{ items?: FlightctlEvent[] }>(`/api/fleet/events${qs ? '?' + qs : ''}`).then(
     (r) => r.items ?? []
   )
+}
+
+export interface FleetStatusInfo {
+  enabled: boolean
+  domain?: string
+  telemetry?: boolean
+  imageChecks?: boolean
+}
+
+export function fleetStatus(): Promise<FleetStatusInfo> {
+  return apiGet<FleetStatusInfo>('/api/fleet/status')
+}
+
+export function fleetTelemetryProvider(): Promise<{
+  name: string
+  provider: Record<string, unknown>
+}> {
+  return apiGet('/api/fleet/telemetryconfig')
 }
