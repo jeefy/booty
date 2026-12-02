@@ -905,7 +905,8 @@ describe('HomeView', () => {
         adguardEnabled: true,
         adguardReplicas: 1,
         upstreams: ['1.1.1.1', '9.9.9.9']
-      }
+      },
+      storage: { enabled: false, zvol: false, reclaimPolicy: 'Delete' as const }
     }
 
     const { wrapper } = mountHome({
@@ -981,5 +982,28 @@ describe('HomeView', () => {
       }
     })
     expect(card.find('[data-testid="addon-backups"]').text()).toContain('stored in K8s Secret')
+
+    // Configure democratic-csi storage.
+    expect(card.find('[data-testid="addon-storage"]').text()).toContain('Not configured')
+    await card.find('[data-testid="configure-storage-btn"]').trigger('click')
+    await card.find('[data-testid="storage-enabled-checkbox"]').setValue(true)
+    await card.find('[data-testid="storage-parent-input"]').setValue(' tank/k8s ')
+    await card.find('[data-testid="storage-zvol-checkbox"]').setValue(true)
+    await card.find('[data-testid="storage-default-select"]').setValue('zvol')
+    await card.find('[data-testid="storage-form"]').trigger('submit')
+    await flushPromises()
+    expect(configBodies[2]).toEqual({
+      addons: {
+        storage: {
+          enabled: true,
+          parentDataset: 'tank/k8s',
+          snapshotParentDataset: '',
+          zvol: true,
+          defaultClass: 'zvol',
+          reclaimPolicy: 'Delete'
+        }
+      }
+    })
+    expect(card.find('[data-testid="storage-form"]').exists()).toBe(false)
   })
 })

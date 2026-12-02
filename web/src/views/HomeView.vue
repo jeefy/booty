@@ -200,6 +200,42 @@ function toggleSimpleAddon(name: 'kured' | 'descheduler' | 'spegel') {
   )
 }
 
+const editingStorage = ref(false)
+const storageEnabled = ref(false)
+const storageParent = ref('')
+const storageSnapshotParent = ref('')
+const storageZvol = ref(false)
+const storageDefaultClass = ref<'' | 'dataset' | 'zvol'>('')
+const storageReclaim = ref<'Delete' | 'Retain'>('Delete')
+
+function openStorageForm() {
+  const s = platform.value?.state.addons?.storage
+  storageEnabled.value = s?.enabled ?? false
+  storageParent.value = s?.parentDataset ?? ''
+  storageSnapshotParent.value = s?.snapshotParentDataset ?? ''
+  storageZvol.value = s?.zvol ?? false
+  storageDefaultClass.value = s?.defaultClass ?? ''
+  storageReclaim.value = s?.reclaimPolicy ?? 'Delete'
+  editingStorage.value = true
+}
+
+async function saveStorage() {
+  await saveAddonPatch(
+    {
+      storage: {
+        enabled: storageEnabled.value,
+        parentDataset: storageParent.value.trim(),
+        snapshotParentDataset: storageSnapshotParent.value.trim(),
+        zvol: storageZvol.value,
+        defaultClass: storageDefaultClass.value,
+        reclaimPolicy: storageReclaim.value
+      }
+    },
+    'Storage (democratic-csi) configuration saved and synced to GitOps.'
+  )
+  if (!addonsError.value) editingStorage.value = false
+}
+
 async function saveBackups() {
   const payload: Record<string, unknown> = {
     enabled: backupEnabled.value,
@@ -814,6 +850,126 @@ onUnmounted(() => {
                   </button>
                 </div>
               </div>
+            </div>
+
+            <!-- Storage (democratic-csi) -->
+            <div class="border rounded p-2 mt-3" data-testid="addon-storage">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <strong>Storage (democratic-csi ZFS)</strong>
+                <span
+                  class="badge"
+                  :class="
+                    platform.state.addons.storage?.enabled ? 'text-bg-success' : 'text-bg-secondary'
+                  "
+                >
+                  {{ platform.state.addons.storage?.enabled ? 'enabled' : 'disabled' }}
+                </span>
+              </div>
+              <div class="small text-secondary mb-2">
+                <template v-if="platform.state.addons.storage?.parentDataset">
+                  {{ platform.state.addons.storage.parentDataset }} · zvol
+                  {{ platform.state.addons.storage.zvol ? 'on' : 'off' }} · default
+                  {{ platform.state.addons.storage.defaultClass || 'none' }}
+                </template>
+                <template v-else>Not configured</template>
+              </div>
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                :disabled="addonsBusy"
+                data-testid="configure-storage-btn"
+                @click="editingStorage ? (editingStorage = false) : openStorageForm()"
+              >
+                {{ editingStorage ? 'Close' : 'Configure' }}
+              </button>
+              <form
+                v-if="editingStorage"
+                class="border rounded p-3 mt-2 bg-body-tertiary"
+                data-testid="storage-form"
+                @submit.prevent="saveStorage"
+              >
+                <div class="form-check form-switch mb-2">
+                  <input
+                    id="storageEnabledSwitch"
+                    v-model="storageEnabled"
+                    class="form-check-input"
+                    type="checkbox"
+                    data-testid="storage-enabled-checkbox"
+                  />
+                  <label class="form-check-label small" for="storageEnabledSwitch">Enabled</label>
+                </div>
+                <div class="row g-2">
+                  <div class="col-md-6">
+                    <label class="form-label small" for="storageParent">Parent dataset</label>
+                    <input
+                      id="storageParent"
+                      v-model="storageParent"
+                      class="form-control form-control-sm"
+                      placeholder="tank/k8s"
+                      data-testid="storage-parent-input"
+                    />
+                  </div>
+                  <div class="col-md-6">
+                    <label class="form-label small" for="storageSnapParent">
+                      Snapshot parent dataset
+                    </label>
+                    <input
+                      id="storageSnapParent"
+                      v-model="storageSnapshotParent"
+                      class="form-control form-control-sm"
+                      placeholder="default: <parent>-snapshots"
+                      data-testid="storage-snapshot-parent-input"
+                    />
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small" for="storageDefault">Default class</label>
+                    <select
+                      id="storageDefault"
+                      v-model="storageDefaultClass"
+                      class="form-select form-select-sm"
+                      data-testid="storage-default-select"
+                    >
+                      <option value="">none</option>
+                      <option value="dataset">zfs-dataset</option>
+                      <option value="zvol" :disabled="!storageZvol">zfs-zvol</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small" for="storageReclaim">Reclaim policy</label>
+                    <select
+                      id="storageReclaim"
+                      v-model="storageReclaim"
+                      class="form-select form-select-sm"
+                      data-testid="storage-reclaim-select"
+                    >
+                      <option value="Delete">Delete</option>
+                      <option value="Retain">Retain</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4 d-flex align-items-end">
+                    <div class="form-check">
+                      <input
+                        id="storageZvol"
+                        v-model="storageZvol"
+                        class="form-check-input"
+                        type="checkbox"
+                        data-testid="storage-zvol-checkbox"
+                      />
+                      <label class="form-check-label small" for="storageZvol">
+                        zvol driver (zfs-zvol class)
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  class="btn btn-sm btn-primary mt-2"
+                  :disabled="addonsBusy"
+                  data-testid="storage-save-btn"
+                >
+                  Save
+                </button>
+              </form>
             </div>
 
             <!-- Velero Backups Configuration Form -->

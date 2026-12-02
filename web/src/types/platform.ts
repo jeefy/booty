@@ -44,6 +44,15 @@ export interface SpegelConfig {
   nodePort?: number
 }
 
+export interface StorageConfig {
+  enabled: boolean
+  parentDataset?: string
+  snapshotParentDataset?: string
+  defaultClass?: '' | 'dataset' | 'zvol'
+  zvol: boolean
+  reclaimPolicy?: 'Delete' | 'Retain'
+}
+
 export interface DNSRewrite {
   domain: string
   answer: string
@@ -66,6 +75,7 @@ export interface AddonsConfig {
   descheduler: DeschedulerConfig
   spegel: SpegelConfig
   dns: DNSConfig
+  storage?: StorageConfig
 }
 
 export interface BootstrapStep {
