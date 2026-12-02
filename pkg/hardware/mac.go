@@ -503,6 +503,30 @@ func (db *DB) Put(h Host) (*Host, error) {
 	return copyHost(&h), nil
 }
 
+// ErrExists is returned by Create for a MAC that is already registered.
+var ErrExists = errors.New("host already registered")
+
+// Create registers h only if its MAC is not registered yet (atomically).
+func (db *DB) Create(h Host) (*Host, error) {
+	mac, err := NormalizeMAC(h.MAC)
+	if err != nil {
+		return nil, err
+	}
+	h.MAC = mac
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	db.maybeReload()
+	if _, ok := db.hosts[mac]; ok {
+		return nil, ErrExists
+	}
+	db.hosts[mac] = copyHost(&h)
+	delete(db.unknown, mac)
+	if err := db.persist(); err != nil {
+		return nil, err
+	}
+	return copyHost(&h), nil
+}
+
 // oneShotChanged reports whether an update changed a field that drives a
 // one-shot transition (an install, the boot mode, the served release, the
 // autopilot pin, the power request and cordon). Losing such a change to the
@@ -693,6 +717,14 @@ func Put(h Host) (*Host, error) {
 		return nil, ErrNoDatabase
 	}
 	return db.Put(h)
+}
+
+func Create(h Host) (*Host, error) {
+	db := current()
+	if db == nil {
+		return nil, ErrNoDatabase
+	}
+	return db.Create(h)
 }
 
 func Update(mac string, fn func(*Host)) (*Host, error) {
