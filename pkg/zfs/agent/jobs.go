@@ -71,10 +71,12 @@ func terminal(p zfsv1.JobPhase) bool {
 }
 
 // ReconcileJobs starts every pending ZFSJob for this node. Jobs run in
-// their own goroutine, one at a time per target; a job found Running or
-// Validating that this process does not run was interrupted by an agent
-// restart and is marked Failed (the host operation, e.g. a scrub, may
-// still be going; check the pool).
+// their own goroutine, one at a time per target. A job found Running that
+// this process does not run was interrupted by an agent restart: if its
+// host operation can still be observed (scrub/resilver via zpool status,
+// trim and RAIDZ expansion via zpool wait, SMART self-tests via smartctl)
+// it is re-attached and followed to completion; otherwise, and for jobs
+// interrupted while Validating, it is marked Failed.
 func (a *Agent) ReconcileJobs(ctx context.Context) error {
 	if a.Kube == nil {
 		return nil
@@ -96,6 +98,18 @@ func (a *Agent) ReconcileJobs(ctx context.Context) error {
 		if j.Status.Phase == zfsv1.JobRunning || j.Status.Phase == zfsv1.JobValidating {
 			if a.jobs.isRunning(uid) {
 				continue
+			}
+			if j.Status.Phase == zfsv1.JobRunning {
+				if follow, ok := a.reattachable(ctx, &j); ok {
+					target := j.Spec.TargetRef.Kind + "/" + j.Spec.TargetRef.Name
+					if a.jobs.claim(uid, target) {
+						go func() {
+							defer a.jobs.release(uid, target)
+							a.reattach(ctx, &j, follow)
+						}()
+					}
+					continue
+				}
 			}
 			st := j.Status
 			st.Phase = zfsv1.JobFailed
