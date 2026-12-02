@@ -25,6 +25,12 @@ type InputRunner interface {
 	RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
 }
 
+// ReaderRunner runs a command with a streamed stdin (zfs receive, ssh
+// carrying a zfs send stream).
+type ReaderRunner interface {
+	RunReader(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error)
+}
+
 // ExitError is a command that ran but exited non-zero. Stdout is kept
 // because smartctl reports device state in its exit-status bitmask while
 // still printing valid JSON.
@@ -103,10 +109,15 @@ func (r HostRunner) cmd(ctx context.Context, argv []string) *osexec.Cmd {
 
 // RunInput implements InputRunner.
 func (r HostRunner) RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	return r.RunReader(ctx, bytes.NewReader(stdin), name, args...)
+}
+
+// RunReader implements ReaderRunner.
+func (r HostRunner) RunReader(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
 	argv := r.Command(name, args...)
 	cmd := r.cmd(ctx, argv)
 	var stdout, stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, &stderr
 	err := cmd.Run()
 	var ee *osexec.ExitError
 	if errors.As(err, &ee) {
@@ -210,6 +221,15 @@ func (f *FakeRunner) RunInput(ctx context.Context, stdin []byte, name string, ar
 	f.Inputs[len(f.Calls)] = append([]byte(nil), stdin...)
 	f.mu.Unlock()
 	return f.Run(ctx, name, args...)
+}
+
+// RunReader implements ReaderRunner: like RunInput, draining stdin.
+func (f *FakeRunner) RunReader(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	b, err := io.ReadAll(stdin)
+	if err != nil {
+		return nil, err
+	}
+	return f.RunInput(ctx, b, name, args...)
 }
 
 // CallsSnapshot returns a copy of the recorded calls.
