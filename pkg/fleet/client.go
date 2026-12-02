@@ -4,6 +4,7 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -36,6 +38,10 @@ type Client struct {
 	cfg Config
 	api *http.Client
 	idp *http.Client
+
+	mu     sync.Mutex
+	tok    string
+	tokExp time.Time
 }
 
 func pool(pem []byte) (*x509.CertPool, error) {
@@ -82,6 +88,11 @@ func New(cfg Config) (*Client, error) {
 }
 
 func (c *Client) token(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tok != "" && time.Now().Before(c.tokExp) {
+		return c.tok, nil
+	}
 	ctx = oidc.ClientContext(ctx, c.idp)
 	p, err := oidc.NewProvider(ctx, c.cfg.Issuer)
 	if err != nil {
@@ -96,34 +107,81 @@ func (c *Client) token(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("client_credentials token: %w", err)
 	}
 	// flightctl verifies an ID token (audience = its client ID).
+	out := tok.AccessToken
 	if id, ok := tok.Extra("id_token").(string); ok && id != "" {
-		return id, nil
+		out = id
 	}
-	return tok.AccessToken, nil
+	// Reuse the token until a minute before it expires (callers such as
+	// the SSE stream poll every few seconds).
+	if !tok.Expiry.IsZero() {
+		c.tok, c.tokExp = out, tok.Expiry.Add(-time.Minute)
+	}
+	return out, nil
 }
 
-// Get decodes GET <APIURL><path> into dst.
-func (c *Client) Get(ctx context.Context, path string, dst any) error {
+// APIError is a non-2xx answer from flightctl.
+type APIError struct {
+	Method, Path string
+	Status       int
+	Message      string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("%s %s: %d: %s", e.Method, e.Path, e.Status, e.Message)
+}
+
+// Do sends method <APIURL><path> with an optional JSON body (contentType
+// defaults to application/json) and decodes a 2xx answer into dst.
+func (c *Client) Do(ctx context.Context, method, path, contentType string, body, dst any) error {
 	tok, err := c.token(ctx)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.cfg.APIURL, "/")+path, nil)
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.cfg.APIURL, "/")+path, rd)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := c.api.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s: %s", path, resp.Status, strings.TrimSpace(string(body)))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		msg := strings.TrimSpace(string(b))
+		var st struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(b, &st) == nil && st.Message != "" {
+			msg = st.Message
+		}
+		return &APIError{Method: method, Path: path, Status: resp.StatusCode, Message: msg}
 	}
-	return json.Unmarshal(body, dst)
+	if dst == nil || len(b) == 0 {
+		return nil
+	}
+	return json.Unmarshal(b, dst)
+}
+
+// Get decodes GET <APIURL><path> into dst.
+func (c *Client) Get(ctx context.Context, path string, dst any) error {
+	return c.Do(ctx, http.MethodGet, path, "", nil, dst)
 }
 
 // Version returns the flightctl server version (GET /api/version).
