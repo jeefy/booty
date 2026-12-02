@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -122,7 +125,9 @@ func TestTimeoutFlag(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-block }))
 	t.Cleanup(func() { close(block); srv.Close() })
 	_, err := runCLI(t, "", "--server", srv.URL, "--timeout", "50ms", "platform", "status")
-	if err == nil || !strings.Contains(err.Error(), "Timeout") {
+	var nerr net.Error
+	timedOut := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &nerr) && nerr.Timeout())
+	if err == nil || !timedOut {
 		t.Fatalf("expected client timeout, got %v", err)
 	}
 }
