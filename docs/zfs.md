@@ -1,0 +1,172 @@
+# ZFS on Booty
+
+Booty manages ZFS on cluster nodes through `booty-zfs-agent`, a privileged
+DaemonSet (namespace `booty-zfs`) on nodes labelled `booty.dev/zfs=true`.
+The agent runs `zpool`/`zfs`/`smartctl` on the host (`nsenter -t 1 -m`) and
+reconciles the `storage.bluefin.io/v1alpha1` resources below. CRDs live in
+`pkg/platform/manifests/zfs/crds/`.
+
+There is no authentication on the agent's HTTP endpoints yet (phase A1).
+
+## Z1: API and agent
+
+| Kind | Scope | Purpose |
+|------|-------|---------|
+| `ZFSBlockDevice` | cluster | one per disk (`/dev/disk/by-id`) |
+| `ZFSPool` | cluster | pool status; desired-state create/expand |
+| `ZFSDataset` | cluster | dataset status; desired-state create/properties/encryption |
+| `ZFSJob` | namespaced | one-shot actions (scrub, trim, replace, ...) |
+| `ZFSSnapshotPolicy` | namespaced | scheduled snapshots with retention |
+| `ZFSReplicationPipeline` | namespaced | scheduled `zfs send` to another host |
+
+Main agent flags: `--node-name`, `--interval` (1m), `--listen` (:9850),
+`--dataset-exclude`, `--max-datasets`, `--no-kube`,
+`--max-download-bytes` (64 MiB), `--ssh-dir` (`/run/booty-zfs-agent/ssh`).
+
+## Z2: Discovery, metrics, events
+
+- Existing pools and datasets are adopted, never created implicitly. Disks
+  report bus, SMR, temperature, NVMe wear, SMART health and pool membership.
+- `GET /metrics` exposes pool health/capacity/fragmentation, vdev errors,
+  scan progress, ARC/L2ARC and disk SMART data. A ServiceMonitor scrapes it.
+- `zed` events become Kubernetes Events on the matching resource.
+- Alerts: `ZFSPoolDegraded`, `ZFSPoolNearlyFull` (>80%),
+  `ZFSDiskSMARTFailing`, `ZFSScrubOverdue` (35 days),
+  `ZFSAgentReconcileFailing`.
+
+## Z3: Jobs and guardrails
+
+Each `ZFSJob` is validated, its CLI is rendered into
+`status.renderedCli`, and with `dryRun` it stops there. Otherwise it runs
+with progress and ETA. Destructive actions need `spec.confirm` set to the
+target name. Guardrails (`pkg/zfs/guard`) cover SMR/USB devices, ashift,
+non-redundant special/dedup vdevs, capacity >80%, dedup RAM and devices
+already in a pool. Running jobs (scrub, replace, trim, raidz expansion,
+SMART tests) are re-attached after an agent restart.
+
+Desired state: `ZFSPool` create/expand; `ZFSDataset` create, properties
+and encryption (tpm2, tang-clevis, kubernetes-secret, passphrase,
+raw-keyfile). Key Secrets must live in the agent namespace.
+
+## Z4: Protection
+
+### Snapshot policies
+
+```yaml
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSSnapshotPolicy
+metadata: {name: apps, namespace: default}
+spec:
+  targetSelector:
+    nodeName: node1
+    datasetPatterns: ["tank/apps"]   # path.Match globs
+    excludePatterns: ["*/*/scratch"]
+  recursive: true
+  retention: {frequent: 4, hourly: 24, daily: 7, weekly: 4, monthly: 6, yearly: 0}
+  frequentPeriodMinutes: 15
+  useBookmarks: true
+  csiQuiesce:
+    enabled: true
+    preHook: "sync"
+    postHook: ""
+    container: ""        # default: the pod's first container
+    timeoutSeconds: 30
+```
+
+- Snapshot names use sanoid's scheme, in UTC:
+  `autosnap_2026-12-01_10:00:00_hourly`. A bucket gets one snapshot per
+  period (quarter hour, hour, day, ISO week, month, year), taken atomically
+  per pool.
+- Each snapshot is tagged `storage.bluefin.io:policy=<namespace>/<name>`.
+  Pruning keeps the newest N per bucket and dataset, and only ever destroys
+  snapshots that carry this policy's tag and follow its naming scheme.
+  Manual snapshots, and snapshots from other policies or tools, are never
+  touched.
+- With `useBookmarks`, each new snapshot also gets a bookmark
+  (`ds#name`). Bookmarks are not pruned.
+- Quiesce: pre/post hooks run through `pods/exec` (`sh -c <hook>`) in
+  running pods on this node that mount a CSI volume whose handle matches a
+  selected dataset. A failed hook does not block the snapshot; it is
+  reported in the `Quiesced` condition.
+- Status fields: `lastRunTime`, `nextRunTime`, `snapshotsCreated`,
+  `snapshotsPruned`, `lastSnapshot`, `datasets`, and conditions `Ready` and
+  `Quiesced`. Set `suspend: true` to pause a policy.
+
+### Replication
+
+```yaml
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSReplicationPipeline
+metadata: {name: apps-offsite, namespace: default}
+spec:
+  source: {nodeName: node1, dataset: tank/apps}
+  target:
+    dataset: backup/apps
+    nodeName: node2          # ssh.host empty -> node2's InternalIP
+    ssh: {host: "", port: 22, user: root, secretName: repl-node2}
+  schedule: "*/15 * * * *"   # default
+  rawEncrypted: true          # zfs send -w
+  compressed: true            # zfs send -c
+  resumable: true             # zfs receive -s
+  bandwidthLimitMbps: 100
+  rpoTargetSeconds: 3600
+```
+
+The ssh Secret goes in the agent namespace and has two keys:
+
+```sh
+kubectl -n booty-zfs create secret generic repl-node2 \
+  --from-file=ssh-privatekey=id_ed25519 \
+  --from-file=known_hosts=<(ssh-keyscan -t ed25519 node2)
+```
+
+Host keys are pinned: the agent uses `StrictHostKeyChecking=yes` with only
+that `known_hosts`, plus `BatchMode`. The key is staged under `--ssh-dir`
+for the length of one transfer and then removed. The target can be any ssh
+host with `zfs` installed.
+
+Each run does the following:
+1. If the target has a `receive_resume_token`, finish that stream with
+   `zfs send -t`.
+2. Snapshot the source as `booty-repl_<pipeline>_<UTC>`.
+3. Send it incrementally from the newest snapshot both sides share
+   (matched by guid), or as a full send if the target does not exist. If
+   the target exists but shares no snapshot with the source, the run
+   refuses to overwrite it.
+4. Keep the newest 2 replication snapshots on each side.
+
+Status fields: `state` (Idle/Running/Failed/Paused), `lastSyncTime`,
+`lastSnapshot`, `lagSeconds`, `rpoBreached`, `lastTransferBytes`,
+`throughputMbps`, `resumeTokenPresent`, `nextRunTime`, and condition
+`Ready`.
+
+### Browse and diff (agent HTTP, same listener)
+
+| Endpoint | Result |
+|----------|--------|
+| `GET /api/v1/snapshots?dataset=D` | snapshot list |
+| `GET /api/v1/snapshots/browse?dataset=D&snapshot=S&path=P` | directory listing (max 5000 entries) |
+| `GET /api/v1/snapshots/file?dataset=D&snapshot=S&path=P` | file download (413 above `--max-download-bytes`) |
+| `GET /api/v1/snapshots/diff?dataset=D&from=S[&to=T]` | `zfs diff -FHt` as JSON (max 10000 entries) |
+
+Files are read through an `os.Root` opened at
+`<mountpoint>/.zfs/snapshot/S`, so neither `..` nor symlinks can escape the
+snapshot. Dataset and snapshot names are validated, and the snapshot must
+exist. Booty will proxy these endpoints in Z6.
+
+### Metrics and alerts
+
+Snapshot policy metrics: `booty_zfs_snapshot_policy_{success,failures_total,created_total,pruned_total,datasets,last_run_timestamp_seconds}`.
+
+Replication metrics: `booty_zfs_replication_{lag_seconds,rpo_breached,resume_token_present,last_transfer_bytes,throughput_mbps,failures_total,successes_total}`.
+
+Alerts:
+- `ZFSSnapshotPolicyFailing`: failing for 30m.
+- `ZFSReplicationRPOBreached`: breached for 10m, critical.
+
+## Testing
+
+`make test-zfs-integration` (root, or `ZFS_SUDO=1`) runs the integration
+tests against file-backed pools. They cover pool/dataset/job flows, policy
+snapshots and pruning, replication between two pools through a fake ssh,
+and browse/diff.
