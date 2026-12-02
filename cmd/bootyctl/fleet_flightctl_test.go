@@ -42,6 +42,10 @@ func stubFlightctlServer(t *testing.T) (*httptest.Server, map[string]string) {
 			_, _ = w.Write(b)
 		case "GET /api/fleet/fleets":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"bluefin"},"spec":{"selector":{"matchLabels":{"fleet":"bluefin"}}}}]}`))
+		case "GET /api/fleet/fleets/bluefin/rollout":
+			_, _ = w.Write([]byte(`{"state":"Suspended","templateVersion":"v2","devices":2,"upToDate":1,"batches":[{"name":"batch 1","state":"Suspended","selector":"ring=canary","successThreshold":"90%","matching":2,"updated":1}]}`))
+		case "POST /api/fleet/fleets/bluefin/rollback":
+			_, _ = w.Write([]byte(`{"mode":"patch","gitops":{"resourceSync":"rs","repositoryURL":"https://git.example/f","path":"/f","patch":"spec:\n  x: 1\n","message":"commit this"}}`))
 		case "GET /api/fleet/events":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"creationTimestamp":"2026-12-01T10:00:00Z"},"involvedObject":{"kind":"Device","name":"ws1"},"reason":"DeviceConnected","type":"Normal","message":"hi"}]}`))
 		default:
@@ -106,6 +110,12 @@ func TestFleetFlightctlCLI(t *testing.T) {
 	run("devices", "label", "ws1", "ring=stable", "old-")
 	if b := got["PUT /api/fleet/devices/ws1/labels"]; b != `{"labels":{"ring":"stable"}}` {
 		t.Fatalf("label body %s", b)
+	}
+	if out := run("fleets", "rollout", "bluefin"); !strings.Contains(out, "Suspended") || !strings.Contains(out, "1/2") {
+		t.Fatalf("rollout:\n%s", out)
+	}
+	if out := run("fleets", "rollback", "bluefin", "--to", "v1", "--confirm", "bluefin"); !strings.Contains(out, "git.example") || !strings.Contains(got["POST /api/fleet/fleets/bluefin/rollback"], `"templateVersion":"v1"`) {
+		t.Fatalf("rollback:\n%s", out)
 	}
 	if out := run("fleets"); !strings.Contains(out, "fleet=bluefin") {
 		t.Fatalf("fleets:\n%s", out)

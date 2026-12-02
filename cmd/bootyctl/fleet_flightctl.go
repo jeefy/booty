@@ -391,48 +391,6 @@ func newFleetDevicesCmd(opts *cliOptions) *cobra.Command {
 	return cmd
 }
 
-func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "fleets",
-		Short: "List Flight Control fleets",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			var res struct {
-				Items []struct {
-					Metadata struct {
-						Name string `json:"name"`
-					} `json:"metadata"`
-					Spec struct {
-						Selector *struct {
-							MatchLabels map[string]string `json:"matchLabels"`
-						} `json:"selector"`
-					} `json:"spec"`
-				} `json:"items"`
-			}
-			raw, err := opts.client().doJSON(cmd.Context(), http.MethodGet, "/api/fleet/fleets", nil, &res)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return printRaw(cmd, raw)
-			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tSELECTOR")
-			for _, f := range res.Items {
-				var sel map[string]string
-				if f.Spec.Selector != nil {
-					sel = f.Spec.Selector.MatchLabels
-				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\n", f.Metadata.Name, labelString(sel))
-			}
-			return tw.Flush()
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print raw JSON")
-	return cmd
-}
-
 func newFleetEventsCmd(opts *cliOptions) *cobra.Command {
 	var device, fleetName, reason, since string
 	var limit int
