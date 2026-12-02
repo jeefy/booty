@@ -95,7 +95,7 @@ Flags:
       --oidcIssuer string                  OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)
       --oidcScopes strings                 Scopes requested at login (default openid,profile,email,groups)
       --oidcUsernameClaim string           ID token claim used as the username (default email, then preferred_username, name, sub)
-      --platform string                    Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; starting persisted fleet state with --platform=solo is refused (default "off")
+      --platform string                    Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; persisted fleet state stays fleet when started with --platform=solo (default "off")
       --podCIDR string                     Pod network CIDR of the cluster (default "10.244.0.0/16")
       --profile string                     Node profile appended to the builtin Ignition fragment for flatcar/coreos hosts: '' or 'kubeadm-worker' (CNI plugins, kubeadm/kubelet/kubectl/crictl, kubelet units, kubeadm join on every boot); bluefin workers get the same join through the kubeadm sysext in their node Ignition
       --proxyDHCP                          EXPERIMENTAL: answer PXE clients as a ProxyDHCP server (UDP 67 + 4011) so the network's DHCP server needs no next-server/filename

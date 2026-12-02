@@ -235,6 +235,9 @@ func startFakeK8s(t *testing.T) (string, map[string]map[string][]byte, *sync.Mut
 	var secMu sync.Mutex
 	secrets := map[string]map[string][]byte{}
 	crds := map[string]bool{}
+	// apps/v1 workloads applied via server-side apply; once applied they are
+	// reported ready, standing in for a kubelet running the pods.
+	workloads := map[string]bool{}
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/") {
@@ -253,6 +256,24 @@ func startFakeK8s(t *testing.T) (string, map[string]map[string][]byte, *sync.Mut
 				_, _ = io.Copy(io.Discard, r.Body)
 				crds[name] = true
 				_, _ = w.Write([]byte(`{"kind":"CustomResourceDefinition"}`))
+				return
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/apis/apps/v1/namespaces/") {
+			secMu.Lock()
+			defer secMu.Unlock()
+			switch r.Method {
+			case http.MethodPatch, http.MethodPost, http.MethodPut:
+				_, _ = io.Copy(io.Discard, r.Body)
+				workloads[r.URL.Path] = true
+				_, _ = w.Write([]byte(`{}`))
+				return
+			case http.MethodGet:
+				if !workloads[r.URL.Path] {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":{"readyReplicas":1}}`))
 				return
 			}
 		}
@@ -516,7 +537,7 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 		case "/charts/index.yaml":
 			_, _ = w.Write([]byte("apiVersion: v1\nentries:\n  demo:\n    - name: demo\n      version: 1.2.3\n      description: Demo chart\n"))
 		case "/argocd-install.yaml":
-			_, _ = w.Write([]byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: applications.argoproj.io\nspec:\n  group: argoproj.io\n"))
+			_, _ = w.Write([]byte(argoInstallManifest))
 		default:
 			http.Error(w, "not found", http.StatusNotFound)
 		}
@@ -556,7 +577,19 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	}
 
 	// 2. Day-0 Bootstrap via real bootyctl binary.
-	runBootyctl(t, bp.base, "platform", "bootstrap", "--gitea-url", giteaSrv.srv.URL)
+	// Bootstrap requires a LoadBalancer pool; the Gitea URL comes from BOOTY_GITEA_URL.
+	runBootyctl(t, bp.base, "platform", "config", "--metallb-pool", "192.168.50.240-192.168.50.250")
+	// Bootstrap is asynchronous: the POST returns at once and the work runs in
+	// the background. Wait for it with `platform status --watch`, which exits
+	// non-zero if the bootstrap failed.
+	bsOut := runBootyctl(t, bp.base, "platform", "bootstrap")
+	if !strings.Contains(bsOut, "Platform bootstrap started") {
+		t.Fatalf("expected async bootstrap acknowledgement:\n%s", bsOut)
+	}
+	bsStatus := runBootyctl(t, bp.base, "platform", "status", "--watch", "--interval", "100ms")
+	if !strings.Contains(bsStatus, "Bootstrap:   ready") {
+		t.Fatalf("expected bootstrap phase ready, got:\n%s\nbooty log:\n%s", bsStatus, bp.out.String())
+	}
 
 	files := giteaSrv.snapshotFiles()
 	for _, want := range []string{
@@ -817,25 +850,47 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	}
 	_ = joinScriptResp.Body.Close()
 
-	// Stop booty and verify starting persisted fleet state with --platform=solo is REFUSED.
+	// Promotion is one-way: restarting on the persisted fleet state with
+	// --platform=solo (e.g. the stale env file `bootyctl up` wrote) must keep
+	// the node in fleet mode rather than downgrade it.
 	bp.stop()
-	downgradeCmd := exec.Command(bootyBin,
-		"--platform=solo",
-		"--dataDir="+dataDir,
-		fmt.Sprintf("--httpPort=%d", freeTCPPort(t)),
-		fmt.Sprintf("--tftpPort=%d", freeUDPPort(t)),
-		"--flatcarChannel=none",
-		"--coreOSChannel=none",
-	)
-	downgradeOut, err := downgradeCmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected fleet -> solo downgrade to be REFUSED, but booty exited 0:\n%s", string(downgradeOut))
+	bp2 := startBooty(t, dataDir, kcPath, "solo", giteaSrv.srv.URL, ahSrv.URL, ahSrv.URL+"/argocd-install.yaml")
+	defer bp2.stop()
+	statusOut = runBootyctl(t, bp2.base, "status")
+	if !strings.Contains(statusOut, "Mode:        fleet") {
+		t.Fatalf("expected persisted fleet mode to survive a --platform=solo restart:\n%s", statusOut)
 	}
-	if !strings.Contains(strings.ToLower(string(downgradeOut)), "one-way") &&
-		!strings.Contains(strings.ToLower(string(downgradeOut)), "downgrade") {
-		t.Fatalf("expected downgrade refusal message, got:\n%s", string(downgradeOut))
+	prom2, err := http.Post(bp2.base+"/platform/mode", "application/json", strings.NewReader(`{"mode":"solo"}`))
+	if err != nil {
+		t.Fatalf("POST /platform/mode: %v", err)
+	}
+	_ = prom2.Body.Close()
+	if prom2.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 for fleet -> solo mode change, got %d", prom2.StatusCode)
 	}
 }
+
+// argoInstallManifest is a minimal stand-in for Argo CD's install.yaml: the
+// Application CRD plus the controller and repo server Booty waits for.
+const argoInstallManifest = `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: applications.argoproj.io
+spec:
+  group: argoproj.io
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: argocd-application-controller
+  namespace: argocd
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-repo-server
+  namespace: argocd
+`
 
 func keysOf(m map[string]string) []string {
 	out := make([]string, 0, len(m))

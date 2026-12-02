@@ -134,7 +134,7 @@ func init() {
 	flags.String(config.AutopilotImage, "", "Image of the reboot Pods (must be Booty's own, it runs 'booty node-reboot'); defaults to the BOOTY_IMAGE environment variable, and the API actuator refuses to run without one")
 	flags.Duration(config.AutopilotDrainTO, config.DefaultAutopilotDrainTimeout, "How long the API actuator keeps retrying evictions refused by a PodDisruptionBudget before it gives up on draining a node")
 	flags.String(config.RebootSSHKey, "", "Private key for the SSH actuator (as core with sudo on every OS; host keys pinned on first use in --dataDir/autopilot/known_hosts); reboots go through kured when it runs in the cluster, else this key, else the Kubernetes API; empty disables it")
-	flags.String(config.Platform, config.PlatformOff, "Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; starting persisted fleet state with --platform=solo is refused")
+	flags.String(config.Platform, config.PlatformOff, "Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; persisted fleet state stays fleet when started with --platform=solo")
 	flags.String(config.Auth, "", "API authentication: 'oidc' (login through --oidcIssuer; required roles enforced on every API route) or 'none' (anyone who reaches the port may do anything; logs a warning). Empty is 'oidc' when --oidcIssuer is set, else 'none'. See docs/auth.md")
 	flags.String(config.OIDCIssuer, "", "OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)")
 	flags.String(config.OIDCClientID, "", "OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)")
