@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -239,7 +240,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 			}
 		}
 		if poolsOK && datasetsOK {
-			if err := a.reconcileDatasets(ctx, datasets, refs.pools); err != nil {
+			if err := a.reconcileDatasets(ctx, datasets, refs.pools, a.csiVolumeRefs(ctx)); err != nil {
 				fail("kube", err)
 			}
 		}
@@ -582,7 +583,7 @@ func vdevStatuses(p zexec.PoolStatus) []zfsv1.VdevStatus {
 // ---------------------------------------------------------------------------
 // ZFSDataset
 
-func (a *Agent) reconcileDatasets(ctx context.Context, datasets []zexec.Dataset, pools map[string]objectRef) error {
+func (a *Agent) reconcileDatasets(ctx context.Context, datasets []zexec.Dataset, pools map[string]objectRef, csiRefs map[string]string) error {
 	var list zfsv1.ZFSDatasetList
 	if err := a.Kube.List(ctx, KindDataset, &list); err != nil {
 		return err
@@ -630,6 +631,7 @@ func (a *Agent) reconcileDatasets(ctx context.Context, datasets []zexec.Dataset,
 			}
 		}
 		st := datasetStatus(d, obj)
+		st.CSIVolumeRef = csiRefs[path.Base(d.Name)]
 		if err := a.Kube.ApplyStatus(ctx, KindDataset, obj.Name, statusPatch(KindDataset, obj.Name, st)); err != nil {
 			errs = append(errs, err)
 		}
@@ -647,6 +649,38 @@ func (a *Agent) reconcileDatasets(ctx context.Context, datasets []zexec.Dataset,
 		a.logger().Warn("dataset adoption cap reached; raise --max-datasets or set --dataset-exclude", "cap", a.MaxDatasets)
 	}
 	return errors.Join(errs...)
+}
+
+// democraticCSIDriverPrefix matches the CSIDriver names Booty's storage
+// addon registers (org.democratic-csi.zfs-local-dataset / -zvol).
+const democraticCSIDriverPrefix = "org.democratic-csi.zfs-local-"
+
+// csiVolumeRefs maps volume handles of democratic-csi zfs-local PVs to the
+// PV name. democratic-csi names each volume's dataset/zvol
+// <parentDataset>/<volume handle>, so a dataset's last path component keys
+// the lookup. Lookup failures only leave csiVolumeRef empty.
+func (a *Agent) csiVolumeRefs(ctx context.Context) map[string]string {
+	if a.Cluster == nil {
+		return nil
+	}
+	vols, err := a.Cluster.CSIVolumes(ctx)
+	if err != nil {
+		a.logger().Warn("listing CSI volumes for csiVolumeRef", "err", err)
+		return nil
+	}
+	return democraticCSIRefs(vols)
+}
+
+func democraticCSIRefs(vols []CSIVolume) map[string]string {
+	out := map[string]string{}
+	for _, v := range vols {
+		h := path.Base(strings.Trim(v.Handle, "/"))
+		if !strings.HasPrefix(v.Driver, democraticCSIDriverPrefix) || h == "" || h == "." {
+			continue
+		}
+		out[h] = v.Name
+	}
+	return out
 }
 
 func datasetStatus(d zexec.Dataset, obj *zfsv1.ZFSDataset) zfsv1.ZFSDatasetStatus {

@@ -328,3 +328,35 @@ func TestObjectName(t *testing.T) {
 		t.Error("too long")
 	}
 }
+
+func TestReconcileCSIVolumeRef(t *testing.T) {
+	a, kube, _ := newTestAgent(t)
+	a.Cluster = &fakeCluster{vols: []CSIVolume{
+		{Name: "pvc-vol", Driver: "org.democratic-csi.zfs-local-zvol", Handle: "vol", ClaimNS: "ns", ClaimName: "c"},
+		{Name: "pvc-other", Driver: "other.csi.example", Handle: "data", ClaimNS: "ns", ClaimName: "d"},
+	}}
+	ctx := context.Background()
+	if err := a.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var ds zfsv1.ZFSDatasetList
+	_ = kube.List(ctx, KindDataset, &ds)
+	got := map[string]string{}
+	for _, d := range ds.Items {
+		got[d.Spec.Path] = d.Status.CSIVolumeRef
+	}
+	if got["bootyfx/vol"] != "pvc-vol" || got["bootyfx/data"] != "" || got["bootyfx"] != "" {
+		t.Errorf("csiVolumeRef = %v", got)
+	}
+}
+
+func TestDemocraticCSIRefs(t *testing.T) {
+	got := democraticCSIRefs([]CSIVolume{
+		{Name: "pv1", Driver: "org.democratic-csi.zfs-local-dataset", Handle: "pvc-1"},
+		{Name: "pv2", Driver: "org.democratic-csi.nfs", Handle: "pvc-2"},
+		{Name: "pv3", Driver: "org.democratic-csi.zfs-local-zvol", Handle: ""},
+	})
+	if len(got) != 1 || got["pvc-1"] != "pv1" {
+		t.Errorf("refs = %v", got)
+	}
+}
