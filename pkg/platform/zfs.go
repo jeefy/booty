@@ -64,11 +64,18 @@ rules:
     resources: ["zfsblockdevices", "zfspools", "zfsdatasets"]
     verbs: ["get", "list", "watch", "create", "patch"]
   - apiGroups: ["storage.bluefin.io"]
-    resources: ["zfsblockdevices/status", "zfspools/status", "zfsdatasets/status", "zfsjobs/status"]
+    resources: ["zfsblockdevices/status", "zfspools/status", "zfsdatasets/status", "zfsjobs/status", "zfssnapshotpolicies/status", "zfsreplicationpipelines/status"]
     verbs: ["get", "patch"]
   - apiGroups: ["storage.bluefin.io"]
-    resources: ["zfsjobs"]
+    resources: ["zfsjobs", "zfssnapshotpolicies", "zfsreplicationpipelines"]
     verbs: ["get", "list", "watch"]
+  # CSI quiesce hooks and replication target node addresses.
+  - apiGroups: [""]
+    resources: ["persistentvolumes", "nodes", "pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -244,5 +251,19 @@ spec:
             severity: warning
           annotations:
             summary: "booty-zfs-agent on {{ $labels.node }} is failing to reconcile"
+        - alert: ZFSSnapshotPolicyFailing
+          expr: booty_zfs_snapshot_policy_success == 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ZFS snapshot policy {{ $labels.namespace }}/{{ $labels.policy }} on {{ $labels.node }} is failing"
+        - alert: ZFSReplicationRPOBreached
+          expr: booty_zfs_replication_rpo_breached == 1
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ZFS replication {{ $labels.namespace }}/{{ $labels.pipeline }} has breached its RPO target"
 `, ZFSNamespace)
 }

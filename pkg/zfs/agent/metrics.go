@@ -17,6 +17,7 @@ func (a *Agent) MetricsHandler(arcPath string) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		arc, err := zexec.ReadARCStats(arcPath)
 		WriteMetrics(w, a.Node, a.Snapshot(), arc, err == nil)
+		a.writeProtectionMetrics(w)
 	})
 }
 
@@ -169,5 +170,37 @@ func WriteMetrics(w io.Writer, node string, snap Snapshot, arc zexec.ARCStats, a
 				m.g(k.name, k.help, float64(v), "node", node)
 			}
 		}
+	}
+}
+
+// writeProtectionMetrics renders snapshot policy and replication state.
+func (a *Agent) writeProtectionMetrics(w io.Writer) {
+	m := &mw{w: w, seen: map[string]bool{}}
+	b := func(v bool) float64 {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	for _, o := range a.policies.snapshot() {
+		l := []string{"node", a.Node, "namespace", o.Namespace, "policy", o.Name}
+		m.g("booty_zfs_snapshot_policy_success", "1 when the last policy run had no errors", b(o.OK), l...)
+		m.g("booty_zfs_snapshot_policy_failures_total", "Failed policy runs since agent start", float64(o.Failures), l...)
+		m.g("booty_zfs_snapshot_policy_created_total", "Snapshots created since agent start", float64(o.Created), l...)
+		m.g("booty_zfs_snapshot_policy_pruned_total", "Snapshots pruned since agent start", float64(o.Pruned), l...)
+		m.g("booty_zfs_snapshot_policy_datasets", "Datasets selected by the policy", float64(o.Datasets), l...)
+		if !o.LastRun.IsZero() {
+			m.g("booty_zfs_snapshot_policy_last_run_timestamp_seconds", "Unix time of the last policy run", float64(o.LastRun.Unix()), l...)
+		}
+	}
+	for _, o := range a.repl.snapshot() {
+		l := []string{"node", a.Node, "namespace", o.Namespace, "pipeline", o.Name}
+		m.g("booty_zfs_replication_lag_seconds", "Seconds since the last successful replication", o.LagSeconds, l...)
+		m.g("booty_zfs_replication_rpo_breached", "1 when lag exceeds the RPO target", b(o.RPOBreached), l...)
+		m.g("booty_zfs_replication_resume_token_present", "1 when an interrupted receive can be resumed", b(o.ResumeToken), l...)
+		m.g("booty_zfs_replication_last_transfer_bytes", "Bytes sent by the last successful run", float64(o.LastBytes), l...)
+		m.g("booty_zfs_replication_throughput_mbps", "Throughput of the last successful run", o.ThroughputMbps, l...)
+		m.g("booty_zfs_replication_failures_total", "Failed runs since agent start", float64(o.Failures), l...)
+		m.g("booty_zfs_replication_successes_total", "Successful runs since agent start", float64(o.Successes), l...)
 	}
 }
