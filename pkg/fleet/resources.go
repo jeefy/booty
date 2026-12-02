@@ -22,6 +22,7 @@ type Meta struct {
 	Labels            map[string]string `json:"labels,omitempty"`
 	Annotations       map[string]string `json:"annotations,omitempty"`
 	Owner             string            `json:"owner,omitempty"`
+	Generation        int64             `json:"generation,omitempty"`
 	CreationTimestamp *time.Time        `json:"creationTimestamp,omitempty"`
 	ResourceVersion   string            `json:"resourceVersion,omitempty"`
 }
@@ -135,20 +136,6 @@ func (s DeviceStatus) MarshalJSON() ([]byte, error) {
 	}
 	type plain DeviceStatus
 	return json.Marshal(plain(s))
-}
-
-// Fleet is a flightctl Fleet.
-type Fleet struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Metadata   Meta   `json:"metadata"`
-	Spec       struct {
-		Selector *struct {
-			MatchLabels map[string]string `json:"matchLabels,omitempty"`
-		} `json:"selector,omitempty"`
-		Template json.RawMessage `json:"template,omitempty"`
-	} `json:"spec"`
-	Status json.RawMessage `json:"status,omitempty"`
 }
 
 // Event is a flightctl Event.
@@ -313,26 +300,6 @@ func (c *Client) SetDeviceLabels(ctx context.Context, name string, labels map[st
 	patch := []map[string]any{{"op": "add", "path": "/metadata/labels", "value": labels}}
 	var d Device
 	return &d, c.Do(ctx, http.MethodPatch, p, "application/json-patch+json", patch, &d)
-}
-
-// ListFleets returns fleets sorted by name.
-func (c *Client) ListFleets(ctx context.Context) ([]Fleet, error) {
-	items, err := listAll[Fleet](ctx, c, "/api/v1/fleets", nil)
-	if err != nil {
-		return nil, err
-	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Metadata.Name < items[j].Metadata.Name })
-	return items, nil
-}
-
-// GetFleet returns one fleet.
-func (c *Client) GetFleet(ctx context.Context, name string) (*Fleet, error) {
-	p, err := one("fleets", name)
-	if err != nil {
-		return nil, err
-	}
-	var f Fleet
-	return &f, c.Get(ctx, p, &f)
 }
 
 // EventQuery filters ListEvents.

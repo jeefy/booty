@@ -107,11 +107,8 @@ func fleetRouteFor(method string, parts []string) fleetHandler {
 		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
 			fleetSetLabels(c, w, r, parts[1])
 		}
-	case n == 1 && parts[0] == "fleets" && get:
-		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-			f, err := c.ListFleets(r.Context())
-			fleetReply(w, map[string]any{"items": f}, err)
-		}
+	case n >= 1 && (parts[0] == "fleets" || parts[0] == "gitsources"):
+		return fleetsRoute(method, parts)
 	case n == 1 && parts[0] == "events" && get:
 		return fleetListEvents
 	case n == 1 && parts[0] == "stream" && get:

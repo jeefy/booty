@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +27,14 @@ import (
 // Server fakes flightctl. Fields may be edited under Mu.
 type Server struct {
 	*httptest.Server
-	Mu       sync.Mutex
-	ERs      map[string]*fleet.EnrollmentRequest
-	Devices  map[string]*fleet.Device
-	Fleets   map[string]*fleet.Fleet
+	Mu      sync.Mutex
+	ERs     map[string]*fleet.EnrollmentRequest
+	Devices map[string]*fleet.Device
+	Fleets  map[string]*fleet.Fleet
+	// TVs holds template versions per fleet, oldest first.
+	TVs      map[string][]fleet.TemplateVersion
+	RSs      map[string]*fleet.ResourceSync
+	Repos    map[string]*fleet.Repository
 	Events   []fleet.Event
 	CSRs     map[string]map[string]any
 	Requests []string // "METHOD path?query"
@@ -53,7 +58,8 @@ func (s *Server) Config() fleet.Config {
 func New() *Server {
 	s := &Server{
 		ERs: map[string]*fleet.EnrollmentRequest{}, Devices: map[string]*fleet.Device{},
-		Fleets: map[string]*fleet.Fleet{}, CSRs: map[string]map[string]any{}, Approvals: map[string]fleet.Approval{},
+		Fleets: map[string]*fleet.Fleet{}, TVs: map[string][]fleet.TemplateVersion{},
+		RSs: map[string]*fleet.ResourceSync{}, Repos: map[string]*fleet.Repository{}, CSRs: map[string]map[string]any{}, Approvals: map[string]fleet.Approval{},
 	}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	return s
@@ -88,16 +94,156 @@ func (s *Server) AddDevice(name string, labels map[string]string, summary string
 	s.Devices[name] = d
 }
 
-// AddFleet adds a fleet with a label selector.
+// AddFleet adds a fleet with a label selector and an empty template
+// (template version v1).
 func (s *Server) AddFleet(name string, match map[string]string) {
+	f := fleet.Fleet{APIVersion: "v1beta1", Kind: "Fleet"}
+	f.Metadata.Name = name
+	f.Spec.Selector = &fleet.LabelSelector{MatchLabels: match}
+	f.Spec.Template.Spec = map[string]any{}
+	s.PutFleet(f)
+}
+
+// PutFleet stores f as is (owner, annotations and status included) and
+// records a template version for its current template unless the
+// templateVersion annotation names one already stored.
+func (s *Server) PutFleet(f fleet.Fleet) {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	f := &fleet.Fleet{APIVersion: "v1beta1", Kind: "Fleet"}
-	f.Metadata.Name = name
-	f.Spec.Selector = &struct {
-		MatchLabels map[string]string `json:"matchLabels,omitempty"`
-	}{MatchLabels: match}
-	s.Fleets[name] = f
+	if f.Metadata.Generation == 0 {
+		f.Metadata.Generation = 1
+	}
+	if f.Metadata.ResourceVersion == "" {
+		f.Metadata.ResourceVersion = "1"
+	}
+	if f.Metadata.Annotations == nil {
+		f.Metadata.Annotations = map[string]string{}
+	}
+	if f.Status == nil {
+		f.Status = &fleet.FleetStatus{Conditions: []fleet.Condition{}}
+	}
+	cp := f
+	s.Fleets[f.Metadata.Name] = &cp
+	if tv := f.Metadata.Annotations[fleet.AnnotationTemplateVersion]; tv != "" && s.tv(f.Metadata.Name, tv) != nil {
+		return
+	}
+	s.newTV(&cp)
+}
+
+// SetDeviceOwner sets a device's owner and annotations.
+func (s *Server) SetDeviceOwner(name, owner string, annotations map[string]string) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	d := s.Devices[name]
+	d.Metadata.Owner, d.Metadata.Annotations = owner, annotations
+}
+
+func (s *Server) tv(fleetName, name string) *fleet.TemplateVersion {
+	for i, tv := range s.TVs[fleetName] {
+		if tv.Metadata.Name == name {
+			return &s.TVs[fleetName][i]
+		}
+	}
+	return nil
+}
+
+// newTV freezes f's template as version v<generation>, like flightctl's
+// fleet validation task, and points the templateVersion annotation at it.
+func (s *Server) newTV(f *fleet.Fleet) {
+	name := "v" + strconv.FormatInt(f.Metadata.Generation, 10)
+	b, _ := json.Marshal(f.Spec.Template.Spec)
+	st := map[string]any{}
+	_ = json.Unmarshal(b, &st)
+	st["conditions"] = []any{}
+	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(f.Metadata.Generation) * time.Minute)
+	tv := fleet.TemplateVersion{APIVersion: "v1beta1", Kind: "TemplateVersion", Status: st}
+	tv.Metadata.Name, tv.Metadata.CreationTimestamp, tv.Metadata.Owner = name, &created, "Fleet/"+f.Metadata.Name
+	tv.Spec.Fleet = f.Metadata.Name
+	s.TVs[f.Metadata.Name] = append(s.TVs[f.Metadata.Name], tv)
+	f.Metadata.Annotations[fleet.AnnotationTemplateVersion] = name
+}
+
+// AddResourceSync adds a resource sync and its git repository.
+func (s *Server) AddResourceSync(name, repo, url, path string, synced bool) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	r := &fleet.Repository{APIVersion: "v1beta1", Kind: "Repository"}
+	r.Metadata.Name, r.Spec.Type, r.Spec.URL = repo, "git", url
+	r.Status = &struct {
+		Conditions []fleet.Condition `json:"conditions"`
+	}{Conditions: []fleet.Condition{{Type: "Accessible", Status: "True"}}}
+	s.Repos[repo] = r
+	rs := &fleet.ResourceSync{APIVersion: "v1beta1", Kind: "ResourceSync"}
+	rs.Metadata.Name = name
+	rs.Spec.Repository, rs.Spec.TargetRevision, rs.Spec.Path = repo, "main", path
+	st := map[bool]string{true: "True", false: "False"}[synced]
+	rs.Status = &struct {
+		ObservedCommit     string            `json:"observedCommit,omitempty"`
+		ObservedGeneration int64             `json:"observedGeneration,omitempty"`
+		Conditions         []fleet.Condition `json:"conditions"`
+	}{ObservedCommit: "0123abc", Conditions: []fleet.Condition{{Type: "Synced", Status: st}}}
+	s.RSs[name] = rs
+}
+
+// ownerConflict is flightctl's ErrUpdatingResourceWithOwnerNotAllowed.
+const ownerConflict = "updating the resource is not allowed because it has an owner"
+
+func (s *Server) writeFleet(w http.ResponseWriter, r *http.Request, name string) {
+	var in fleet.Fleet
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		write(w, 400, map[string]any{"message": err.Error()})
+		return
+	}
+	if r.Method == http.MethodPost {
+		name = in.Metadata.Name
+		if _, ok := s.Fleets[name]; ok {
+			write(w, 409, map[string]any{"message": "object already exists"})
+			return
+		}
+		f := &fleet.Fleet{APIVersion: "v1beta1", Kind: "Fleet", Spec: in.Spec}
+		f.Metadata = fleet.Meta{Name: name, Labels: in.Metadata.Labels, Generation: 1, ResourceVersion: "1", Annotations: map[string]string{}}
+		f.Status = &fleet.FleetStatus{Conditions: []fleet.Condition{}}
+		s.Fleets[name] = f
+		s.newTV(f)
+		write(w, 201, f)
+		return
+	}
+	if in.Metadata.Name != name {
+		write(w, 400, map[string]any{"message": "resource name specified in metadata does not match name in path"})
+		return
+	}
+	cur, ok := s.Fleets[name]
+	if !ok {
+		write(w, 404, map[string]any{"message": "not found"})
+		return
+	}
+	if in.Metadata.ResourceVersion != "" && in.Metadata.ResourceVersion != cur.Metadata.ResourceVersion {
+		write(w, 409, map[string]any{"message": "the object has been modified"})
+		return
+	}
+	same := func(a, b any) bool {
+		x, _ := json.Marshal(a)
+		y, _ := json.Marshal(b)
+		return string(x) == string(y)
+	}
+	if cur.Metadata.Owner != "" && (!same(cur.Spec, in.Spec) || !same(cur.Metadata.Labels, in.Metadata.Labels)) {
+		write(w, 409, map[string]any{"message": ownerConflict})
+		return
+	}
+	tmplChanged := !same(cur.Spec.Template, in.Spec.Template)
+	if !same(cur.Spec, in.Spec) {
+		cur.Metadata.Generation++
+	}
+	cur.Spec = in.Spec
+	if in.Metadata.Labels != nil {
+		cur.Metadata.Labels = in.Metadata.Labels
+	}
+	rv, _ := strconv.Atoi(cur.Metadata.ResourceVersion)
+	cur.Metadata.ResourceVersion = strconv.Itoa(rv + 1)
+	if tmplChanged {
+		s.newTV(cur)
+	}
+	write(w, 200, cur)
 }
 
 func write(w http.ResponseWriter, code int, v any) {
@@ -169,6 +315,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case parts[0] == "devices" && len(parts) == 1 && get:
 		out := []fleet.Device{}
 		for _, d := range items(s.Devices) {
+			if fs := r.URL.Query().Get("fieldSelector"); strings.Contains(fs, "metadata.owner=") {
+				_, owner, _ := strings.Cut(fs, "metadata.owner=")
+				owner, _, _ = strings.Cut(owner, ",")
+				if d.Metadata.Owner != owner {
+					continue
+				}
+			}
 			if sel := r.URL.Query().Get("labelSelector"); sel != "" {
 				k, v, _ := strings.Cut(sel, "=")
 				if d.Metadata.Labels[k] != v {
@@ -213,6 +366,37 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		notFound(w)
+	case parts[0] == "fleets" && len(parts) == 1 && r.Method == http.MethodPost:
+		s.writeFleet(w, r, "")
+	case parts[0] == "fleets" && len(parts) == 2 && r.Method == http.MethodPut:
+		s.writeFleet(w, r, parts[1])
+	case parts[0] == "fleets" && len(parts) == 2 && r.Method == http.MethodDelete:
+		f, ok := s.Fleets[parts[1]]
+		if ok && f.Metadata.Owner != "" {
+			write(w, 409, map[string]any{"message": "deleting the resource is not allowed because it has an owner"})
+			return
+		}
+		delete(s.Fleets, parts[1])
+		delete(s.TVs, parts[1])
+		write(w, 200, map[string]any{"status": "Success"})
+	case parts[0] == "fleets" && len(parts) == 3 && parts[2] == "templateversions" && get:
+		write(w, 200, map[string]any{"items": append([]fleet.TemplateVersion{}, s.TVs[parts[1]]...), "metadata": map[string]any{}})
+	case parts[0] == "fleets" && len(parts) == 4 && parts[2] == "templateversions" && get:
+		if tv := s.tv(parts[1], parts[3]); tv != nil {
+			write(w, 200, tv)
+			return
+		}
+		notFound(w)
+	case parts[0] == "resourcesyncs" && len(parts) == 1 && get:
+		write(w, 200, map[string]any{"items": items(s.RSs), "metadata": map[string]any{}})
+	case parts[0] == "resourcesyncs" && len(parts) == 2 && get:
+		if rs, ok := s.RSs[parts[1]]; ok {
+			write(w, 200, rs)
+			return
+		}
+		notFound(w)
+	case parts[0] == "repositories" && len(parts) == 1 && get:
+		write(w, 200, map[string]any{"items": items(s.Repos), "metadata": map[string]any{}})
 	case parts[0] == "events" && get:
 		out := []fleet.Event{}
 		sel := r.URL.Query().Get("fieldSelector")
