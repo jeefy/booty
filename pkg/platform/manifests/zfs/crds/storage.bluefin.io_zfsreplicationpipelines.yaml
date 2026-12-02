@@ -26,6 +26,12 @@ spec:
     - jsonPath: .status.state
       name: State
       type: string
+    - jsonPath: .status.lagSeconds
+      name: Lag
+      type: integer
+    - jsonPath: .status.rpoBreached
+      name: RPO Breached
+      type: boolean
     name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -69,7 +75,8 @@ spec:
                 minimum: 0
                 type: integer
               schedule:
-                description: Schedule is a cron expression.
+                description: Schedule is a five-field cron expression (default every
+                  15 minutes).
                 type: string
               source:
                 description: ReplicationEndpoint is one side of a replication.
@@ -82,12 +89,43 @@ spec:
                     minLength: 1
                     type: string
                   nodeName:
-                    minLength: 1
+                    description: |-
+                      NodeName is the node running booty-zfs-agent (required for the
+                      source; for the target it resolves the ssh host to the node's
+                      InternalIP when ssh.host is empty).
                     type: string
+                  ssh:
+                    description: SSH reaches the target (ignored on the source).
+                    properties:
+                      host:
+                        description: Host name or address; default the target node's
+                          InternalIP.
+                        type: string
+                      port:
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      secretName:
+                        description: |-
+                          SecretName is a Secret in the agent namespace with keys
+                          `ssh-privatekey` and `known_hosts`. Host keys are pinned: the
+                          connection fails unless known_hosts matches.
+                        minLength: 1
+                        type: string
+                      user:
+                        description: User to log in as (default root); it needs `zfs
+                          receive` rights.
+                        type: string
+                    required:
+                    - secretName
+                    type: object
                 required:
                 - dataset
-                - nodeName
                 type: object
+              suspend:
+                description: Suspend pauses replication (state Paused).
+                type: boolean
               target:
                 description: ReplicationEndpoint is one side of a replication.
                 properties:
@@ -99,11 +137,39 @@ spec:
                     minLength: 1
                     type: string
                   nodeName:
-                    minLength: 1
+                    description: |-
+                      NodeName is the node running booty-zfs-agent (required for the
+                      source; for the target it resolves the ssh host to the node's
+                      InternalIP when ssh.host is empty).
                     type: string
+                  ssh:
+                    description: SSH reaches the target (ignored on the source).
+                    properties:
+                      host:
+                        description: Host name or address; default the target node's
+                          InternalIP.
+                        type: string
+                      port:
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      secretName:
+                        description: |-
+                          SecretName is a Secret in the agent namespace with keys
+                          `ssh-privatekey` and `known_hosts`. Host keys are pinned: the
+                          connection fails unless known_hosts matches.
+                        minLength: 1
+                        type: string
+                      user:
+                        description: User to log in as (default root); it needs `zfs
+                          receive` rights.
+                        type: string
+                    required:
+                    - secretName
+                    type: object
                 required:
                 - dataset
-                - nodeName
                 type: object
               transport:
                 default: ssh
@@ -117,6 +183,11 @@ spec:
             - source
             - target
             type: object
+            x-kubernetes-validations:
+            - message: source.nodeName is required
+              rule: self.source.nodeName != ''
+            - message: target.ssh is required
+              rule: has(self.target.ssh)
           status:
             description: ZFSReplicationPipelineStatus is observed replication state.
             properties:
@@ -179,12 +250,19 @@ spec:
               lagSeconds:
                 format: int64
                 type: integer
+              lastSnapshot:
+                description: LastSnapshot is the newest snapshot present on both sides.
+                type: string
               lastSyncTime:
                 format: date-time
                 type: string
               lastTransferBytes:
                 format: int64
                 type: integer
+              nextRunTime:
+                description: NextRunTime is when the schedule fires next.
+                format: date-time
+                type: string
               resumeTokenPresent:
                 type: boolean
               rpoBreached:

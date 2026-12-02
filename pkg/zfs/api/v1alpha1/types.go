@@ -447,14 +447,27 @@ type Retention struct {
 	Yearly int32 `json:"yearly,omitempty"`
 }
 
-// CSIQuiesce runs hooks around snapshots of CSI-backed datasets.
+// CSIQuiesce runs hooks around snapshots of CSI-backed datasets. For each
+// dataset whose last path component is the volume handle of a CSI
+// PersistentVolume, the hooks run (`sh -c`) in every running pod that
+// mounts the bound claim, through the Kubernetes exec API.
 type CSIQuiesce struct {
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
+	// PreHook runs before the snapshot (e.g. `fsfreeze`-free app flush).
 	// +optional
 	PreHook string `json:"preHook,omitempty"`
+	// PostHook runs after the snapshot, also when the snapshot failed.
 	// +optional
 	PostHook string `json:"postHook,omitempty"`
+	// Container to exec in; default the pod's first container.
+	// +optional
+	Container string `json:"container,omitempty"`
+	// TimeoutSeconds bounds each hook (default 30).
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=600
+	// +optional
+	TimeoutSeconds int32 `json:"timeoutSeconds,omitempty"`
 }
 
 // ZFSSnapshotPolicySpec is a declarative snapshot schedule and retention.
@@ -465,8 +478,19 @@ type ZFSSnapshotPolicySpec struct {
 	Retention Retention `json:"retention"`
 	// +optional
 	CSIQuiesce *CSIQuiesce `json:"csiQuiesce,omitempty"`
+	// UseBookmarks creates a bookmark next to every snapshot, so pruned
+	// snapshots can still be incremental send sources.
 	// +optional
 	UseBookmarks bool `json:"useBookmarks,omitempty"`
+	// FrequentPeriodMinutes is the period of the frequent bucket
+	// (default 15).
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=59
+	// +optional
+	FrequentPeriodMinutes int32 `json:"frequentPeriodMinutes,omitempty"`
+	// Suspend stops creating and pruning snapshots.
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
 }
 
 // ZFSSnapshotPolicyStatus is observed policy state.
@@ -479,6 +503,12 @@ type ZFSSnapshotPolicyStatus struct {
 	SnapshotsPruned int64 `json:"snapshotsPruned,omitempty"`
 	// +optional
 	NextRunTime *metav1.Time `json:"nextRunTime,omitempty"`
+	// LastSnapshot is the newest snapshot name the policy created.
+	// +optional
+	LastSnapshot string `json:"lastSnapshot,omitempty"`
+	// Datasets is how many datasets the selector matched on the last run.
+	// +optional
+	Datasets int32 `json:"datasets,omitempty"`
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
@@ -515,10 +545,35 @@ type ReplicationEndpoint struct {
 	// Cluster is informational; only the local cluster is supported.
 	// +optional
 	Cluster string `json:"cluster,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	NodeName string `json:"nodeName"`
+	// NodeName is the node running booty-zfs-agent (required for the
+	// source; for the target it resolves the ssh host to the node's
+	// InternalIP when ssh.host is empty).
+	// +optional
+	NodeName string `json:"nodeName,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	Dataset string `json:"dataset"`
+	// SSH reaches the target (ignored on the source).
+	// +optional
+	SSH *SSHEndpoint `json:"ssh,omitempty"`
+}
+
+// SSHEndpoint is how the source agent reaches the receiving host.
+type SSHEndpoint struct {
+	// Host name or address; default the target node's InternalIP.
+	// +optional
+	Host string `json:"host,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port int32 `json:"port,omitempty"`
+	// User to log in as (default root); it needs `zfs receive` rights.
+	// +optional
+	User string `json:"user,omitempty"`
+	// SecretName is a Secret in the agent namespace with keys
+	// `ssh-privatekey` and `known_hosts`. Host keys are pinned: the
+	// connection fails unless known_hosts matches.
+	// +kubebuilder:validation:MinLength=1
+	SecretName string `json:"secretName"`
 }
 
 // Transport is the replication transport. The KubeStellar tunnel transport
@@ -527,10 +582,12 @@ type ReplicationEndpoint struct {
 type Transport string
 
 // ZFSReplicationPipelineSpec is a zfs send/recv pipeline.
+// +kubebuilder:validation:XValidation:rule="self.source.nodeName != ''",message="source.nodeName is required"
+// +kubebuilder:validation:XValidation:rule="has(self.target.ssh)",message="target.ssh is required"
 type ZFSReplicationPipelineSpec struct {
 	Source ReplicationEndpoint `json:"source"`
 	Target ReplicationEndpoint `json:"target"`
-	// Schedule is a cron expression.
+	// Schedule is a five-field cron expression (default every 15 minutes).
 	// +optional
 	Schedule string `json:"schedule,omitempty"`
 	// +kubebuilder:default=ssh
@@ -551,6 +608,9 @@ type ZFSReplicationPipelineSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	RPOTargetSeconds int64 `json:"rpoTargetSeconds,omitempty"`
+	// Suspend pauses replication (state Paused).
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
 }
 
 // ZFSReplicationPipelineStatus is observed replication state.
@@ -570,6 +630,12 @@ type ZFSReplicationPipelineStatus struct {
 	ResumeTokenPresent bool `json:"resumeTokenPresent,omitempty"`
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
+	// LastSnapshot is the newest snapshot present on both sides.
+	// +optional
+	LastSnapshot string `json:"lastSnapshot,omitempty"`
+	// NextRunTime is when the schedule fires next.
+	// +optional
+	NextRunTime *metav1.Time `json:"nextRunTime,omitempty"`
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
@@ -580,6 +646,8 @@ type ZFSReplicationPipelineStatus struct {
 // +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.source.dataset`
 // +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.target.dataset`
 // +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Lag",type=integer,JSONPath=`.status.lagSeconds`
+// +kubebuilder:printcolumn:name="RPO Breached",type=boolean,JSONPath=`.status.rpoBreached`
 
 // ZFSReplicationPipeline replicates a dataset to another node.
 type ZFSReplicationPipeline struct {

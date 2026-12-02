@@ -50,16 +50,40 @@ spec:
               and retention.
             properties:
               csiQuiesce:
-                description: CSIQuiesce runs hooks around snapshots of CSI-backed
-                  datasets.
+                description: |-
+                  CSIQuiesce runs hooks around snapshots of CSI-backed datasets. For each
+                  dataset whose last path component is the volume handle of a CSI
+                  PersistentVolume, the hooks run (`sh -c`) in every running pod that
+                  mounts the bound claim, through the Kubernetes exec API.
                 properties:
+                  container:
+                    description: Container to exec in; default the pod's first container.
+                    type: string
                   enabled:
                     type: boolean
                   postHook:
+                    description: PostHook runs after the snapshot, also when the snapshot
+                      failed.
                     type: string
                   preHook:
+                    description: PreHook runs before the snapshot (e.g. `fsfreeze`-free
+                      app flush).
                     type: string
+                  timeoutSeconds:
+                    description: TimeoutSeconds bounds each hook (default 30).
+                    format: int32
+                    maximum: 600
+                    minimum: 1
+                    type: integer
                 type: object
+              frequentPeriodMinutes:
+                description: |-
+                  FrequentPeriodMinutes is the period of the frequent bucket
+                  (default 15).
+                format: int32
+                maximum: 59
+                minimum: 1
+                type: integer
               recursive:
                 type: boolean
               retention:
@@ -90,6 +114,9 @@ spec:
                     minimum: 0
                     type: integer
                 type: object
+              suspend:
+                description: Suspend stops creating and pruning snapshots.
+                type: boolean
               targetSelector:
                 description: TargetSelector selects datasets on a node.
                 properties:
@@ -111,6 +138,9 @@ spec:
                 - nodeName
                 type: object
               useBookmarks:
+                description: |-
+                  UseBookmarks creates a bookmark next to every snapshot, so pruned
+                  snapshots can still be incremental send sources.
                 type: boolean
             required:
             - retention
@@ -175,8 +205,16 @@ spec:
                   - type
                   type: object
                 type: array
+              datasets:
+                description: Datasets is how many datasets the selector matched on
+                  the last run.
+                format: int32
+                type: integer
               lastRunTime:
                 format: date-time
+                type: string
+              lastSnapshot:
+                description: LastSnapshot is the newest snapshot name the policy created.
                 type: string
               nextRunTime:
                 format: date-time
