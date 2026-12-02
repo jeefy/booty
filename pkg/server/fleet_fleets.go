@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/imagecheck"
 	"github.com/jeefy/booty/pkg/zfs/service"
 )
 
@@ -32,6 +34,8 @@ type fleetWriteResult struct {
 	Fleet *fleet.Fleet `json:"fleet,omitempty"`
 	// GitOps is set in patch mode.
 	GitOps *fleetGitOps `json:"gitops,omitempty"`
+	// ImageCheck is the check of a changed OS image (also in patch mode).
+	ImageCheck *imagecheck.Report `json:"imageCheck,omitempty"`
 }
 
 // fleetGitOps tells the user where to commit a change.
@@ -79,8 +83,8 @@ func fleetsRoute(method string, parts []string) fleetHandler {
 	case n == 2 && method == http.MethodGet:
 		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) { fleetGet(c, w, r, parts[1]) }
 	case n == 2 && method == http.MethodPut:
-		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-			fleetReplace(c, w, r, parts[1])
+		return func(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+			fleetReplace(s, c, w, r, parts[1])
 		}
 	case n == 2 && method == http.MethodDelete:
 		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
@@ -152,31 +156,34 @@ func fleetGet(c *fleet.Client, w http.ResponseWriter, r *http.Request, name stri
 // fleetBody is the body of POST /fleets and PUT /fleets/<name>.
 type fleetBody struct {
 	Fleet json.RawMessage `json:"fleet"`
+	// ImageCheckOverride (the new OS image, typed) rolls out an image
+	// the image check blocked; audited.
+	ImageCheckOverride string `json:"imageCheckOverride,omitempty"`
 }
 
-func readFleetBody(w http.ResponseWriter, r *http.Request) (fleet.Fleet, error) {
+func readFleetBody(w http.ResponseWriter, r *http.Request) (fleet.Fleet, string, error) {
 	var b fleetBody
 	var f fleet.Fleet
 	if err := decodeStrict(http.MaxBytesReader(w, r.Body, 1<<20), &b); err != nil {
-		return f, err
+		return f, "", err
 	}
 	if len(b.Fleet) == 0 {
-		return f, errors.New("fleet is required")
+		return f, "", errors.New("fleet is required")
 	}
 	// The fleet document itself is decoded leniently: a fleet fetched
 	// from GET (status, annotations, owner) can be sent back edited.
 	if err := json.Unmarshal(b.Fleet, &f); err != nil {
-		return f, err
+		return f, "", err
 	}
-	return f, nil
+	return f, strings.TrimSpace(b.ImageCheckOverride), nil
 }
 
 func fleetBadRequest(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusBadRequest, err.Error())
 }
 
-func fleetCreate(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-	f, err := readFleetBody(w, r)
+func fleetCreate(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+	f, override, err := readFleetBody(w, r)
 	if err == nil {
 		err = fleet.ValidateFleet(f)
 	}
@@ -187,16 +194,21 @@ func fleetCreate(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Requ
 		fleetBadRequest(w, err)
 		return
 	}
+	g := s.gateImage(r, nil, f, override)
+	if g.stop != 0 {
+		writeJSON(w, g.stop, map[string]any{"error": g.message, "imageCheck": g.report})
+		return
+	}
 	out, err := c.CreateFleet(r.Context(), f)
 	if err != nil {
 		fleetError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, fleetWriteResult{Mode: fleetModeApplied, Fleet: out})
+	writeJSON(w, http.StatusCreated, fleetWriteResult{Mode: fleetModeApplied, Fleet: out, ImageCheck: g.report})
 }
 
-func fleetReplace(c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
-	f, err := readFleetBody(w, r)
+func fleetReplace(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
+	f, override, err := readFleetBody(w, r)
 	if err == nil && f.Metadata.Name != name {
 		err = fmt.Errorf("metadata.name %q does not match %q", f.Metadata.Name, name)
 	}
@@ -209,11 +221,27 @@ func fleetReplace(c *fleet.Client, w http.ResponseWriter, r *http.Request, name 
 		fleetError(w, err)
 		return
 	}
-	writeFleet(r.Context(), c, w, *cur, f)
+	writeFleetGated(s, r, c, w, *cur, f, override)
+}
+
+// writeFleetGated runs the image gate, then writeFleet. GitOps fleets
+// are never blocked (Booty does not write them): the report rides along
+// with the patch.
+func writeFleetGated(s *Server, r *http.Request, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet, override string) {
+	g := s.gateImage(r, &cur, desired, override)
+	if g.stop != 0 && cur.ManagedBy() == "" {
+		writeJSON(w, g.stop, map[string]any{"error": g.message, "imageCheck": g.report})
+		return
+	}
+	writeFleetReport(r.Context(), c, w, cur, desired, g.report)
 }
 
 // writeFleet replaces cur with desired, or returns the GitOps patch.
 func writeFleet(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet) {
+	writeFleetReport(ctx, c, w, cur, desired, nil)
+}
+
+func writeFleetReport(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet, rep *imagecheck.Report) {
 	if err := fleet.ValidateFleet(desired); err != nil {
 		fleetBadRequest(w, err)
 		return
@@ -227,7 +255,7 @@ func writeFleet(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur
 		g.Patch = service.YAML(service.MergePatch(fleet.Manifest(cur), fleet.Manifest(desired)))
 		g.Manifest = service.YAML(fleet.Manifest(desired))
 		g.Message = fmt.Sprintf("fleet %s is synced from Git by ResourceSync %s; commit this change there (Booty did not apply it)", cur.Metadata.Name, rs)
-		writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModePatch, GitOps: g})
+		writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModePatch, GitOps: g, ImageCheck: rep})
 		return
 	}
 	out, err := c.ReplaceFleet(ctx, desired)
@@ -235,7 +263,7 @@ func writeFleet(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur
 		fleetError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModeApplied, Fleet: out})
+	writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModeApplied, Fleet: out, ImageCheck: rep})
 }
 
 // fleetGitOpsFor locates the ResourceSync's repository (best effort).

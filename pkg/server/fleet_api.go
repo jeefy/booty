@@ -62,6 +62,14 @@ func (s *Server) handleFleetAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleFleetStatus(w, r)
 		return
 	}
+	if rest == "imagechecks" {
+		s.handleImageChecks(w, r)
+		return
+	}
+	if len(parts) == 3 && parts[0] == "devices" && parts[2] == "health" && r.Method == http.MethodGet {
+		s.handleDeviceHealth(w, r, parts[1])
+		return
+	}
 	if len(parts) == 3 && parts[0] == "devices" && parts[2] == "console" {
 		s.handleFleetConsole(w, r, parts[1])
 		return

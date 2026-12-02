@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/imagecheck"
 	"github.com/jeefy/booty/pkg/zfs/service"
 	"io"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -145,7 +147,9 @@ type Server struct {
 	// bootstrapRunning single-flights POST /platform/bootstrap.
 	bootstrapRunning atomic.Bool
 	// amDo overrides the Alertmanager transport (tests only).
-	amDo            amDoer
+	amDo amDoer
+	// promDo overrides the Prometheus transport (tests only).
+	promDo          promDoer
 	pilot           *autopilot.Autopilot
 	powerTracker    *power.Tracker
 	clusterManager  *cluster.Manager
@@ -161,10 +165,15 @@ type Server struct {
 	// consoleIdle/consoleMax override the console timeouts (tests).
 	consoleIdle, consoleMax time.Duration
 	fleetCache              fleetClientCache
-	bundles                 bundleStore
-	auth                    *auth.Authenticator
-	nowFunc                 func() time.Time
-	handler                 http.Handler
+	// imageChecks runs Trivy/Cosign checks for fleet rollouts (lazy).
+	imageChecks     *imagecheck.Service
+	imageChecksOnce sync.Once
+	// imageCheckPolicy overrides the platform's policy (tests only).
+	imageCheckPolicyOverride *imagecheck.Policy
+	bundles                  bundleStore
+	auth                     *auth.Authenticator
+	nowFunc                  func() time.Time
+	handler                  http.Handler
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
