@@ -177,4 +177,36 @@ describe('ZFSView', () => {
       urls.some((u) => u.startsWith('/api/zfs/snapshots/browse') && u.includes('path=%2Fetc'))
     ).toBe(true)
   })
+
+  it('labels analytics samples with the agent label names', async () => {
+    mockFetch((url) => {
+      if (url === '/api/zfs/pools') {
+        return jsonResponse({ items: [{ metadata: { name: 'tank' }, spec: { nodeName: 'n1' } }] })
+      }
+      if (url.startsWith('/api/zfs/metrics')) {
+        return jsonResponse({
+          samples: [
+            {
+              name: 'booty_zfs_disk_temperature_celsius',
+              labels: { node: 'n1', device: 'ata-X', bus: 'sata', pool: 'tank' },
+              value: 35
+            },
+            {
+              name: 'booty_zfs_replication_lag_seconds',
+              labels: { node: 'n1', namespace: 'default', pipeline: 'offsite' },
+              value: 12.4
+            }
+          ]
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+    const w = mount(ZFSView)
+    await flushPromises()
+    await w.find('[data-test="tab-analytics"]').trigger('click')
+    await w.find('[data-test="metrics-load"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('ata-X: 35°C')
+    expect(w.text()).toContain('default/offsite: 12s')
+  })
 })

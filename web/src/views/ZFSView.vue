@@ -29,7 +29,9 @@ import {
   ZFS_DIFF_CHANGES,
   ZFS_DIFF_TYPES,
   joinSnapshotPath,
-  parentSnapshotPath
+  parentSnapshotPath,
+  sampleDevice,
+  samplePipeline
 } from '@/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -764,7 +766,7 @@ const arcHitRatio = computed(() => {
               <div class="card-body">
                 <h3 class="h6">Disk temperatures</h3>
                 <div v-for="t in analytics.temps" :key="JSON.stringify(t.labels)">
-                  {{ t.labels?.device ?? t.labels?.disk }}: {{ t.value }}°C
+                  {{ sampleDevice(t) }}: {{ t.value }}°C
                 </div>
               </div>
             </div>
@@ -774,7 +776,7 @@ const arcHitRatio = computed(() => {
               <div class="card-body">
                 <h3 class="h6">Replication lag</h3>
                 <div v-for="l in analytics.lag" :key="JSON.stringify(l.labels)">
-                  {{ l.labels?.pipeline }}: {{ Math.round(l.value) }}s
+                  {{ samplePipeline(l) }}: {{ Math.round(l.value) }}s
                 </div>
               </div>
             </div>

@@ -177,3 +177,15 @@ export function parentSnapshotPath(dir: string): string {
   parts.pop()
   return '/' + parts.join('/')
 }
+
+/** Display label of a metric sample's disk (agent label `device`). */
+export function sampleDevice(s: ZFSSample): string {
+  return s.labels?.device ?? ''
+}
+
+/** Display label of a replication sample: `namespace/pipeline`. */
+export function samplePipeline(s: ZFSSample): string {
+  const ns = s.labels?.namespace
+  const p = s.labels?.pipeline ?? ''
+  return ns ? `${ns}/${p}` : p
+}
