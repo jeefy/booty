@@ -13,13 +13,14 @@ import (
 func newFleetCmd(opts *cliOptions) *cobra.Command {
 	fleet := &cobra.Command{
 		Use:   "fleet",
-		Short: "Promote solo -> fleet and manage fleet node enrollment",
+		Short: "Promote solo -> fleet, enroll cluster nodes, and manage Flight Control devices",
 	}
 	fleet.AddCommand(
 		newFleetPromoteCmd(opts),
 		newFleetTokenCmd(opts),
 		newFleetTaintCPCmd(opts),
 	)
+	addFlightctlCmds(fleet, opts)
 	return fleet
 }
 
