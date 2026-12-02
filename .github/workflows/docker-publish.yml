@@ -93,6 +93,9 @@ jobs:
           go vet . ./cmd/... ./pkg/...
           go vet -tags=e2e ./e2e
 
+      - name: Generated ZFS API and CRDs are up to date
+        run: make generate-check
+
       - name: Go test
         run: go test . ./cmd/... ./pkg/... -race -timeout=5m
 
@@ -109,6 +112,41 @@ jobs:
         with:
           version: v2.15.0
           args: --build-tags=e2e ./e2e
+
+  zfs-integration:
+    # Runs the pkg/zfs/exec parsers against live output from file-backed
+    # pools. `-j` JSON output needs OpenZFS >= 2.3; Ubuntu 24.04 ships 2.2,
+    # so this job uses the 26.04 runner image.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install OpenZFS
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zfsutils-linux
+          sudo modprobe zfs
+          zfs version
+          # Fail loudly rather than skip if the runner image regresses below 2.3.
+          v=$(zfs version | head -1 | sed -E 's/^zfs-([0-9]+)\.([0-9]+).*/\1 \2/')
+          set -- $v
+          [ "$1" -gt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -ge 3 ]; } || { echo "OpenZFS >= 2.3 required for -j"; exit 1; }
+
+      - name: ZFS integration test
+        run: |
+          go test -tags=zfsintegration -c -o zfs-exec.test ./pkg/zfs/exec
+          sudo ./zfs-exec.test -test.v -test.run Integration -test.count=1
 
   build:
     needs: test
