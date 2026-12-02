@@ -33,6 +33,7 @@ import {
 import { powerSummaryText, summarizePower } from '@/utils/power'
 import { formatAbsolute, formatRelative } from '@/utils/time'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import FleetCard from '@/components/FleetCard.vue'
 import LoadingState from '@/components/LoadingState.vue'
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -1530,6 +1531,7 @@ onUnmounted(() => {
         </div>
       </div>
     </template>
+    <FleetCard />
   </div>
 </template>
 

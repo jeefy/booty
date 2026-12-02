@@ -350,7 +350,7 @@ describe('HomeView', () => {
     const { wrapper, spy } = mountHome()
     await flushPromises()
     const initialCalls = spy.mock.calls.length
-    expect(initialCalls).toBe(5)
+    expect(initialCalls).toBe(6) // 5 polled + FleetCard once
 
     await vi.advanceTimersByTimeAsync(30_000)
     expect(spy.mock.calls.length).toBe(initialCalls + 5)
