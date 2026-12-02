@@ -8,6 +8,7 @@ import (
 	"github.com/jeefy/booty/pkg/cluster"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/profile"
 	"github.com/jeefy/booty/pkg/versions"
 	"github.com/spf13/viper"
@@ -64,6 +65,7 @@ func (s *Server) addBluefinKubeadmWorker(ctx context.Context, cfg *ign36.Config,
 		ContainerdDisk: containerdDisk,
 		StateDisk:      host.StateDisk,
 		InstallDisk:    host.InstallDisk,
+		NodeLabels:     bluefinNodeLabels(s.bluefinExtensions(host)),
 	})
 	for _, f := range worker.Files {
 		cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile(f.Path, f.Contents, f.Mode))
@@ -81,4 +83,15 @@ func (s *Server) addBluefinKubeadmWorker(ctx context.Context, cfg *ign36.Config,
 		}
 		cfg.Systemd.Units = append(cfg.Systemd.Units, unit)
 	}
+}
+
+// bluefinNodeLabels are the kubelet labels a Bluefin host gets from its
+// extensions: booty.dev/zfs=true schedules booty-zfs-agent on zfs hosts.
+func bluefinNodeLabels(exts []string) []string {
+	for _, e := range exts {
+		if e == hardware.ExtensionZFS {
+			return []string{platform.ZFSNodeLabel + "=true"}
+		}
+	}
+	return nil
 }

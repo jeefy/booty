@@ -242,3 +242,12 @@ func TestBluefinKubeadmWorkerClusterWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestBluefinNodeLabels(t *testing.T) {
+	if got := bluefinNodeLabels([]string{"k0s", "zfs"}); len(got) != 1 || got[0] != "booty.dev/zfs=true" {
+		t.Errorf("got %v", got)
+	}
+	if got := bluefinNodeLabels([]string{"k0s"}); got != nil {
+		t.Errorf("got %v", got)
+	}
+}
