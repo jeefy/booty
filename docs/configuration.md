@@ -67,6 +67,8 @@ Flags:
       --flatcarArchitecture string         Architecture to use for the Flatcar downloads (default "amd64")
       --flatcarChannel string              Flatcar channel to look for updates, or 'none' to neither track nor download Flatcar (its hosts are refused) (default "stable")
       --flatcarVersion string              Pin a specific Flatcar version (e.g. 3815.2.0). When empty, tracks the latest version on the configured channel
+      --fleetConsoleIdleTimeout duration   Close a fleet device console after this long without input or output (default 15m0s)
+      --fleetConsoleMaxDuration duration   Close a fleet device console after this long regardless of activity (default 2h0m0s)
       --githubAPIURL string                GitHub REST API base URL (GitHub Enterprise: https://host/api/v3) (default "https://api.github.com")
       --githubDownloadURL string           Base URL GitHub release assets are downloaded from (default "https://github.com")
       --githubToken string                 GitHub token sent as a bearer token to the releases API (raises the unauthenticated 60 requests/hour limit; no scopes needed) and, with --autopilotIssues, used to file autopilot reports as issues (needs issues:write on that repository)

@@ -116,6 +116,10 @@ Booty does not build images.
 | GET | `/api/fleet/devices?labelSelector=&status=&updated=&fleet=` | viewer |
 | GET | `/api/fleet/devices/<name>` | viewer |
 | PUT | `/api/fleet/devices/<name>/labels` `{labels}` | operator |
+| POST | `/api/fleet/devices/<name>/resume` (clear a conflict pause) | operator |
+| POST | `/api/fleet/devices/<name>/decommission` `{target: Unenroll\|FactoryReset, confirm: <name>}` | operator |
+| GET | `/api/fleet/devices/<name>/rendered` (rendered spec, drift from the fleet template) | viewer |
+| GET | `/api/fleet/devices/<name>/console?reason=&tty=&cols=&rows=&term=` (WebSocket) | operator |
 | GET | `/api/fleet/fleets` (adds `managedBy`, `osImage`) | viewer |
 | POST | `/api/fleet/fleets` `{fleet}` | operator |
 | GET | `/api/fleet/fleets/<name>` (`{fleet, managedBy, rollout}`) | viewer |
@@ -133,6 +137,41 @@ Booty does not build images.
 
 Deciding a request that is no longer pending returns 409. Mutations are
 written to the audit log with the logged-in user.
+
+## Device actions
+
+- **Resume** clears flightctl's conflict pause on one device.
+- **Decommission** is irreversible: the body must repeat the device name in
+  `confirm` (412 otherwise). `target` is `Unenroll` (default) or
+  `FactoryReset`, flightctl's two decommission targets.
+- **Rendered** compares the device's rendered spec with the template
+  version it was rendered from (`base: templateVersion`), else the fleet's
+  current template, else the device spec. `outdated` means the fleet has a
+  newer template version; `parameterized` diff entries come from `{{ }}`
+  placeholders and are expected.
+
+CLI: `bootyctl fleet devices resume|rendered <name>`,
+`bootyctl fleet devices decommission <name> --confirm <name> [--target FactoryReset]`.
+
+### Remote console
+
+`bootyctl fleet console <device> --reason "why"` (or the Console button on
+the device) opens a shell through flightctl's console
+(`v5.channel.k8s.io`). Booty relays it with its service identity, so users
+never get flightctl credentials. Rules:
+
+- operator role; the reason is mandatory (≤ 200 characters);
+- the token travels in the `Authorization` header (CLI) or the session
+  cookie plus a `booty.csrf.<token>` subprotocol (web UI), never in the URL;
+  cross-origin upgrades are refused;
+- closed after `--fleetConsoleIdleTimeout` (15m) without traffic (close code
+  4000) or after `--fleetConsoleMaxDuration` (2h, code 4001);
+- audited: `console.start` and `console.stop` entries with user, reason,
+  session id, duration, stdin/stdout bytes and why it ended. Keystrokes and
+  output are not recorded.
+
+`~.` at the start of a line disconnects the CLI; the remote exit code is
+bootyctl's exit code.
 
 ## Fleets and rollouts
 

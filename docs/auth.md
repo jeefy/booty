@@ -28,7 +28,7 @@ booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
 | Role | Can |
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
-| operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment and device labels) |
+| operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
 | admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings` |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
@@ -44,6 +44,10 @@ Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
 Every mutating request and every denial is appended as JSON to
 `<dataDir>/auth/audit.jsonl` (rotated to `.1` at 8 MB): time, user, role,
 method, path, target, status. Admins read it at `GET /auth/audit`.
+WebSocket upgrades get the CSRF (`booty.csrf.<token>` subprotocol for
+cookie sessions) and same-origin checks of a mutation. Remote console
+sessions add `console.start`/`console.stop` entries with `event`,
+`session`, `reason`, `bytesIn`, `bytesOut`, `durationSeconds` and `end`.
 ZFS requests record the user as `storage.bluefin.io/requested-by`.
 
 ## Machine endpoints
