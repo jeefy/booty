@@ -188,6 +188,8 @@ jobs:
         run: |
           go test -tags=zfsintegration -c -o zfs-exec.test ./pkg/zfs/exec
           sudo ./zfs-exec.test -test.v -test.run Integration -test.count=1
+          go test -tags=zfsintegration -c -o zfs-agent.test ./pkg/zfs/agent
+          sudo ./zfs-agent.test -test.v -test.run Integration -test.count=1
 
   build:
     needs: test
