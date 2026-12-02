@@ -75,8 +75,16 @@ type Agent struct {
 	// target node addresses; may be nil.
 	Cluster Cluster
 
+	// SSHCommand is the ssh client run on the host for replication
+	// (default "ssh").
+	SSHCommand string
+	// SSHDir is the host directory where replication keys are staged
+	// (default DefaultSSHDir).
+	SSHDir string
+
 	jobs     jobState
 	policies policyState
+	repl     replState
 
 	mu    sync.Mutex
 	smart map[string]smartEntry
