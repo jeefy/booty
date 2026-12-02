@@ -29,7 +29,7 @@ A simple iPXE server for booting Flatcar-Linux, Fedora CoreOS (including [Univer
 * A **Storage** page and `GET /storage`: what the data directory holds per OS and release, why each release is kept, and how to free space (see [Storage](docs/storage.md#storage))
 * Self-contained binary: the iPXE bootloaders (`undionly.kpxe`, `ipxe.efi`, `snponly.efi`) and the Web UI are embedded, so it starts without network access
 * `--secureBoot`: UEFI HTTP Boot for machines with Secure Boot enabled -- a Microsoft-signed iPXE shim handed out over ProxyDHCP, the signed artefacts synced and pinned, the Flatcar Secure Boot CA extracted for enrolment (see [Secure Boot](docs/secure-boot.md#secure-boot-uefi-http-boot))
-* **Homelab Platform (`--platform=solo|fleet` + `bootyctl`)**: OS-agnostic single-node homelab bootstrap (`bootyctl up` → k0s + Cilium + local-path storage + `booty.service`) with Day-0 GitOps (`bootyctl platform bootstrap` → Argo CD, Gitea, Envoy Gateway, cert-manager, Renovate + `pr-gate`/`deploy-watchdog`, Kured, Descheduler, Spegel, CoreDNS, AdGuard Home, optional Velero S3/B2/GCS/Azure backups), curated + Artifact Hub + custom Helm catalog (`bootyctl app`, `/ui/apps`), multi-channel alerting (`Discord`, `Slack`, `ntfy`, `Pushover`, `Email`, `Webhook` with built-in lite monitor or optional Prometheus/Alertmanager stack, `/ui/alerts`), and a one-way, irreversible `solo → fleet` promotion (`bootyctl fleet promote` + `bootyctl join`) to scale across additional Linux hosts
+* **Homelab Platform (`--platform=solo|fleet` + `bootyctl`)**: OS-agnostic single-node homelab bootstrap (`bootyctl up` → k0s + Cilium + local-path storage + `booty.service`) with Day-0 GitOps (`bootyctl platform bootstrap` → Argo CD, Gitea, Envoy Gateway, cert-manager, Renovate + `pr-gate`/`deploy-watchdog`, Kured, Descheduler, Spegel, CoreDNS, AdGuard Home, optional Velero S3/B2/GCS/Azure backups, optional democratic-csi ZFS storage with VolumeSnapshots), curated + Artifact Hub + custom Helm catalog (`bootyctl app`, `/ui/apps`), multi-channel alerting (`Discord`, `Slack`, `ntfy`, `Pushover`, `Email`, `Webhook` with built-in lite monitor or optional Prometheus/Alertmanager stack, `/ui/alerts`), and a one-way, irreversible `solo → fleet` promotion (`bootyctl fleet promote` + `bootyctl join`) to scale across additional Linux hosts
 * `/healthz` for liveness/readiness probes; graceful shutdown on SIGTERM
 
 ## Quick start
@@ -65,6 +65,7 @@ bootyctl alert test
 export BOOTY_BACKUP_ACCESS_KEY=... BOOTY_BACKUP_SECRET_KEY=...   # kept out of shell history
 bootyctl platform backups --enable --provider s3 --bucket homelab-backups --endpoint https://s3.example.com
 bootyctl platform dns --rewrite nas.home.lan=192.168.50.5   # replaces the rewrite list
+bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset   # democratic-csi ZFS PVs (docs/zfs.md)
 bootyctl platform addons
 
 # 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes

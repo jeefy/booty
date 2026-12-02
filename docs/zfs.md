@@ -164,6 +164,62 @@ Alerts:
 - `ZFSSnapshotPolicyFailing`: failing for 30m.
 - `ZFSReplicationRPOBreached`: breached for 10m, critical.
 
+## Z5: democratic-csi storage addon
+
+`addons.storage` (disabled by default) provisions PersistentVolumes as ZFS
+datasets (and optionally zvols) on `booty.dev/zfs=true` nodes with the
+upstream [democratic-csi](https://github.com/democratic-csi/democratic-csi)
+`zfs-local-dataset` / `zfs-local-zvol` drivers.
+
+```sh
+bootyctl platform storage --enable --parent-dataset tank/k8s \
+  --default-class dataset [--zvol] [--reclaim-policy Retain] \
+  [--snapshot-parent-dataset tank/k8s-snapshots]
+```
+
+The web UI has the same form under Platform addons.
+
+| Field | Default | Notes |
+|---|---|---|
+| `enabled` | `false` | |
+| `parentDataset` | none | Required when enabled; a child dataset, not a pool root. Filesystems go under `<parent>/datasets`, zvols under `<parent>/zvols`. |
+| `snapshotParentDataset` | `<parent>-snapshots` | Detached snapshots/clones; must not equal or nest with `parentDataset`. |
+| `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. |
+| `zvol` | `false` | Adds the `zfs-local-zvol` release and the `zfs-zvol` class (ext4). |
+| `reclaimPolicy` | `Delete` | `Delete` or `Retain`. |
+
+Dataset names are checked against ZFS naming rules (components of
+`[A-Za-z0-9_.:-]`, pool starts with a letter and is not a reserved vdev
+word, no `@`/`#`, at most 255 bytes).
+
+GitOps files rendered into `homelab/homelab` (Argo CD Helm Apps consuming
+the upstream charts directly, so Renovate's `argocd` manager tracks the
+chart versions and `helm-values` tracks the driver image):
+
+- `argocd-apps/snapshot-controller.yaml` + `snapshot-controller/values.yaml`:
+  piraeus `snapshot-controller` chart in `kube-system` with the
+  VolumeSnapshot CRDs (k0s ships neither). CRDs are kept on uninstall.
+- `argocd-apps/democratic-csi-dataset.yaml` + `storage/values-dataset.yaml`:
+  CSIDriver `org.democratic-csi.zfs-local-dataset`, StorageClass and
+  VolumeSnapshotClass `zfs-dataset`.
+- With `zvol`: `argocd-apps/democratic-csi-zvol.yaml` +
+  `storage/values-zvol.yaml` (`org.democratic-csi.zfs-local-zvol`,
+  `zfs-zvol`).
+
+Both drivers run node-local (controller `strategy: node`,
+`WaitForFirstConsumer`, storage capacity tracking) in namespace
+`democratic-csi` (PSA `privileged`), only on `booty.dev/zfs=true` nodes,
+with the kubelet dir `/var/lib/k0s/kubelet`. Volume expansion is off
+(not supported by the distributed zfs-local drivers). Disabling the addon
+prunes the files; Argo CD then removes the releases. These files are
+excluded from deploy-watchdog auto-revert.
+
+The agent fills `ZFSDataset.status.csiVolumeRef` with the PV name of bound
+PVs whose CSI driver is `org.democratic-csi.zfs-local-*` and whose volume
+handle equals the dataset's last path component (democratic-csi names each
+volume `<parent>/<handle>`). The CSI quiesce hooks of snapshot policies use
+the same mapping.
+
 ## Testing
 
 `make test-zfs-integration` (root, or `ZFS_SUDO=1`) runs the integration
