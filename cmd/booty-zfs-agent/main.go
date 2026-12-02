@@ -3,8 +3,11 @@
 // executes zpool, zfs and smartctl in the host mount namespace through
 // `nsenter -t 1 -m --`.
 //
-// Phase Z1 is a skeleton: flags, logging and health endpoints. Discovery
-// and reconcile loops arrive in Z2.
+// Phase Z2: read-only discovery. Disks, pools and datasets found on the
+// host are adopted into ZFSBlockDevice/ZFSPool/ZFSDataset objects and their
+// status is kept current; /metrics exports pool, vdev, disk and ARC stats;
+// zed events (`zpool events -f`) become Kubernetes Events. The agent never
+// creates or changes pools or datasets.
 package main
 
 import (
@@ -15,11 +18,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"regexp"
+
 	"github.com/spf13/cobra"
 
+	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"github.com/jeefy/booty/pkg/zfs/agent"
 	zexec "github.com/jeefy/booty/pkg/zfs/exec"
 )
 
@@ -34,6 +42,13 @@ type options struct {
 	nsenter      bool
 	probeTimeout time.Duration
 	debug        bool
+	hostRoot     string
+	interval     time.Duration
+	smartEvery   time.Duration
+	exclude      string
+	maxDatasets  int
+	kubeconfig   string
+	noKube       bool
 }
 
 func main() {
@@ -55,7 +70,11 @@ func newRootCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return run(ctx, o, zexec.HostRunner{Nsenter: o.nsenter})
+			r := zexec.HostRunner{Nsenter: o.nsenter}
+			if o.hostRoot != "/" && o.hostRoot != "" {
+				r = zexec.HostRunner{Chroot: o.hostRoot}
+			}
+			return run(ctx, o, r)
 		},
 	}
 	f := cmd.Flags()
@@ -64,6 +83,13 @@ func newRootCmd() *cobra.Command {
 	f.BoolVar(&o.nsenter, "nsenter", true, "run host tools via `nsenter -t 1 -m --` (needs hostPID and privileged)")
 	f.DurationVar(&o.probeTimeout, "probe-timeout", 5*time.Second, "timeout for the /readyz host tool probe")
 	f.BoolVar(&o.debug, "debug", false, "debug logging")
+	f.StringVar(&o.hostRoot, "host-root", "/", "host root as seen by the agent (/proc/1/root in the pod); when not / host tools run chrooted there instead of via nsenter")
+	f.DurationVar(&o.interval, "interval", time.Minute, "reconcile interval")
+	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk")
+	f.StringVar(&o.exclude, "dataset-exclude", "", "regexp of dataset names not to adopt")
+	f.IntVar(&o.maxDatasets, "max-datasets", 500, "cap on datasets adopted per node (0: none)")
+	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
+	f.BoolVar(&o.noKube, "no-kube", false, "observe and serve /metrics only, no Kubernetes writes")
 	return cmd
 }
 
@@ -75,9 +101,40 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter)
 
+	a := &agent.Agent{Node: o.nodeName, Runner: r, Host: agent.Host{Root: o.hostRoot}, Log: log, SMARTInterval: o.smartEvery, MaxDatasets: o.maxDatasets}
+	if o.exclude != "" {
+		re, err := regexp.Compile(o.exclude)
+		if err != nil {
+			return fmt.Errorf("--dataset-exclude: %w", err)
+		}
+		a.DatasetExclude = re
+	}
+	if !o.noKube {
+		var c *k8s.Client
+		var err error
+		if o.kubeconfig != "" {
+			c, err = k8s.FromKubeconfig(o.kubeconfig)
+		} else {
+			c = k8s.InCluster()
+		}
+		if err != nil {
+			return fmt.Errorf("kubernetes client: %w", err)
+		}
+		a.Kube = agent.KubeClient{C: c}
+		a.Events = &agent.EventSink{Kube: a.Kube, Node: o.nodeName, Log: log}
+	}
+	mux := newMux(r, o.probeTimeout)
+	mux.Handle("GET /metrics", a.MetricsHandler(filepath.Join(o.hostRoot, zexec.ARCStatsPath)))
+	go loop(ctx, a, o.interval, log)
+	if a.Events != nil {
+		if s, ok := r.(zexec.Streamer); ok {
+			go followEvents(ctx, a, s, log)
+		}
+	}
+
 	srv := &http.Server{
 		Addr:              o.listen,
-		Handler:           newMux(r, o.probeTimeout),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errc := make(chan error, 1)
@@ -92,6 +149,40 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func loop(ctx context.Context, a *agent.Agent, every time.Duration, log *slog.Logger) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := a.Reconcile(ctx); err != nil {
+			log.Warn("reconcile", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// followEvents forwards zed events, restarting the stream with backoff.
+func followEvents(ctx context.Context, a *agent.Agent, s zexec.Streamer, log *slog.Logger) {
+	since := time.Now()
+	for ctx.Err() == nil {
+		err := zexec.FollowZpoolEvents(ctx, s, func(ev zexec.ZEvent) error {
+			return a.HandleZEvent(ctx, ev, since)
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		log.Warn("zpool events stream ended; restarting", "error", err)
+		since = time.Now()
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
 }
 
 // newMux serves /healthz (process liveness) and /readyz (the host zfs

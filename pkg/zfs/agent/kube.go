@@ -1,0 +1,125 @@
+// Package agent is the per-node logic of booty-zfs-agent: it discovers
+// disks, pools and datasets on the host, adopts what exists into
+// ZFSBlockDevice/ZFSPool/ZFSDataset objects (it never creates or changes
+// anything on the host), keeps their status current, exports Prometheus
+// metrics and forwards zed events as Kubernetes Events.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/jeefy/booty/pkg/cluster/k8s"
+	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
+)
+
+// FieldManager is the Server-Side Apply owner of everything the agent writes.
+const FieldManager = "booty-zfs-agent"
+
+// Kinds the agent reads and writes.
+const (
+	KindBlockDevice = "ZFSBlockDevice"
+	KindPool        = "ZFSPool"
+	KindDataset     = "ZFSDataset"
+)
+
+// Labels and annotations the agent sets on objects it adopts.
+const (
+	LabelNode         = "storage.bluefin.io/node"
+	AnnotationAdopted = "storage.bluefin.io/adopted"
+)
+
+// EventNamespace is where Events about the cluster-scoped ZFS objects go
+// (kubectl describe looks there for cluster-scoped objects).
+const EventNamespace = "default"
+
+// Kube is the cluster API the agent needs. Get returns an error matching
+// k8s.IsNotFound for a missing object.
+type Kube interface {
+	Get(ctx context.Context, kind, name string, dst any) error
+	List(ctx context.Context, kind string, dst any) error
+	// Apply server-side-applies obj (metadata and spec).
+	Apply(ctx context.Context, kind, name string, obj any) error
+	// ApplyStatus server-side-applies obj to the status subresource.
+	ApplyStatus(ctx context.Context, kind, name string, obj any) error
+	CreateEvent(ctx context.Context, namespace string, ev any) error
+}
+
+// KubeClient implements Kube with Booty's Kubernetes client.
+type KubeClient struct {
+	C *k8s.Client
+}
+
+var apiVersion = zfsv1.GroupVersion.String()
+
+func (k KubeClient) path(kind, name string) (string, error) {
+	return k8s.ResourcePath(apiVersion, kind, "", name)
+}
+
+// Get implements Kube.
+func (k KubeClient) Get(ctx context.Context, kind, name string, dst any) error {
+	p, err := k.path(kind, name)
+	if err != nil {
+		return err
+	}
+	return k.C.GetResource(ctx, p, dst)
+}
+
+// List implements Kube.
+func (k KubeClient) List(ctx context.Context, kind string, dst any) error {
+	p, err := k.path(kind, "")
+	if err != nil {
+		return err
+	}
+	return k.C.ListResources(ctx, p, dst)
+}
+
+// Apply implements Kube.
+func (k KubeClient) Apply(ctx context.Context, kind, name string, obj any) error {
+	p, err := k.path(kind, name)
+	if err != nil {
+		return err
+	}
+	return k.apply(ctx, p, obj)
+}
+
+// ApplyStatus implements Kube.
+func (k KubeClient) ApplyStatus(ctx context.Context, kind, name string, obj any) error {
+	p, err := k.path(kind, name)
+	if err != nil {
+		return err
+	}
+	return k.apply(ctx, p+"/status", obj)
+}
+
+func (k KubeClient) apply(ctx context.Context, path string, obj any) error {
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", path, err)
+	}
+	return k.C.ApplyRaw(ctx, path, b, "", FieldManager)
+}
+
+// CreateEvent implements Kube.
+func (k KubeClient) CreateEvent(ctx context.Context, namespace string, ev any) error {
+	p, err := k8s.ResourcePath("v1", "Event", namespace, "")
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return k.C.CreateResource(ctx, p, b)
+}
+
+// statusPatch is the SSA body for a status subresource apply.
+func statusPatch(kind, name string, status any) map[string]any {
+	return map[string]any{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   map[string]any{"name": name},
+		"status":     status,
+	}
+}

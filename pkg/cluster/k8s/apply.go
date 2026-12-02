@@ -41,6 +41,7 @@ var knownResources = map[string]resourceSpec{
 	"v1/ServiceAccount":        {plural: "serviceaccounts", namespaced: true},
 	"v1/PersistentVolumeClaim": {plural: "persistentvolumeclaims", namespaced: true},
 	"v1/Pod":                   {plural: "pods", namespaced: true},
+	"v1/Event":                 {plural: "events", namespaced: true},
 
 	// apps/v1
 	"apps/v1/Deployment":  {plural: "deployments", namespaced: true},
@@ -92,6 +93,14 @@ var knownResources = map[string]resourceSpec{
 	"cert-manager.io/v1/ClusterIssuer": {plural: "clusterissuers", namespaced: false},
 	"cert-manager.io/v1/Issuer":        {plural: "issuers", namespaced: true},
 	"cert-manager.io/v1/Certificate":   {plural: "certificates", namespaced: true},
+
+	// storage.bluefin.io/v1alpha1 (Booty's ZFS API)
+	"storage.bluefin.io/v1alpha1/ZFSBlockDevice":         {plural: "zfsblockdevices", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSPool":                {plural: "zfspools", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSDataset":             {plural: "zfsdatasets", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSSnapshotPolicy":      {plural: "zfssnapshotpolicies", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSReplicationPipeline": {plural: "zfsreplicationpipelines", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSJob":                 {plural: "zfsjobs", namespaced: false},
 
 	// metallb.io/v1beta1
 	"metallb.io/v1beta1/IPAddressPool":   {plural: "ipaddresspools", namespaced: true},
@@ -235,6 +244,18 @@ func (c *Client) ApplyRaw(ctx context.Context, path string, body []byte, content
 	}
 	if err := Drain(resp); err != nil {
 		return fmt.Errorf("applying %s: %w", path, err)
+	}
+	return nil
+}
+
+// CreateResource POSTs a JSON object to a collection path.
+func (c *Client) CreateResource(ctx context.Context, path string, body []byte) error {
+	resp, err := c.api.Do(ctx, "POST", path, body, "application/json")
+	if err != nil {
+		return fmt.Errorf("creating in %s: %w", path, err)
+	}
+	if err := Drain(resp); err != nil {
+		return fmt.Errorf("creating in %s: %w", path, err)
 	}
 	return nil
 }

@@ -182,7 +182,7 @@ func (f *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.Evictions[key]++
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pods"):
+	case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/pods") || strings.HasSuffix(r.URL.Path, "/events")):
 		ns := strings.Split(r.URL.Path, "/")[4]
 		f.Created[ns] = append(f.Created[ns], body)
 		w.WriteHeader(http.StatusCreated)

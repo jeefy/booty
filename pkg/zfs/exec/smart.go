@@ -191,7 +191,15 @@ func IsKnownSMR(family, model string) bool {
 // Smartctl runs `smartctl -j -a dev` and parses it, tolerating the
 // non-fatal exit bits smartctl uses to report disk state.
 func Smartctl(ctx context.Context, r Runner, dev string) (*SMARTInfo, error) {
-	b, err := r.Run(ctx, "smartctl", "-j", "-a", dev)
+	return SmartctlWith(ctx, r, dev)
+}
+
+// SmartctlWith is Smartctl with extra smartctl options before the device,
+// e.g. "-n", "standby" to leave spun-down disks asleep (smartctl then
+// exits with bit 1 set and the call fails).
+func SmartctlWith(ctx context.Context, r Runner, dev string, opts ...string) (*SMARTInfo, error) {
+	args := append(append([]string{"-j", "-a"}, opts...), dev)
+	b, err := r.Run(ctx, "smartctl", args...)
 	var ee *ExitError
 	if errors.As(err, &ee) && ee.Code&smartctlFatalBits == 0 && len(ee.Stdout) > 0 {
 		b, err = ee.Stdout, nil
