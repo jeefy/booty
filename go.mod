@@ -10,9 +10,11 @@ require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/buger/jsonparser v1.6.1
 	github.com/coreos/butane v0.29.0
+	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/coreos/go-systemd/v22 v22.7.0
 	github.com/coreos/ignition/v2 v2.28.0
 	github.com/go-co-op/gocron/v2 v2.22.0
+	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/insomniacslk/dhcp v0.0.0-20260901064844-234b97448fae
 	github.com/j-keck/arping v1.0.3
 	github.com/joho/godotenv v1.5.1
@@ -25,6 +27,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
 	golang.org/x/crypto v0.58.0
+	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.49.0
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/apimachinery v0.37.3
