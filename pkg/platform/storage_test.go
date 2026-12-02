@@ -82,7 +82,7 @@ func TestRenderStorageAddon(t *testing.T) {
 	vals := string(files["storage/values-dataset.yaml"])
 	for _, want := range []string{"driver: zfs-local-dataset", "datasetParentName: tank/k8s/datasets",
 		"detachedSnapshotsDatasetParentName: tank/k8s-snapshots/datasets", "booty.dev/zfs: \"true\"",
-		"defaultClass: true", "reclaimPolicy: Delete", "name: " + CSIDriverDataset, "tag: " + DemocraticCSIImageTag} {
+		"defaultClass: true", "reclaimPolicy: Delete", "name: " + CSIDriverDataset, "tag: " + DemocraticCSIImageTag, "kubeletHostPath: /var/lib/k0s/kubelet"} {
 		if !strings.Contains(vals, want) {
 			t.Errorf("dataset values missing %q:\n%s", want, vals)
 		}

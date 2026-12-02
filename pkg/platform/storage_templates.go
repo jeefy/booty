@@ -20,6 +20,8 @@ const (
 	StorageClassZvol    = "zfs-zvol"
 	CSIDriverDataset    = "org.democratic-csi.zfs-local-dataset"
 	CSIDriverZvol       = "org.democratic-csi.zfs-local-zvol"
+	// K0sKubeletDir is the kubelet root dir on Booty's k0s nodes.
+	K0sKubeletDir = "/var/lib/k0s/kubelet"
 )
 
 // storageFiles are every GitOps path the storage addon may own.
@@ -154,6 +156,8 @@ controller:
       - --node-deployment=true
 
 node:
+  # k0s keeps kubelet state under /var/lib/k0s/kubelet.
+  kubeletHostPath: %[14]s
   nodeSelector:
     %[2]s: "true"
   driver:
@@ -168,5 +172,5 @@ driver:
       datasetParentName: %[10]s/%[11]s
       detachedSnapshotsDatasetParentName: %[12]s/%[11]s
 %[13]s`, driver, ZFSNodeLabel, csiName, fsGroup, class, isDefault, reclaim, fsType,
-		DemocraticCSIImageTag, c.ParentDataset, sub, c.EffectiveSnapshotParent(), zfsExtra)
+		DemocraticCSIImageTag, c.ParentDataset, sub, c.EffectiveSnapshotParent(), zfsExtra, K0sKubeletDir)
 }
