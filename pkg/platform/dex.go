@@ -14,7 +14,7 @@ import (
 
 // DexChartVersion is the pinned Dex Helm chart (Renovate bumps the Argo CD
 // Application's targetRevision).
-const DexChartVersion = "0.23.0"
+const DexChartVersion = "0.26.0"
 
 // Dex client IDs Booty and bootyctl use; --oidcClientID/--oidcCLIClientID
 // must match.
