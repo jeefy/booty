@@ -85,7 +85,21 @@ image-run: image
 		-p 8080:8080 -p 69:69/udp \
 		$(IMAGE) --debug --dataDir=/data
 
+# Regenerates ZFS API deepcopy code and the CRD YAML under
+# pkg/platform/manifests/zfs/crds (controller-gen via go run; pinned in
+# pkg/zfs/api/v1alpha1/groupversion.go). Commit the result.
+generate:
+	go generate ./pkg/zfs/api/...
+
+# Fails when generated files are stale; for CI.
+generate-check: generate
+	git diff --exit-code -- pkg/zfs/api pkg/platform/manifests/zfs/crds
+
+# Needs root, zfsutils and the zfs kernel module; see .github/workflows.
+test-zfs-integration:
+	go test -tags=zfsintegration -v -count=1 ./pkg/zfs/exec/
+
 clean:
 	rm -rf bin/ web/dist/
 
-.PHONY: web build build-go run test test-go test-e2e test-e2e-cluster test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-run clean
+.PHONY: generate generate-check test-zfs-integration web build build-go run test test-go test-e2e test-e2e-cluster test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-run clean
