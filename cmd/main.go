@@ -364,6 +364,7 @@ func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
 	if err != nil {
 		return nil, fmt.Errorf("platform state: %w", err)
 	}
+	platformManager.SetClusterDistribution(viper.GetString(config.ClusterDistribution))
 	if platformManager.Mode() != platform.ModeOff {
 		slog.Info("Homelab platform mode active", "mode", platformManager.Mode(), "endpoint", platformManager.State().ControlPlaneEndpoint)
 	}

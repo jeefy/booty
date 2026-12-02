@@ -72,7 +72,7 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 	}
 
 	if addons.Storage.Enabled {
-		for k, v := range renderStorageFiles(repoURL, addons.Storage) {
+		for k, v := range renderStorageFiles(repoURL, addons.Storage, st.KubeletDir()) {
 			files[k] = v
 		}
 	}

@@ -20,8 +20,13 @@ const (
 	StorageClassZvol    = "zfs-zvol"
 	CSIDriverDataset    = "org.democratic-csi.zfs-local-dataset"
 	CSIDriverZvol       = "org.democratic-csi.zfs-local-zvol"
-	// K0sKubeletDir is the kubelet root dir on Booty's k0s nodes.
-	K0sKubeletDir = "/var/lib/k0s/kubelet"
+	// K0sKubeletDir and KubeadmKubeletDir are the kubelet root dirs of
+	// the two distributions Booty provisions (see State.KubeletDir).
+	K0sKubeletDir     = "/var/lib/k0s/kubelet"
+	KubeadmKubeletDir = "/var/lib/kubelet"
+	// DistributionK0s and DistributionKubeadm match --clusterDistribution.
+	DistributionK0s     = "k0s"
+	DistributionKubeadm = "kubeadm"
 )
 
 // storageFiles are every GitOps path the storage addon may own.
@@ -35,9 +40,9 @@ var storageFiles = []string{
 }
 
 // renderStorageFiles renders the snapshot-controller (with VolumeSnapshot
-// CRDs; kubeadm clusters ship none) and one democratic-csi Helm App per
-// zfs-local driver.
-func renderStorageFiles(repoURL string, c StorageConfig) map[string][]byte {
+// CRDs; neither k0s nor kubeadm ships them) and one democratic-csi Helm App
+// per zfs-local driver, pointed at kubeletDir.
+func renderStorageFiles(repoURL string, c StorageConfig, kubeletDir string) map[string][]byte {
 	files := map[string][]byte{
 		"argocd-apps/snapshot-controller.yaml": []byte(renderMultiSourceApp(
 			"snapshot-controller", "kube-system",
@@ -47,12 +52,12 @@ func renderStorageFiles(repoURL string, c StorageConfig) map[string][]byte {
 		"snapshot-controller/values.yaml": []byte(renderSnapshotControllerValues()),
 		"argocd-apps/democratic-csi-dataset.yaml": []byte(renderDemocraticCSIApp(
 			"democratic-csi-dataset", repoURL, "storage/values-dataset.yaml")),
-		"storage/values-dataset.yaml": []byte(renderDemocraticCSIValues(c, false)),
+		"storage/values-dataset.yaml": []byte(renderDemocraticCSIValues(c, false, kubeletDir)),
 	}
 	if c.Zvol {
 		files["argocd-apps/democratic-csi-zvol.yaml"] = []byte(renderDemocraticCSIApp(
 			"democratic-csi-zvol", repoURL, "storage/values-zvol.yaml"))
-		files["storage/values-zvol.yaml"] = []byte(renderDemocraticCSIValues(c, true))
+		files["storage/values-zvol.yaml"] = []byte(renderDemocraticCSIValues(c, true, kubeletDir))
 	}
 	return files
 }
@@ -84,7 +89,7 @@ func renderDemocraticCSIApp(name, repoURL, valuesPath string) string {
 `
 }
 
-func renderDemocraticCSIValues(c StorageConfig, zvol bool) string {
+func renderDemocraticCSIValues(c StorageConfig, zvol bool, kubeletDir string) string {
 	driver, class, csiName, sub, fsType := "zfs-local-dataset", StorageClassDataset, CSIDriverDataset, "datasets", "zfs"
 	if zvol {
 		driver, class, csiName, sub, fsType = "zfs-local-zvol", StorageClassZvol, CSIDriverZvol, "zvols", "ext4"
@@ -156,7 +161,7 @@ controller:
       - --node-deployment=true
 
 node:
-  # k0s keeps kubelet state under /var/lib/k0s/kubelet.
+  # kubelet root dir of this cluster distribution (k0s: /var/lib/k0s/kubelet).
   kubeletHostPath: %[14]s
   nodeSelector:
     %[2]s: "true"
@@ -172,5 +177,5 @@ driver:
       datasetParentName: %[10]s/%[11]s
       detachedSnapshotsDatasetParentName: %[12]s/%[11]s
 %[13]s`, driver, ZFSNodeLabel, csiName, fsGroup, class, isDefault, reclaim, fsType,
-		DemocraticCSIImageTag, c.ParentDataset, sub, c.EffectiveSnapshotParent(), zfsExtra, K0sKubeletDir)
+		DemocraticCSIImageTag, c.ParentDataset, sub, c.EffectiveSnapshotParent(), zfsExtra, kubeletDir)
 }

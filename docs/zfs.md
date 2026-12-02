@@ -198,7 +198,9 @@ chart versions and `helm-values` tracks the driver image):
 
 - `argocd-apps/snapshot-controller.yaml` + `snapshot-controller/values.yaml`:
   piraeus `snapshot-controller` chart in `kube-system` with the
-  VolumeSnapshot CRDs (k0s ships neither). CRDs are kept on uninstall.
+  VolumeSnapshot CRDs (neither k0s nor kubeadm ships them). CRDs are kept
+  on uninstall. If the cluster already runs a snapshot-controller, do not
+  enable the addon alongside it.
 - `argocd-apps/democratic-csi-dataset.yaml` + `storage/values-dataset.yaml`:
   CSIDriver `org.democratic-csi.zfs-local-dataset`, StorageClass and
   VolumeSnapshotClass `zfs-dataset`.
@@ -209,7 +211,9 @@ chart versions and `helm-values` tracks the driver image):
 Both drivers run node-local (controller `strategy: node`,
 `WaitForFirstConsumer`, storage capacity tracking) in namespace
 `democratic-csi` (PSA `privileged`), only on `booty.dev/zfs=true` nodes,
-with the kubelet dir `/var/lib/k0s/kubelet`. Volume expansion is off
+with the kubelet dir of Booty's `--clusterDistribution`
+(`/var/lib/k0s/kubelet` for k0s, `/var/lib/kubelet` for kubeadm, e.g.
+Bluefin kubeadm workers). Volume expansion is off
 (not supported by the distributed zfs-local drivers). Disabling the addon
 prunes the files; Argo CD then removes the releases. These files are
 excluded from deploy-watchdog auto-revert.

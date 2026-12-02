@@ -307,6 +307,10 @@ type State struct {
 	PXEEnabled           bool              `json:"pxeEnabled"`
 	Bootstrap            BootstrapState    `json:"bootstrap"`
 	PromotedAt           string            `json:"promotedAt,omitempty"`
+	// ClusterDistribution is the Kubernetes distribution Booty provisions
+	// ("k0s" or "kubeadm", from --clusterDistribution). Empty means k0s,
+	// which is what `bootyctl up` installs.
+	ClusterDistribution string `json:"clusterDistribution,omitempty"`
 }
 
 // PromoteRequest carries the operator's confirmation and optional upgrades
@@ -736,6 +740,24 @@ func (m *Manager) State() State {
 		cp.Addons.DNS.Rewrites = append([]DNSRewrite(nil), m.state.Addons.DNS.Rewrites...)
 	}
 	return cp
+}
+
+// SetClusterDistribution records the cluster distribution Booty runs with
+// (in memory; it is persisted with the next save). Renderers use it for
+// distribution-specific paths such as the kubelet root dir.
+func (m *Manager) SetClusterDistribution(d string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.ClusterDistribution = d
+}
+
+// KubeletDir is the kubelet root dir on the cluster's nodes:
+// /var/lib/k0s/kubelet under k0s, /var/lib/kubelet under kubeadm.
+func (st State) KubeletDir() string {
+	if st.ClusterDistribution == DistributionKubeadm {
+		return KubeadmKubeletDir
+	}
+	return K0sKubeletDir
 }
 
 // Mode returns the current platform mode.

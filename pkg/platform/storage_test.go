@@ -110,3 +110,32 @@ func TestRenderStorageAddon(t *testing.T) {
 		t.Error("dataset class still default")
 	}
 }
+
+func TestStorageKubeletDirFollowsDistribution(t *testing.T) {
+	for _, tc := range []struct{ dist, want string }{
+		{"", K0sKubeletDir},
+		{DistributionK0s, K0sKubeletDir},
+		{DistributionKubeadm, KubeadmKubeletDir},
+	} {
+		st := DefaultState(ModeSolo, "10.0.0.1")
+		st.ClusterDistribution = tc.dist
+		st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", Zvol: true}
+		files := RenderAddonFiles("http://gitea/homelab.git", st)
+		for _, f := range []string{"storage/values-dataset.yaml", "storage/values-zvol.yaml"} {
+			if v := string(files[f]); !strings.Contains(v, "kubeletHostPath: "+tc.want+"\n") {
+				t.Errorf("%q %s: want kubelet dir %s:\n%s", tc.dist, f, tc.want, v)
+			}
+		}
+	}
+}
+
+func TestManagerSetClusterDistribution(t *testing.T) {
+	m, err := Open(t.TempDir(), ModeSolo, "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetClusterDistribution(DistributionKubeadm)
+	if got := m.State().KubeletDir(); got != KubeadmKubeletDir {
+		t.Fatalf("KubeletDir = %s", got)
+	}
+}
