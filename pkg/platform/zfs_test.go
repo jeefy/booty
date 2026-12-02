@@ -12,6 +12,9 @@ func TestRenderZFSFiles(t *testing.T) {
 			t.Errorf("missing %s", k)
 		}
 	}
+	if app := string(f["argocd-apps/zfs.yaml"]); !strings.Contains(app, "    path: zfs\n    directory:\n      recurse: true\n") {
+		t.Errorf("zfs app does not recurse into zfs/crds and zfs/resources:\n%s", app)
+	}
 	a := string(f["zfs/agent.yaml"])
 	for _, w := range []string{"hostPID: true", "privileged: true", `booty.dev/zfs: "true"`, "image: ghcr.io/x/booty:1", "/booty-zfs-agent"} {
 		if !strings.Contains(a, w) {

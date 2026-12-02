@@ -64,7 +64,7 @@ var zfsCRDs embed.FS
 // DaemonSet and, with Prometheus monitoring, a ServiceMonitor and rules.
 func RenderZFSFiles(repoURL, image string, st State) map[string][]byte {
 	files := map[string][]byte{
-		"argocd-apps/zfs.yaml": []byte(renderDirectoryApp("booty-zfs", ZFSNamespace, repoURL, "zfs")),
+		"argocd-apps/zfs.yaml": []byte(renderZFSApp(repoURL)),
 		"zfs/agent.yaml":       []byte(renderZFSAgent(image)),
 	}
 	ents, _ := fs.ReadDir(zfsCRDs, "manifests/zfs/crds")
@@ -81,6 +81,19 @@ func RenderZFSFiles(repoURL, image string, st State) map[string][]byte {
 		files["zfs/monitoring.yaml"] = []byte(renderZFSMonitoring())
 	}
 	return files
+}
+
+// ZFSAppName is the Argo CD Application syncing zfs/ (recursively: CRDs
+// under zfs/crds, desired-state objects Booty commits under
+// ZFSResourcesDir).
+const ZFSAppName = "booty-zfs"
+
+// ZFSResourcesDir is where Booty commits GitOps-managed ZFS objects.
+const ZFSResourcesDir = "zfs/resources"
+
+func renderZFSApp(repoURL string) string {
+	return strings.Replace(renderDirectoryApp(ZFSAppName, ZFSNamespace, repoURL, "zfs"),
+		"    path: zfs\n", "    path: zfs\n    directory:\n      recurse: true\n", 1)
 }
 
 func renderZFSAgent(image string) string {
