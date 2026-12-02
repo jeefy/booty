@@ -71,7 +71,12 @@ type Agent struct {
 	// too (otherwise only objects users created are reconciled).
 	ManageAdopted bool
 
-	jobs jobState
+	// Cluster is core-API access for CSI quiesce hooks and replication
+	// target node addresses; may be nil.
+	Cluster Cluster
+
+	jobs     jobState
+	policies policyState
 
 	mu    sync.Mutex
 	smart map[string]smartEntry

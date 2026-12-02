@@ -106,6 +106,21 @@ func (k *memKube) ApplyJobStatus(_ context.Context, namespace, name string, obj 
 	return nil
 }
 
+func (k *memKube) ListAll(ctx context.Context, kind string, dst any) error {
+	return k.List(ctx, kind, dst)
+}
+
+func (k *memKube) ApplyStatusNS(_ context.Context, kind, namespace, name string, obj any) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	o, ok := k.objs[kind][namespace+"/"+name]
+	if !ok {
+		return k8s.ErrNotFound
+	}
+	o["status"] = roundtrip(obj)["status"]
+	return nil
+}
+
 func (k *memKube) GetSecret(_ context.Context, namespace, name string) (map[string][]byte, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()

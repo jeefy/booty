@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s"
 	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
@@ -25,7 +26,16 @@ const (
 	KindPool        = "ZFSPool"
 	KindDataset     = "ZFSDataset"
 	KindJob         = "ZFSJob"
+	KindPolicy      = "ZFSSnapshotPolicy"
+	KindPipeline    = "ZFSReplicationPipeline"
 )
+
+// namespacedPlural are the namespaced kinds' resource names.
+var namespacedPlural = map[string]string{
+	KindJob:      "zfsjobs",
+	KindPolicy:   "zfssnapshotpolicies",
+	KindPipeline: "zfsreplicationpipelines",
+}
 
 // Labels and annotations the agent sets on objects it adopts.
 const (
@@ -60,6 +70,11 @@ type Kube interface {
 	ListJobs(ctx context.Context, dst any) error
 	// ApplyJobStatus server-side-applies obj to a ZFSJob's status.
 	ApplyJobStatus(ctx context.Context, namespace, name string, obj any) error
+	// ListAll lists a namespaced kind (ZFSSnapshotPolicy,
+	// ZFSReplicationPipeline) in all namespaces.
+	ListAll(ctx context.Context, kind string, dst any) error
+	// ApplyStatusNS server-side-applies obj to a namespaced object's status.
+	ApplyStatusNS(ctx context.Context, kind, namespace, name string, obj any) error
 	// GetSecret returns a Secret's decoded data.
 	GetSecret(ctx context.Context, namespace, name string) (map[string][]byte, error)
 }
@@ -144,6 +159,34 @@ func (k KubeClient) ApplyJobStatus(ctx context.Context, namespace, name string, 
 		return err
 	}
 	return k.apply(ctx, p+"/status", obj)
+}
+
+// ListAll implements Kube.
+func (k KubeClient) ListAll(ctx context.Context, kind string, dst any) error {
+	pl, ok := namespacedPlural[kind]
+	if !ok {
+		return fmt.Errorf("%s is not a namespaced ZFS kind", kind)
+	}
+	return k.C.ListResources(ctx, "/apis/"+apiVersion+"/"+pl, dst)
+}
+
+// ApplyStatusNS implements Kube.
+func (k KubeClient) ApplyStatusNS(ctx context.Context, kind, namespace, name string, obj any) error {
+	pl, ok := namespacedPlural[kind]
+	if !ok {
+		return fmt.Errorf("%s is not a namespaced ZFS kind", kind)
+	}
+	return k.apply(ctx, "/apis/"+apiVersion+"/namespaces/"+url.PathEscape(namespace)+"/"+pl+"/"+url.PathEscape(name)+"/status", obj)
+}
+
+// nsStatusPatch is the SSA body for a namespaced status apply.
+func nsStatusPatch(kind, namespace, name string, status any) map[string]any {
+	return map[string]any{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   map[string]any{"name": name, "namespace": namespace},
+		"status":     status,
+	}
 }
 
 // GetSecret implements Kube.
