@@ -300,7 +300,20 @@ type dexConfigPatch struct {
 	ConnectorSecret *string `json:"connectorSecret,omitempty"`
 }
 
+type fleetConfigPatch struct {
+	Enabled       *bool   `json:"enabled,omitempty"`
+	Domain        *string `json:"domain,omitempty"`
+	Issuer        *string `json:"issuer,omitempty"`
+	ClientID      *string `json:"clientID,omitempty"`
+	IssuerCA      *string `json:"issuerCA,omitempty"`
+	DBStorageSize *string `json:"dbStorageSize,omitempty"`
+	StorageClass  *string `json:"storageClass,omitempty"`
+	// Write-only: the flightctl OIDC client secret (stored in Secrets).
+	ClientSecret *string `json:"clientSecret,omitempty"`
+}
+
 type platformAddonsPatch struct {
+	Fleet       *fleetConfigPatch       `json:"fleet,omitempty"`
 	Dex         *dexConfigPatch         `json:"dex,omitempty"`
 	Backups     *backupConfigPatch      `json:"backups,omitempty"`
 	Kured       *kuredConfigPatch       `json:"kured,omitempty"`
@@ -492,6 +505,23 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 					d.Connector = &c
 				}
 			}
+			if fp := req.Addons.Fleet; fp != nil {
+				f := &cur.Addons.Fleet
+				set := func(dst *string, v *string) {
+					if v != nil {
+						*dst = strings.TrimSpace(*v)
+					}
+				}
+				if fp.Enabled != nil {
+					f.Enabled = *fp.Enabled
+				}
+				set(&f.Domain, fp.Domain)
+				set(&f.Issuer, fp.Issuer)
+				set(&f.ClientID, fp.ClientID)
+				set(&f.IssuerCA, fp.IssuerCA)
+				set(&f.DBStorageSize, fp.DBStorageSize)
+				set(&f.StorageClass, fp.StorageClass)
+			}
 			if sp := req.Addons.Spegel; sp != nil {
 				if sp.Enabled != nil {
 					cur.Addons.Spegel.Enabled = *sp.Enabled
@@ -586,6 +616,43 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			syncedCreds = true
+		}
+	}
+
+	// Flight Control needs its database/KV passwords and OIDC client
+	// credentials before Argo CD syncs the chart; the bundled Dex's CA is
+	// filled in so flightctl can verify the issuer.
+	if req.Addons != nil && req.Addons.Fleet != nil && dry.Addons.Fleet.Enabled {
+		client, err := s.k8sClient()
+		if err != nil {
+			writeError(w, http.StatusConflict, fmt.Sprintf("cannot enable Flight Control without a Kubernetes connection: %v", err))
+			return
+		}
+		secret := ""
+		if req.Addons.Fleet.ClientSecret != nil {
+			secret = *req.Addons.Fleet.ClientSecret
+		}
+		if err := platform.SyncFleetSecrets(r.Context(), client, platform.FleetSecretsInput{
+			ClientID: dry.FleetClientID(), ClientSecret: secret, BundledDex: dry.FleetUsesBundledDex(),
+		}); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if dry.FleetUsesBundledDex() && dry.Addons.Fleet.IssuerCA == "" {
+			if ca, err := platform.LocalCAPEM(r.Context(), client); err == nil {
+				prev := mutate
+				mutate = func(st *platform.State) error {
+					if err := prev(st); err != nil {
+						return err
+					}
+					if st.Addons.Fleet.IssuerCA == "" {
+						st.Addons.Fleet.IssuerCA = ca
+					}
+					return nil
+				}
+			} else {
+				slog.Warn("Flight Control: local CA unavailable; flightctl may not verify Dex", "error", err)
+			}
 		}
 	}
 

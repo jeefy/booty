@@ -31,6 +31,7 @@ func newPlatformCmd(opts *cliOptions) *cobra.Command {
 		newPlatformSpegelCmd(opts),
 		newPlatformStorageCmd(opts),
 		newPlatformDNSCmd(opts),
+		newPlatformFleetCmd(opts),
 	)
 	return platCmd
 }
@@ -506,5 +507,28 @@ func newPlatformDexCmd(opts *cliOptions) *cobra.Command {
 	f.String("admin-email", "", "Static admin user's email")
 	f.String("admin-password-hash", "", "bcrypt hash of the static admin's password (htpasswd -nbBC 10 '' pw | cut -d: -f2)")
 	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config."
+	return cmd
+}
+
+func newPlatformFleetCmd(opts *cliOptions) *cobra.Command {
+	cmd := addonCommand(opts, "fleet", "Configure the Flight Control (flightctl) device management addon",
+		"fleet", "Flight Control configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
+			p.enableDisable()
+			p.str("domain", "domain")
+			p.str("issuer", "issuer")
+			p.str("client-id", "clientID")
+			p.str("client-secret", "clientSecret")
+			p.str("db-size", "dbStorageSize")
+			p.str("storage-class", "storageClass")
+			return nil
+		})
+	addEnableDisable(cmd, "Flight Control")
+	f := cmd.Flags()
+	f.String("domain", "", "Base domain for api.<domain> and agent-api.<domain> (default fleet.<platform domain>)")
+	f.String("issuer", "", "OIDC issuer flightctl trusts (default: the bundled Dex)")
+	f.String("client-id", "", "OIDC client ID flightctl accepts (default flightctl)")
+	f.String("client-secret", "", "Secret of that client at an external IdP (generated for the bundled Dex)")
+	f.String("db-size", "", "PostgreSQL volume size (default 10Gi)")
+	f.String("storage-class", "", "StorageClass for the PostgreSQL volume (default: cluster default)")
 	return cmd
 }

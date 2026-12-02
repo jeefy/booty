@@ -52,6 +52,8 @@ func TestPlatformCommandsSendOnlyGivenFlags(t *testing.T) {
 			map[string]any{"addons": map[string]any{"storage": map[string]any{"enabled": true, "parentDataset": "tank/k8s", "zvol": false, "defaultClass": "dataset"}}}},
 		{[]string{"storage", "--reclaim-policy", "Retain"},
 			map[string]any{"addons": map[string]any{"storage": map[string]any{"reclaimPolicy": "Retain"}}}},
+		{[]string{"fleet", "--enable", "--domain", "fleet.lan", "--db-size", "20Gi"},
+			map[string]any{"addons": map[string]any{"fleet": map[string]any{"enabled": true, "domain": "fleet.lan", "dbStorageSize": "20Gi"}}}},
 		{[]string{"spegel", "--enable"},
 			map[string]any{"addons": map[string]any{"spegel": map[string]any{"enabled": true}}}},
 		{[]string{"backups", "--daily-ttl", "168h", "--namespaces", "a, b"},
