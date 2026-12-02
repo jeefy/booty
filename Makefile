@@ -15,10 +15,12 @@ web:
 build: web
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty ./cmd
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/bootyctl ./cmd/bootyctl
+	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty-zfs-agent ./cmd/booty-zfs-agent
 
 build-go:
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty ./cmd
 	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/bootyctl ./cmd/bootyctl
+	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.timestamp=$(TIMESTAMP)" -o bin/booty-zfs-agent ./cmd/booty-zfs-agent
 
 run: build
 	./bin/booty --dataDir=data/ --debug
