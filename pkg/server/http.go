@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/zfs/service"
 	"io"
 	"io/fs"
@@ -119,6 +120,8 @@ type Options struct {
 	// Monitor runs the lightweight built-in cluster health evaluator and 60m
 	// Argo CD application health ring buffer in lite monitoring mode.
 	Monitor *monitor.Monitor
+	// Auth authenticates API requests; nil is --auth=none.
+	Auth *auth.Authenticator
 }
 
 func uiFileSystem(o Options) http.FileSystem {
@@ -152,6 +155,7 @@ type Server struct {
 	joinMinter      *kubeadm.Minter
 	// zfsSvc overrides the ZFS service (tests only).
 	zfsSvc  *service.Service
+	auth    *auth.Authenticator
 	nowFunc func() time.Time
 	handler http.Handler
 }
@@ -178,7 +182,18 @@ func NewHandler(o Options) http.Handler {
 	s.monitorService = o.Monitor
 	s.setAutopilot(o.Autopilot)
 	s.setPowerTracker(o.Power)
+	s.auth = o.Auth
+	if s.auth == nil {
+		s.auth, _ = auth.New(auth.Config{Mode: auth.ModeNone}, nil)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/auth/login", s.auth.HandleLogin)
+	mux.HandleFunc("/auth/callback", s.auth.HandleCallback)
+	mux.HandleFunc("/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("/auth/me", s.handleAuthMe)
+	mux.HandleFunc("/auth/config", s.handleAuthConfig)
+	mux.HandleFunc("/auth/settings", s.handleAuthSettings)
+	mux.HandleFunc("/auth/audit", s.handleAuthAudit)
 	mux.HandleFunc("/", handleRoot)
 	mux.HandleFunc("/healthz", handleHealthz)
 	mux.HandleFunc("/ignition.json", s.handleIgnitionRequest)
@@ -231,7 +246,7 @@ func NewHandler(o Options) http.Handler {
 	// unclean paths such as /boot/sb//ipxe.efi with a 301. Both handlers
 	// clean the path themselves.
 	boot := bootHandler{files: o.BootFiles, secureBootDir: config.SecureBootPath()}
-	s.handler = logRequest(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.handler = logRequest(s.auth.Middleware(s.routeRole, auditTarget, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, bootPathPrefix) {
 			boot.ServeHTTP(w, r)
 			return
@@ -241,7 +256,7 @@ func NewHandler(o Options) http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	return s
 }
 

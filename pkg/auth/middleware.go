@@ -112,7 +112,7 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 			sw := &statusWriter{ResponseWriter: w}
 			w = sw
 			defer func() {
-				user, role, method := "", RoleNone, "none"
+				user, role, method := "", RoleNone, "anonymous"
 				if id != nil {
 					user, role, method = id.Username, id.Role, id.Method
 				}
@@ -129,6 +129,15 @@ func (a *Authenticator) Middleware(policy Policy, target func(*http.Request) str
 				}
 				a.Audit.Record(AuditEntry{Time: a.now().UTC(), User: user, Role: role, Method: r.Method, Route: r.URL.Path, Target: t.target, Status: st, Result: res, Remote: r.RemoteAddr, Auth: method})
 			}()
+		}
+		if need == Optional && errors.Is(err, ErrUnauthenticated) {
+			id, err = nil, nil
+			ctx := r.Context()
+			if t != nil {
+				ctx = context.WithValue(ctx, auditKey, t)
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
 		}
 		if err != nil {
 			if !errors.Is(err, ErrUnauthenticated) {

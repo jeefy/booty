@@ -1,0 +1,248 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/auth/authtest"
+	"github.com/jeefy/booty/pkg/hardware"
+)
+
+type authRoute struct {
+	method, path string
+	want         auth.Role
+}
+
+// authMatrix lists every route Booty serves with the role it needs.
+// Machine endpoints are auth.Public; keep docs/auth.md in sync.
+var authMatrix = []authRoute{
+	// Machine and login endpoints.
+	{"GET", "/", auth.Public},
+	{"GET", "/healthz", auth.Public},
+	{"GET", "/ignition.json?mac=02:00:00:00:00:01", auth.Public},
+	{"GET", "/ignition/user.json?mac=02:00:00:00:00:01", auth.Public},
+	{"GET", "/ignition/builtin.json?mac=02:00:00:00:00:01", auth.Public},
+	{"GET", "/booty.ipxe?mac=02:00:00:00:00:01", auth.Public},
+	{"GET", "/update-check?mac=02:00:00:00:00:01", auth.Public},
+	{"GET", "/version.txt", auth.Public},
+	{"GET", "/version.json", auth.Public},
+	{"POST", "/booted?mac=02:00:00:00:00:01", auth.Public},
+	{"POST", "/health?mac=02:00:00:00:00:01", auth.Public},
+	{"POST", "/cluster/ready?mac=02:00:00:00:00:01", auth.Public},
+	{"POST", "/fleet/enroll", auth.Public},
+	{"GET", "/fleet/k0s?arch=amd64", auth.Public},
+	{"GET", "/fleet/join.sh", auth.Public},
+	{"POST", "/alerts/notify", auth.Public},
+	{"POST", "/alerts/webhook/r1", auth.Public},
+	{"GET", "/monitor/apps", auth.Public},
+	{"GET", "/monitor/apps/x/history", auth.Public},
+	{"GET", "/data/flatcar/x", auth.Public},
+	{"GET", "/ui/index.html", auth.Public},
+	{"GET", "/boot/ipxe.efi", auth.Public},
+	{"GET", "/bluefin/02:00:00:00:00:01/bluefin-node.ign", auth.Public},
+	{"GET", "/auth/login", auth.Public},
+	{"GET", "/auth/callback", auth.Public},
+	{"POST", "/auth/logout", auth.Public},
+	{"GET", "/auth/me", auth.Public},
+	{"GET", "/auth/config", auth.Public},
+	{"POST", "/register", auth.Optional},
+	// Reads.
+	{"GET", "/hosts?mac=02:00:00:00:00:01", auth.RoleViewer},
+	{"GET", "/booty.json", auth.RoleViewer},
+	{"GET", "/info", auth.RoleViewer},
+	{"GET", "/flatcar/pin", auth.RoleViewer},
+	{"GET", "/config", auth.RoleViewer},
+	{"GET", "/config/template?name=ignition.yaml", auth.RoleViewer},
+	{"POST", "/config/template/validate", auth.RoleViewer},
+	{"GET", "/cluster", auth.RoleViewer},
+	{"GET", "/platform/status", auth.RoleViewer},
+	{"GET", "/apps", auth.RoleViewer},
+	{"GET", "/apps/catalog", auth.RoleViewer},
+	{"GET", "/apps/catalog/search?q=x", auth.RoleViewer},
+	{"GET", "/apps/repos", auth.RoleViewer},
+	{"GET", "/apps/x", auth.RoleViewer},
+	{"GET", "/alerts/receivers", auth.RoleViewer},
+	{"GET", "/alerts/active", auth.RoleViewer},
+	{"GET", "/alerts/silences", auth.RoleViewer},
+	{"GET", "/alerts/rules", auth.RoleViewer},
+	{"GET", "/autopilot", auth.RoleViewer},
+	{"GET", "/autopilot/reports/x.md", auth.RoleViewer},
+	{"GET", "/power", auth.RoleViewer},
+	{"GET", "/storage", auth.RoleViewer},
+	{"GET", "/api/zfs", auth.RoleViewer},
+	{"POST", "/api/zfs/preview", auth.RoleViewer},
+	{"GET", "/api/zfs/pools", auth.RoleViewer},
+	{"GET", "/api/zfs/events", auth.RoleViewer},
+	{"GET", "/api/zfs/metrics?node=n", auth.RoleViewer},
+	{"GET", "/api/zfs/snapshots/list", auth.RoleViewer},
+	// Mutations.
+	{"POST", "/unregister", auth.RoleOperator},
+	{"POST", "/flatcar/pin", auth.RoleOperator},
+	{"PUT", "/config/template?name=ignition.yaml", auth.RoleOperator},
+	{"POST", "/cluster/taint-control-plane", auth.RoleOperator},
+	{"POST", "/platform/promote", auth.RoleOperator},
+	{"POST", "/platform/mode", auth.RoleOperator},
+	{"POST", "/platform/bootstrap", auth.RoleOperator},
+	{"POST", "/platform/config", auth.RoleOperator},
+	{"POST", "/apps", auth.RoleOperator},
+	{"POST", "/apps/repos", auth.RoleOperator},
+	{"DELETE", "/apps/repos/x", auth.RoleOperator},
+	{"PUT", "/apps/x", auth.RoleOperator},
+	{"DELETE", "/apps/x", auth.RoleOperator},
+	{"POST", "/apps/x/secrets", auth.RoleOperator},
+	{"POST", "/alerts/receivers", auth.RoleOperator},
+	{"DELETE", "/alerts/receivers/x", auth.RoleOperator},
+	{"POST", "/alerts/test", auth.RoleOperator},
+	{"POST", "/alerts/silences", auth.RoleOperator},
+	{"DELETE", "/alerts/silences/x", auth.RoleOperator},
+	{"PUT", "/alerts/rules/x", auth.RoleOperator},
+	{"POST", "/fleet/token", auth.RoleOperator},
+	{"DELETE", "/fleet/token", auth.RoleOperator},
+	{"POST", "/autopilot/host/02:00:00:00:00:01/clear", auth.RoleOperator},
+	{"POST", "/autopilot/bluefin/release/1/clear", auth.RoleOperator},
+	{"POST", "/power/02:00:00:00:00:01/reboot", auth.RoleOperator},
+	{"POST", "/api/zfs/jobs", auth.RoleOperator},
+	{"POST", "/api/zfs/objects", auth.RoleOperator},
+	{"POST", "/somewhere/unknown", auth.RoleOperator},
+	{"GET", "/somewhere/unknown", auth.RoleViewer},
+	// Admin.
+	{"GET", "/cluster/kubeconfig", auth.RoleAdmin},
+	{"GET", "/auth/audit", auth.RoleAdmin},
+	{"GET", "/auth/settings", auth.RoleAdmin},
+}
+
+func TestRouteRoleMatrix(t *testing.T) {
+	s := &Server{}
+	for _, c := range authMatrix {
+		if got := s.routeRole(httptest.NewRequest(c.method, c.path, nil)); got != c.want {
+			t.Errorf("%s %s needs %v, want %v", c.method, c.path, got, c.want)
+		}
+	}
+}
+
+type authEnv struct {
+	srv    *httptest.Server
+	p      *authtest.Provider
+	tokens map[auth.Role]string
+}
+
+func newAuthEnv(t *testing.T) *authEnv {
+	t.Helper()
+	_, dir := newTestServer(t)
+	p := authtest.New(t)
+	a, err := auth.New(auth.Config{
+		Mode: auth.ModeOIDC, Issuer: p.Issuer(), ClientID: "booty", SessionKey: bytes.Repeat([]byte("k"), 32),
+		Mapping: auth.Mapping{Admin: []string{"admins"}, Operator: []string{"ops"}, Viewer: []string{"viewers"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &authEnv{p: p, tokens: map[auth.Role]string{}}
+	for role, group := range map[auth.Role]string{auth.RoleNone: "nobody", auth.RoleViewer: "viewers", auth.RoleOperator: "ops", auth.RoleAdmin: "admins"} {
+		e.tokens[role] = p.Sign(map[string]any{"iss": p.Issuer(), "sub": group, "aud": "booty", "email": group + "@x", "groups": []string{group}, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+	}
+	e.srv = httptest.NewServer(NewHandler(Options{WebDir: dir, BootFiles: testBootFiles, Auth: a}))
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+func (e *authEnv) do(t *testing.T, method, path, token string, body any) (int, string) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+// TestAuthEnforcedOnEveryRoute sends every route without credentials and
+// one role short of what it needs; the handler must never run.
+func TestAuthEnforcedOnEveryRoute(t *testing.T) {
+	e := newAuthEnv(t)
+	for _, c := range authMatrix {
+		if c.want == auth.Public || c.want == auth.Optional {
+			if st, body := e.do(t, c.method, c.path, "", nil); st == 401 || st == 403 {
+				t.Errorf("machine route %s %s refused without credentials: %d %s", c.method, c.path, st, body)
+			}
+			continue
+		}
+		if st, _ := e.do(t, c.method, c.path, "", nil); st != 401 {
+			t.Errorf("%s %s without credentials = %d, want 401", c.method, c.path, st)
+		}
+		if st, _ := e.do(t, c.method, c.path, e.tokens[c.want-1], nil); st != 403 {
+			t.Errorf("%s %s as %v = %d, want 403", c.method, c.path, c.want-1, st)
+		}
+	}
+	for _, path := range []string{"/booty.json", "/info", "/storage", "/auth/me"} {
+		if st, body := e.do(t, "GET", path, e.tokens[auth.RoleViewer], nil); st != 200 {
+			t.Errorf("viewer GET %s = %d %s", path, st, body)
+		}
+	}
+	if st, body := e.do(t, "GET", "/auth/audit?result=denied&limit=5", e.tokens[auth.RoleAdmin], nil); st != 200 || !strings.Contains(body, `"result":"denied"`) {
+		t.Errorf("admin audit = %d %s", st, body)
+	}
+	if st, _ := e.do(t, "GET", "/auth/audit?since=bogus", e.tokens[auth.RoleAdmin], nil); st != 400 {
+		t.Errorf("bad since = %d", st)
+	}
+}
+
+func TestRegisterSelfRegistrationOnly(t *testing.T) {
+	e := newAuthEnv(t)
+	host := map[string]any{"mac": "02:00:00:00:00:42", "hostname": "new", "os": "flatcar"}
+	if st, body := e.do(t, "POST", "/register", "", host); st != 200 {
+		t.Fatalf("anonymous create = %d %s", st, body)
+	}
+	host["hostname"] = "hijacked"
+	if st, _ := e.do(t, "POST", "/register", "", host); st != 403 {
+		t.Fatalf("anonymous overwrite = %d, want 403", st)
+	}
+	if st, _ := e.do(t, "POST", "/register", e.tokens[auth.RoleViewer], host); st != 403 {
+		t.Fatalf("viewer overwrite = %d, want 403", st)
+	}
+	if st, _ := e.do(t, "POST", "/register", "garbage", host); st != 401 {
+		t.Fatalf("invalid token = %d, want 401", st)
+	}
+	if h, _ := hardware.Get("02:00:00:00:00:42"); h.Hostname != "new" {
+		t.Fatalf("hostname changed to %q", h.Hostname)
+	}
+	host["hostname"] = "renamed"
+	if st, body := e.do(t, "POST", "/register", e.tokens[auth.RoleOperator], host); st != 200 {
+		t.Fatalf("operator overwrite = %d %s", st, body)
+	}
+	if h, _ := hardware.Get("02:00:00:00:00:42"); h.Hostname != "renamed" {
+		t.Fatalf("hostname %q", h.Hostname)
+	}
+	if st, body := e.do(t, "GET", "/auth/audit?route=/register", e.tokens[auth.RoleAdmin], nil); st != 200 || !strings.Contains(body, `"user":"ops@x"`) || !strings.Contains(body, `"target":"mac=02:00:00:00:00:42"`) {
+		t.Fatalf("audit = %d %s", st, body)
+	}
+}
+
+func TestZFSActorIsAuthenticatedUser(t *testing.T) {
+	r := httptest.NewRequest("POST", "/api/zfs/jobs", nil)
+	r.Header.Set("X-Booty-User", "spoofed")
+	if got := zfsActor(r); got != "anonymous" {
+		t.Fatalf("unauthenticated actor = %q", got)
+	}
+	r = r.WithContext(auth.WithIdentity(r.Context(), &auth.Identity{Username: "alice"}))
+	if got := zfsActor(r); got != "alice" {
+		t.Fatalf("actor = %q", got)
+	}
+}

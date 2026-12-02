@@ -29,6 +29,12 @@ const (
 // (booting machines, agents, static UI files).
 const Public = RoleNone
 
+// Optional is the requirement of endpoints that both machines (no
+// credentials) and users call: credentials are verified when present,
+// FromContext is nil without them, and the handler decides. Mutations
+// are audited either way.
+const Optional Role = -1
+
 func (r Role) String() string {
 	switch r {
 	case RoleViewer:

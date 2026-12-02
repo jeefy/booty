@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jeefy/booty/pkg/auth"
 	"io"
 	"net/http"
 	"net/url"
@@ -222,26 +223,15 @@ func (s *Server) zfsService() (*service.Service, error) {
 	return svc, nil
 }
 
-// zfsActor names the requesting user. Auth (A1) will replace this with
-// the authenticated identity; until then the X-Booty-User header or
-// "booty" is recorded.
-func zfsActor(r *http.Request) string {
-	if u := strings.TrimSpace(r.Header.Get("X-Booty-User")); u != "" {
-		return u
-	}
-	return "booty"
-}
+// zfsActor is the authenticated user recorded as requested-by.
+func zfsActor(r *http.Request) string { return auth.Actor(r) }
 
-// zfsRoute is one /api/zfs route. Role is the authorization level A1
-// will check ("read" or "write"); handlers stay auth-agnostic.
+// zfsRoute is one /api/zfs route. Role is "read" (viewer) or "write"
+// (operator); routeRole enforces it before the handler runs.
 type zfsRoute struct {
 	role    string
 	handler func(*service.Service, http.ResponseWriter, *http.Request)
 }
-
-// zfsAuthorize is the per-route authorization hook (A1). It allows
-// everything until auth lands.
-var zfsAuthorize = func(r *http.Request, role string) bool { return true }
 
 func (s *Server) handleZFS(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/zfs"), "/")
@@ -251,10 +241,7 @@ func (s *Server) handleZFS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown ZFS endpoint")
 		return
 	}
-	if !zfsAuthorize(r, route.role) {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
+	auth.SetAuditTarget(r, strings.Join(parts, "/"))
 	svc, err := s.zfsService()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
