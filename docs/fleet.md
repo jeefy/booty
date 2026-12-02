@@ -116,10 +116,87 @@ Booty does not build images.
 | GET | `/api/fleet/devices?labelSelector=&status=&updated=&fleet=` | viewer |
 | GET | `/api/fleet/devices/<name>` | viewer |
 | PUT | `/api/fleet/devices/<name>/labels` `{labels}` | operator |
-| GET | `/api/fleet/fleets` | viewer |
+| GET | `/api/fleet/fleets` (adds `managedBy`, `osImage`) | viewer |
+| POST | `/api/fleet/fleets` `{fleet}` | operator |
+| GET | `/api/fleet/fleets/<name>` (`{fleet, managedBy, rollout}`) | viewer |
+| PUT | `/api/fleet/fleets/<name>` `{fleet}` | operator |
+| DELETE | `/api/fleet/fleets/<name>?confirm=<name>` | operator |
+| GET | `/api/fleet/fleets/<name>/templateversions[/<version>]` | viewer |
+| GET | `/api/fleet/fleets/<name>/rollout` | viewer |
+| POST | `/api/fleet/fleets/<name>/resume` `{confirm, successThreshold}` | operator |
+| POST | `/api/fleet/fleets/<name>/rollback` `{confirm, templateVersion}` | operator |
+| POST | `/api/fleet/fleets/<name>/pause` (always 501, see below) | operator |
+| GET | `/api/fleet/gitsources` (ResourceSyncs and Repositories) | viewer |
 | GET | `/api/fleet/events?device=&fleet=&reason=&since=&limit=` | viewer |
 | GET | `/api/fleet/stream` (SSE: enrollments, devices, error, ready; 5 s) | viewer |
 | GET | `/fleet/bundle/<id>` (public, single use) | — |
 
 Deciding a request that is no longer pending returns 409. Mutations are
 written to the audit log with the logged-in user.
+
+## Fleets and rollouts
+
+A fleet selects devices by label and holds a device template (OS image,
+config, applications). Every template change makes Flight Control freeze
+a new **template version** (`v<generation>`) and roll it out.
+
+```sh
+bootyctl fleet fleets                      # list
+bootyctl fleet fleets apply -f bluefin.yaml
+bootyctl fleet fleets versions bluefin
+bootyctl fleet fleets rollout bluefin      # per-batch progress
+bootyctl fleet fleets rollback bluefin --to v3 --confirm bluefin
+bootyctl fleet fleets resume bluefin --confirm bluefin [--success-threshold 50%]
+```
+
+The web UI has the same under **Fleet → Fleets & rollouts**, including a
+batch-sequence editor.
+
+### Batches
+
+Without `spec.rolloutPolicy.deviceSelection` every device gets a new
+version at once. With a `BatchSequence`, each batch (label selector,
+optional `limit` count or percentage, optional `successThreshold`) updates
+in order; remaining devices form a final implicit batch:
+
+```yaml
+spec:
+  rolloutPolicy:
+    successThreshold: 90%
+    deviceSelection:
+      strategy: BatchSequence
+      sequence:
+        - selector: {matchLabels: {ring: canary}}
+          limit: 1
+        - selector: {matchLabels: {ring: stable}}
+          limit: 50%
+```
+
+The next batch starts automatically once a batch meets its threshold
+(default 90%). Changing the batch sequence restarts an in-progress rollout.
+
+### Pause, resume, rollback
+
+Flight Control (v1.4) has no pause/resume/rollback calls, so Booty maps
+them:
+
+- **Pause** is not offered (`/pause` returns 501). Batch approval lives in
+  controller-owned annotations the API ignores, and every policy edit that
+  could hold a batch restarts the sequence.
+- **Resume**: a batch that ends below its threshold suspends the rollout.
+  Resume lowers the fleet-level `successThreshold` to at most the last
+  batch's success (not part of the batch digest, so the rollout continues
+  rather than restarting). It stays lowered until you edit it back. A
+  batch with its own threshold can't be resumed this way.
+- **Rollback** copies an earlier template version's spec into the fleet;
+  that creates a new version that rolls out under the same policy.
+
+All three require typing the fleet name.
+
+### GitOps-managed fleets
+
+A fleet created by a ResourceSync has `metadata.owner:
+ResourceSync/<name>`, and Flight Control refuses API edits to it. For such
+fleets Booty does not write: edits, resume, rollback and delete answer
+`{"mode": "patch", "gitops": {...}}` with the repository, path, a YAML
+merge patch and the full manifest to commit.
