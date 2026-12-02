@@ -241,3 +241,36 @@ ResourceSync/<name>`, and Flight Control refuses API edits to it. For such
 fleets Booty does not write: edits, resume, rollback and delete answer
 `{"mode": "patch", "gitops": {...}}` with the repository, path, a YAML
 merge patch and the full manifest to commit.
+
+## Workstation telemetry
+
+Enable with `bootyctl platform fleet --telemetry` (requires `monitoring: prometheus`).
+Path: device otelcol → `telemetry.<fleet domain>:4317` (TLS passthrough, device mTLS)
+→ flightctl telemetry gateway → in-cluster OTel collector (`fleet-telemetry` ns)
+→ Prometheus exporter scraped by a ServiceMonitor. Metrics only; journald logs
+are not collected because no log store exists.
+
+Add the config provider to a fleet with `bootyctl fleet telemetry <fleet>`
+(`--off` removes it) or the "Workstation telemetry" toggle in the fleet editor.
+Temperature, battery and bootc status need a node_exporter in the OS image on
+`127.0.0.1:9101` exposing `node_hwmon_temp_celsius`,
+`node_power_supply_capacity` and `booty_bootc_staged_failed`.
+
+Alerts: WorkstationStale (72h), DiskFull, MemoryPressure, Hot, BatteryLow,
+BootcUpdateFailing. `bootyctl fleet health <device>` and the device panel show
+the latest values.
+
+## Image checks
+
+`bootyctl platform fleet --image-checks [--image-severity CRITICAL]
+[--image-public-key key.pub] [--image-keyless-identity RE --image-keyless-issuer URL]`
+deploys a Trivy server; each scan runs a pod in the `trivy` namespace
+(Trivy client + one Cosign container per signer). Configuring any signer makes
+a valid signature mandatory. Results are cached for 6h.
+
+When a fleet's `os.image` changes, the write is refused (409) while the check
+runs or if it blocks/fails. To roll out anyway, type the image:
+`bootyctl fleet fleets apply -f f.yaml --override-image-check <image>`; the
+override is recorded as an `imagecheck.override` event. GitOps-managed fleets
+are never blocked; the report is shown next to the patch.
+`bootyctl fleet image-check <image> -w` runs a check by hand.

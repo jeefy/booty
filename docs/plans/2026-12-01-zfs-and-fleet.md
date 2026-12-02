@@ -103,3 +103,13 @@ rendered CLI preview and typed confirmation.
   against file-backed pools (`truncate` + `zpool create` on a runner with
   `zfsutils-linux`). SMART, SES enclosures, TPM2/Tang and real disks have no
   e2e environment and are covered by fixture tests only.
+
+## Status (F5)
+
+Done: telemetry collector addon + alert rules, otelcol config provider,
+device health API/CLI/UI, Trivy/Cosign image checks with rollout gate,
+typed audited override, CLI and web support. Unit tests and helm render pass.
+
+Not verified on hardware: OTLP end-to-end through the flightctl gateway,
+on-device node_exporter metrics, Trivy/Cosign pods against a real registry,
+alert firing. Settings page has no telemetry/image-check form yet (CLI/API only).
