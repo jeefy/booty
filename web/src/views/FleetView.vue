@@ -9,7 +9,11 @@ import {
   fleetEnrollments,
   fleetEvents,
   fleetFleets,
-  fleetSetDeviceLabels
+  fleetSetDeviceLabels,
+  fleetResumeDevice,
+  fleetDecommissionDevice,
+  fleetRendered,
+  type FleetRenderedView
 } from '@/api'
 import {
   FLEET_LABEL_KEYS,
@@ -25,6 +29,7 @@ import {
 } from '@/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import DeviceConsole from '../components/DeviceConsole.vue'
 import FleetFleets from '@/components/FleetFleets.vue'
 
 type Tab = 'enrollments' | 'devices' | 'fleets' | 'bundle' | 'events'
@@ -110,6 +115,39 @@ const shown = computed(() =>
         labelList(d.labels).some((l) => l.includes(filter.text)))
   )
 )
+const rendered = ref<FleetRenderedView | null>(null)
+const decomTarget = ref<'Unenroll' | 'FactoryReset'>('Unenroll')
+const decomConfirm = ref('')
+const deviceMsg = ref('')
+const showConsole = ref(false)
+
+async function loadRendered(name: string) {
+  try {
+    rendered.value = await fleetRendered(name)
+  } catch {
+    rendered.value = null
+  }
+}
+
+async function resumeDevice() {
+  if (!selected.value) return
+  const r = await fleetResumeDevice(selected.value.metadata.name)
+  deviceMsg.value = `Resumed ${r.resumed} device(s).`
+  await loadRendered(selected.value.metadata.name)
+}
+
+async function decommission() {
+  const d = selected.value
+  if (!d || decomConfirm.value !== d.metadata.name) return
+  try {
+    await fleetDecommissionDevice(d.metadata.name, decomTarget.value, decomConfirm.value)
+    deviceMsg.value = `Decommission (${decomTarget.value}) requested.`
+    decomConfirm.value = ''
+  } catch (e) {
+    deviceMsg.value = String(e)
+  }
+}
+
 const selected = ref<FlightctlDevice | null>(null)
 const deviceEvents = ref<FlightctlEvent[]>([])
 const labelEdit = ref('')
@@ -117,6 +155,9 @@ const labelEdit = ref('')
 async function showDevice(name: string) {
   try {
     selected.value = await fleetDevice(name)
+    showConsole.value = false
+    deviceMsg.value = ''
+    void loadRendered(name)
     labelEdit.value = labelList(selected.value.metadata.labels).join(',')
     deviceEvents.value = await fleetEvents({ device: name })
   } catch (e) {
@@ -385,6 +426,66 @@ onBeforeUnmount(() => source?.close())
             Save labels
           </button>
         </form>
+        <div v-if="rendered" class="small mb-2" data-test="fleet-drift">
+          <strong>Rendered spec</strong>
+          ({{ rendered.base
+          }}<template v-if="rendered.templateVersion"> {{ rendered.templateVersion }}</template
+          >)
+          <span v-if="rendered.outdated" class="badge text-bg-warning"
+            >fleet is at {{ rendered.fleetTemplateVersion }}</span
+          >
+          <span v-if="rendered.conflictPaused" class="badge text-bg-danger">paused</span>
+          <span v-if="!rendered.diff.length"> — no drift</span>
+          <ul v-else class="mono mb-0">
+            <li v-for="c in rendered.diff" :key="c.path">
+              {{ c.op }} {{ c.path }}<em v-if="c.parameterized"> (parameterized)</em>
+            </li>
+          </ul>
+        </div>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          <button
+            data-requires="operator"
+            type="button"
+            class="btn btn-sm btn-outline-primary"
+            data-test="fleet-resume"
+            @click="resumeDevice"
+          >
+            Resume
+          </button>
+          <button
+            data-requires="operator"
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            data-test="fleet-console-toggle"
+            @click="showConsole = !showConsole"
+          >
+            Console
+          </button>
+          <form class="input-group input-group-sm w-auto" @submit.prevent="decommission">
+            <select v-model="decomTarget" class="form-select" aria-label="Decommission target">
+              <option value="Unenroll">Unenroll</option>
+              <option value="FactoryReset">FactoryReset</option>
+            </select>
+            <input
+              v-model="decomConfirm"
+              class="form-control"
+              :placeholder="`type ${selected.metadata.name}`"
+              aria-label="Confirm device name"
+              data-test="fleet-decom-confirm"
+            />
+            <button
+              data-requires="operator"
+              type="submit"
+              class="btn btn-outline-danger"
+              data-test="fleet-decommission"
+              :disabled="decomConfirm !== selected.metadata.name"
+            >
+              Decommission
+            </button>
+          </form>
+        </div>
+        <p v-if="deviceMsg" class="small" data-test="fleet-device-msg">{{ deviceMsg }}</p>
+        <DeviceConsole v-if="showConsole" :device="selected.metadata.name" class="mb-2" />
         <ul class="small mb-0">
           <li v-for="(e, i) in deviceEvents" :key="i">
             {{ e.metadata.creationTimestamp }} {{ e.reason }}: {{ e.message }}

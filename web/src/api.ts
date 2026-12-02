@@ -328,6 +328,54 @@ export function fleetSetDeviceLabels(
   })
 }
 
+export function fleetResumeDevice(name: string): Promise<{ resumed: number }> {
+  return apiPost(`/api/fleet/devices/${encodeURIComponent(name)}/resume`, {})
+}
+
+export function fleetDecommissionDevice(
+  name: string,
+  target: 'Unenroll' | 'FactoryReset',
+  confirm: string
+): Promise<unknown> {
+  return apiPost(`/api/fleet/devices/${encodeURIComponent(name)}/decommission`, { target, confirm })
+}
+
+export interface FleetSpecChange {
+  path: string
+  op: 'added' | 'removed' | 'changed'
+  template?: unknown
+  rendered?: unknown
+  parameterized?: boolean
+}
+
+export interface FleetRenderedView {
+  device: string
+  fleet?: string
+  base: string
+  templateVersion?: string
+  fleetTemplateVersion?: string
+  outdated: boolean
+  renderedVersion?: string
+  conflictPaused: boolean
+  diff: FleetSpecChange[]
+}
+
+export function fleetRendered(name: string): Promise<FleetRenderedView> {
+  return request<FleetRenderedView>(`/api/fleet/devices/${encodeURIComponent(name)}/rendered`)
+}
+
+/** WebSocket URL of a device console (no credentials in it). */
+export function fleetConsoleURL(name: string, reason: string, cols: number, rows: number): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const q = new URLSearchParams({
+    reason,
+    cols: String(cols),
+    rows: String(rows),
+    term: 'xterm-256color'
+  })
+  return `${proto}//${window.location.host}/api/fleet/devices/${encodeURIComponent(name)}/console?${q}`
+}
+
 export function fleetFleets(): Promise<FlightctlFleet[]> {
   return request<{ items?: FlightctlFleet[] }>('/api/fleet/fleets').then((r) => r.items ?? [])
 }

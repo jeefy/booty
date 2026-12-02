@@ -31,6 +31,11 @@ export function readCookie(name: string): string {
   return ''
 }
 
+/** The CSRF token (cookie, else the one /auth/me returned). */
+export function currentCSRF(): string {
+  return readCookie('booty_csrf') || csrfToken
+}
+
 export function loginURL(): string {
   const ret = window.location.pathname + window.location.search + window.location.hash
   return `/auth/login?return=${encodeURIComponent(ret)}`
