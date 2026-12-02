@@ -25,7 +25,9 @@ func fakeBooty(t *testing.T, p *authtest.Provider) *httptest.Server {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/auth/config", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(a.ClientConfig(r.Context())) })
+	mux.HandleFunc("/auth/config", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(a.ClientConfig(r.Context()))
+	})
 	mux.HandleFunc("/auth/me", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(a.Describe(r)) })
 	mux.Handle("/platform/status", a.Middleware(func(*http.Request) auth.Role { return auth.RoleViewer }, auth.QueryTarget, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"distribution":"k0s"}`))
