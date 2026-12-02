@@ -140,6 +140,7 @@ Every flag can be set on the command line or through the environment as `BOOTY_<
 | `--platform` | `off` | `solo` or `fleet` homelab platform mode (one-way `solo -> fleet`) |
 | `--proxyDHCP` | off | Answer PXE clients alongside the existing DHCP server |
 | `--secureBoot` | off | Answer UEFI HTTP Boot clients with the signed iPXE shim |
+| `--oidcIssuer` / `--auth` | none | Require OIDC login for the API and UI ([docs/auth.md](docs/auth.md)) |
 
 `--serverIP` is the address booting machines use to reach Booty. When left empty it is autodetected at startup from the default route (logged as `serverIP autodetected`). Set it explicitly whenever that address is not what clients should use -- behind a MetalLB/keepalived VIP, a NAT or a hostPort mapping the node IP is the wrong answer. `--serverHttpPort` only matters when clients reach Booty on a different port than it listens on (port mapping); it defaults to `--httpPort`, and `:80` is omitted from generated URLs.
 
@@ -154,7 +155,8 @@ Every flag can be set on the command line or through the environment as `BOOTY_<
 * [Storage](docs/storage.md) -- release layout, retention and pruning, the Storage page
 * [Power](docs/power.md) -- power tracking, Wake-on-LAN, reboot and shutdown
 * [Configuration](docs/configuration.md) -- full flag/environment reference and the config view and editor
-* [Trust model and capabilities](docs/trust-model.md) -- no authentication by design; the capabilities the server needs
+* [Authentication and roles](docs/auth.md) -- OIDC login, viewer/operator/admin, audit log, `bootyctl login`, bundled Dex
+* [Trust model and capabilities](docs/trust-model.md) -- what stays unauthenticated (boot endpoints); the capabilities the server needs
 * [Examples and development](docs/development.md) -- example configs, building, testing, CI
 
 ## Additional thoughts

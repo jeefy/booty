@@ -11,13 +11,22 @@ Usage:
   booty [command]
 
 Available Commands:
-  completion  Generate the autocompletion script for the specified shell
-  help        Help about any command
-  init        Create a data directory with a starter Butane template and an empty hardware map
-  node-reboot Reboot (or, with --poweroff, power off) the host this runs on: sync, then SIGRTMIN+5 (or +4) to PID 1
+  completion      Generate the autocompletion script for the specified shell
+  deploy-watchdog Auto-revert recent Renovate commits that leave an Argo CD application degraded
+  help            Help about any command
+  init            Create a data directory with a starter Butane template and an empty hardware map
+  node-reboot     Reboot (or, with --poweroff, power off) the host this runs on: sync, then SIGRTMIN+5 (or +4) to PID 1
+  pr-gate         Evaluate open Renovate PRs for soak periods, hold labels, and stalled automerge
 
 Flags:
       --allowUnverifiedFedoraRPMs          Install unpinned Fedora RPMs even when their repository metadata cannot verify them
+      --auth string                        API authentication: 'oidc' (login through --oidcIssuer; required roles enforced on every API route) or 'none' (anyone who reaches the port may do anything; logs a warning). Empty is 'oidc' when --oidcIssuer is set, else 'none'. See docs/auth.md
+      --authAdmins strings                 Groups (or user:<name>, or *) mapped to the admin role
+      --authDefaultRole string             Role of an authenticated user matching no mapping: none, viewer, operator or admin (default "none")
+      --authOperators strings              Groups (or user:<name>, or *) mapped to the operator role
+      --authPublicURL string               External base URL of Booty (https://booty.example); sets the OIDC redirect URI and the Secure cookie flag. Empty derives it from each request
+      --authSessionTTL duration            Lifetime of a web UI login session (default 12h0m0s)
+      --authViewers strings                Groups (or user:<name>, or *) mapped to the viewer role
       --autoRegister string                Register unknown MACs on their first /booty.ipxe or /ignition.json fetch (bluefin: their first UEFI HTTP Boot netboot UKI fetch, which ProxyDHCP then offers every unknown x86-64 HTTP Boot client) as this OS (flatcar, coreos or bluefin) instead of sending them to the brig; empty disables
       --autopilot string                   Self-healing upgrades: 'off', 'guard' (health gate, retry, downgrade to lastGood and fleet hold for every OS; rollout order unchanged) or 'full' (guard plus the Bluefin canary-serial rollout, timeout/retry, quarantine and skip-to-next). Reboots go through kured when it runs in the cluster, else --rebootSSHKey, else the Kubernetes API (default "off")
       --autopilotCooldown duration         Minimum time between the starts of two waves of the same OS (the non-canary hosts move together into the newest soaked release). 0 disables the cooldown
@@ -76,6 +85,15 @@ Flags:
       --kubeletUnitsURL string             Base URL the kubeadm-worker profile fetches kubelet/kubelet.service and kubeadm/10-kubeadm.conf from (pin or mirror it) (default "https://raw.githubusercontent.com/kubernetes/release/master/cmd/krel/templates/latest")
       --ociGC                              No-op kept so an old command line still starts (default true) (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
       --ociGCEmpty                         No-op kept so an old command line still starts (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
+      --oidcCLIClientID string             OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two
+      --oidcClientID string                OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)
+      --oidcClientSecret string            OIDC client secret of the web UI client (prefer --oidcClientSecretFile)
+      --oidcClientSecretFile string        File holding the OIDC client secret
+      --oidcGroupsClaim string             ID token claim holding the user's groups (default "groups")
+      --oidcIssuer string                  OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)
+      --oidcScopes strings                 Scopes requested at login (default openid,profile,email,groups)
+      --oidcUsernameClaim string           ID token claim used as the username (default email, then preferred_username, name, sub)
+      --platform string                    Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; starting persisted fleet state with --platform=solo is refused (default "off")
       --podCIDR string                     Pod network CIDR of the cluster (default "10.244.0.0/16")
       --profile string                     Node profile appended to the builtin Ignition fragment for flatcar/coreos hosts: '' or 'kubeadm-worker' (CNI plugins, kubeadm/kubelet/kubectl/crictl, kubelet units, kubeadm join on every boot); bluefin workers get the same join through the kubeadm sysext in their node Ignition
       --proxyDHCP                          EXPERIMENTAL: answer PXE clients as a ProxyDHCP server (UDP 67 + 4011) so the network's DHCP server needs no next-server/filename

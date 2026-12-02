@@ -227,9 +227,9 @@ the same mapping.
 ## Z6: Booty API, UI and CLI
 
 Booty serves the ZFS resources under `/api/zfs` through the Kubernetes API
-(`pkg/zfs/service`, routes in `pkg/server/zfs.go`). Every route has a role
-(`read` or `write`) for the coming auth middleware (A1); until then all
-requests are allowed and `X-Booty-User` (default `booty`) is recorded as
+(`pkg/zfs/service`, routes in `pkg/server/zfs.go`). Reads and previews
+need the viewer role, everything else operator ([auth.md](auth.md)); the
+logged-in user (or `anonymous` with `--auth=none`) is recorded as
 `storage.bluefin.io/requested-by`.
 
 | Method | Path | |
