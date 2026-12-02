@@ -135,6 +135,21 @@ func init() {
 	flags.Duration(config.AutopilotDrainTO, config.DefaultAutopilotDrainTimeout, "How long the API actuator keeps retrying evictions refused by a PodDisruptionBudget before it gives up on draining a node")
 	flags.String(config.RebootSSHKey, "", "Private key for the SSH actuator (as core with sudo on every OS; host keys pinned on first use in --dataDir/autopilot/known_hosts); reboots go through kured when it runs in the cluster, else this key, else the Kubernetes API; empty disables it")
 	flags.String(config.Platform, config.PlatformOff, "Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; starting persisted fleet state with --platform=solo is refused")
+	flags.String(config.Auth, "", "API authentication: 'oidc' (login through --oidcIssuer; required roles enforced on every API route) or 'none' (anyone who reaches the port may do anything; logs a warning). Empty is 'oidc' when --oidcIssuer is set, else 'none'. See docs/auth.md")
+	flags.String(config.OIDCIssuer, "", "OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)")
+	flags.String(config.OIDCClientID, "", "OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)")
+	flags.String(config.OIDCClientSecret, "", "OIDC client secret of the web UI client (prefer --oidcClientSecretFile)")
+	flags.String(config.OIDCClientSecretFile, "", "File holding the OIDC client secret")
+	flags.String(config.OIDCCLIClientID, "", "OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two")
+	flags.StringSlice(config.OIDCScopes, nil, "Scopes requested at login (default openid,profile,email,groups)")
+	flags.String(config.OIDCGroupsClaim, "groups", "ID token claim holding the user's groups")
+	flags.String(config.OIDCUsernameClaim, "", "ID token claim used as the username (default email, then preferred_username, name, sub)")
+	flags.String(config.AuthPublicURL, "", "External base URL of Booty (https://booty.example); sets the OIDC redirect URI and the Secure cookie flag. Empty derives it from each request")
+	flags.Duration(config.AuthSessionTTL, 12*time.Hour, "Lifetime of a web UI login session")
+	flags.StringSlice(config.AuthAdmins, nil, "Groups (or user:<name>, or *) mapped to the admin role")
+	flags.StringSlice(config.AuthOperators, nil, "Groups (or user:<name>, or *) mapped to the operator role")
+	flags.StringSlice(config.AuthViewers, nil, "Groups (or user:<name>, or *) mapped to the viewer role")
+	flags.String(config.AuthDefaultRole, "none", "Role of an authenticated user matching no mapping: none, viewer, operator or admin")
 
 	for _, name := range []string{config.OCIGC, config.OCIGCEmpty} {
 		if err := flags.MarkDeprecated(name, "the OCI image cache was removed; the flag does nothing and goes away in the next release"); err != nil {
@@ -497,7 +512,13 @@ func startServers(ctx context.Context, subs *subsystems) (*runningServers, error
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, fmt.Errorf("embedded web ui: %w", err)
 	}
+	authn, err := newAuthenticator()
+	if err != nil {
+		srv.tftp.Shutdown(5 * time.Second)
+		return nil, err
+	}
 	srv.http, err = server.Start(server.Options{
+		Auth:      authn,
 		Context:   ctx,
 		WebFS:     webFS,
 		WebDir:    viper.GetString(config.WebDir),
