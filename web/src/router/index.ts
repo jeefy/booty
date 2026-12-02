@@ -12,6 +12,7 @@ const router = createRouter({
     { path: '/alerts', name: 'alerts', component: () => import('../views/AlertsView.vue') },
     { path: '/storage', name: 'storage', component: () => import('../views/StorageView.vue') },
     { path: '/cache', redirect: '/storage' },
+    { path: '/zfs', name: 'zfs', component: () => import('../views/ZFSView.vue') },
     { path: '/config', name: 'config', component: () => import('../views/ConfigView.vue') },
     {
       path: '/autopilot',

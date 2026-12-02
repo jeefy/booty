@@ -48,6 +48,9 @@ watch(
             <RouterLink class="nav-link" to="/storage">Storage</RouterLink>
           </li>
           <li class="nav-item">
+            <RouterLink class="nav-link" to="/zfs">ZFS</RouterLink>
+          </li>
+          <li class="nav-item">
             <RouterLink class="nav-link" to="/autopilot">Autopilot</RouterLink>
           </li>
           <li class="nav-item">

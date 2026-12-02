@@ -19,7 +19,15 @@ import {
   type RawInfo,
   type RawPowerStatus,
   type RawStorage,
-  type Storage
+  type Storage,
+  type ZFSApplyResult,
+  type ZFSEvent,
+  type ZFSJobRequest,
+  type ZFSJobResult,
+  type ZFSObject,
+  type ZFSPreview,
+  type ZFSResource,
+  type ZFSSample
 } from '@/types'
 
 export class ApiError extends Error {
@@ -184,4 +192,45 @@ export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message
   if (err instanceof Error) return err.message
   return String(err)
+}
+
+// ZFS (/api/zfs). Mutations always go through a preview and a typed
+// confirmation; the server enforces both.
+
+export function zfsList(resource: ZFSResource): Promise<ZFSObject[]> {
+  return request<{ items?: ZFSObject[] }>(`/api/zfs/${resource}`).then((r) => r.items ?? [])
+}
+
+export function zfsPreview(object: Record<string, unknown>, gitops = false): Promise<ZFSPreview> {
+  return apiPost<ZFSPreview>('/api/zfs/preview', { object, gitops })
+}
+
+export function zfsCreateJob(req: ZFSJobRequest): Promise<ZFSJobResult> {
+  return apiPost<ZFSJobResult>('/api/zfs/jobs', req)
+}
+
+export function zfsApply(
+  object: Record<string, unknown>,
+  confirm: string,
+  gitops = false
+): Promise<ZFSApplyResult> {
+  return apiPost<ZFSApplyResult>('/api/zfs/objects', { object, confirm, gitops })
+}
+
+export function zfsEvents(): Promise<ZFSEvent[]> {
+  return request<{ items?: ZFSEvent[] }>('/api/zfs/events').then((r) => r.items ?? [])
+}
+
+export function zfsMetrics(node: string): Promise<ZFSSample[]> {
+  return request<{ samples?: ZFSSample[] }>(
+    `/api/zfs/metrics?node=${encodeURIComponent(node)}`
+  ).then((r) => r.samples ?? [])
+}
+
+export function zfsSnapshotURL(
+  endpoint: 'list' | 'browse' | 'file' | 'diff',
+  params: Record<string, string>
+): string {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== ''))
+  return `/api/zfs/snapshots/${endpoint}?${q.toString()}`
 }
