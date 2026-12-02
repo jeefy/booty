@@ -110,7 +110,7 @@ func TestIntegrationProtection(t *testing.T) {
 	kube.secrets[DefaultNamespace+"/k"] = map[string][]byte{SecretSSHKey: []byte("x"), SecretKnownHosts: []byte("localhost x")}
 	kube.put(KindPipeline, "ns/r", zfsv1.ZFSReplicationPipeline{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "ns", UID: "u"},
 		Spec: zfsv1.ZFSReplicationPipelineSpec{Source: zfsv1.ReplicationEndpoint{NodeName: "n1", Dataset: src + "/data"},
-			Target: zfsv1.ReplicationEndpoint{Dataset: dst + "/data", SSH: &zfsv1.SSHEndpoint{Host: "localhost", SecretName: "k"}},
+			Target:     zfsv1.ReplicationEndpoint{Dataset: dst + "/data", SSH: &zfsv1.SSHEndpoint{Host: "localhost", SecretName: "k"}},
 			Compressed: true, Resumable: true, Schedule: "* * * * *"}})
 	for i := 0; i < 2; i++ {
 		now = now.Add(2 * time.Minute)
