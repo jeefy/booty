@@ -85,6 +85,7 @@ const canConfirm = computed(
           />
         </label>
         <button
+          data-requires="operator"
           class="btn btn-sm btn-danger"
           :disabled="!canConfirm"
           data-test="zfs-confirm"
@@ -92,9 +93,22 @@ const canConfirm = computed(
         >
           {{ actionLabel || 'Confirm' }}
         </button>
-        <button class="btn btn-sm btn-outline-secondary" @click="emit('cancel')">Cancel</button>
+        <button
+          data-requires="viewer"
+          class="btn btn-sm btn-outline-secondary"
+          @click="emit('cancel')"
+        >
+          Cancel
+        </button>
       </div>
-      <button v-else class="btn btn-sm btn-outline-secondary" @click="emit('cancel')">Close</button>
+      <button
+        v-else
+        data-requires="viewer"
+        class="btn btn-sm btn-outline-secondary"
+        @click="emit('cancel')"
+      >
+        Close
+      </button>
     </div>
   </div>
 </template>

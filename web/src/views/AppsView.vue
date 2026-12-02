@@ -322,7 +322,12 @@ onMounted(() => {
   <div>
     <div class="page-header">
       <h2>Apps</h2>
-      <button class="btn btn-sm btn-outline-primary" type="button" @click="openInstallCustom()">
+      <button
+        data-requires="operator"
+        class="btn btn-sm btn-outline-primary"
+        type="button"
+        @click="openInstallCustom()"
+      >
         + Custom Helm / OCI Chart
       </button>
     </div>
@@ -333,6 +338,7 @@ onMounted(() => {
     <ul class="nav nav-tabs mb-3" role="tablist">
       <li class="nav-item">
         <button
+          data-requires="viewer"
           class="nav-link"
           :class="{ active: activeTab === 'installed' }"
           type="button"
@@ -344,6 +350,7 @@ onMounted(() => {
       </li>
       <li class="nav-item">
         <button
+          data-requires="viewer"
           class="nav-link"
           :class="{ active: activeTab === 'curated' }"
           type="button"
@@ -355,6 +362,7 @@ onMounted(() => {
       </li>
       <li class="nav-item">
         <button
+          data-requires="viewer"
           class="nav-link"
           :class="{ active: activeTab === 'artifacthub' }"
           type="button"
@@ -366,6 +374,7 @@ onMounted(() => {
       </li>
       <li class="nav-item">
         <button
+          data-requires="viewer"
           class="nav-link"
           :class="{ active: activeTab === 'repos' }"
           type="button"
@@ -444,6 +453,7 @@ onMounted(() => {
                 </td>
                 <td class="text-end text-nowrap">
                   <button
+                    data-requires="operator"
                     class="btn btn-sm btn-outline-secondary me-1"
                     type="button"
                     @click="openEditApp(app)"
@@ -451,6 +461,7 @@ onMounted(() => {
                     Values
                   </button>
                   <button
+                    data-requires="operator"
                     class="btn btn-sm btn-outline-secondary me-1"
                     type="button"
                     @click="openSecretsModal(app)"
@@ -458,6 +469,7 @@ onMounted(() => {
                     Secrets
                   </button>
                   <button
+                    data-requires="operator"
                     class="btn btn-sm btn-outline-danger"
                     type="button"
                     @click="uninstallApp(app.name)"
@@ -489,6 +501,7 @@ onMounted(() => {
                 {{ app.stateful ? 'Stateful' : 'Stateless' }}
               </span>
               <button
+                data-requires="operator"
                 class="btn btn-sm btn-primary"
                 type="button"
                 :disabled="installedNames.has(app.id)"
@@ -514,7 +527,7 @@ onMounted(() => {
           <button
             class="btn btn-primary"
             type="submit"
-            data-requires="operator"
+            data-requires="viewer"
             :disabled="searchBusy"
             data-testid="artifacthub-search-btn"
           >
@@ -534,6 +547,7 @@ onMounted(() => {
             </div>
             <div class="d-flex gap-2">
               <button
+                data-requires="operator"
                 class="btn btn-sm btn-primary"
                 type="button"
                 @click="installFromArtifactHub(selectedDetail)"
@@ -541,6 +555,7 @@ onMounted(() => {
                 Configure &amp; Install
               </button>
               <button
+                data-requires="viewer"
                 class="btn btn-sm btn-outline-secondary"
                 type="button"
                 @click="selectedDetail = null"
@@ -568,6 +583,7 @@ onMounted(() => {
               <div class="small text-secondary mono">{{ item.repoName }} · ★ {{ item.stars }}</div>
             </div>
             <button
+              data-requires="viewer"
               class="btn btn-sm btn-outline-primary"
               type="button"
               @click="inspectArtifactHubChart(item)"
@@ -630,6 +646,7 @@ onMounted(() => {
               </td>
               <td class="text-end">
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-primary me-1"
                   type="button"
                   @click="openInstallCustom(r.url)"
@@ -637,6 +654,7 @@ onMounted(() => {
                   Install Chart
                 </button>
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-danger"
                   type="button"
                   @click="removeHelmRepo(r.name)"
@@ -655,6 +673,7 @@ onMounted(() => {
       <div class="d-flex justify-content-between align-items-center mb-3">
         <h5 class="mb-0">{{ isEditing ? `Edit ${form.name}` : 'Install Application' }}</h5>
         <button
+          data-requires="viewer"
           class="btn-close"
           type="button"
           aria-label="Close"
@@ -740,6 +759,7 @@ onMounted(() => {
         </div>
         <div class="col-12 d-flex justify-content-end gap-2">
           <button
+            data-requires="viewer"
             class="btn btn-sm btn-outline-secondary"
             type="button"
             @click="showInstallModal = false"
@@ -763,6 +783,7 @@ onMounted(() => {
       <div class="d-flex justify-content-between align-items-center mb-2">
         <h5 class="mb-0">Manage Kubernetes Secret for {{ secretApp.name }}</h5>
         <button
+          data-requires="viewer"
           class="btn-close"
           type="button"
           aria-label="Close"
@@ -793,14 +814,25 @@ onMounted(() => {
         </div>
       </div>
       <div class="d-flex justify-content-between mt-3">
-        <button class="btn btn-sm btn-outline-secondary" type="button" @click="addSecretRow">
+        <button
+          data-requires="operator"
+          class="btn btn-sm btn-outline-secondary"
+          type="button"
+          @click="addSecretRow"
+        >
           + Add Key
         </button>
         <div class="d-flex gap-2">
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="secretApp = null">
+          <button
+            data-requires="viewer"
+            class="btn btn-sm btn-outline-secondary"
+            type="button"
+            @click="secretApp = null"
+          >
             Cancel
           </button>
           <button
+            data-requires="operator"
             class="btn btn-sm btn-warning"
             type="button"
             :disabled="secretBusy"

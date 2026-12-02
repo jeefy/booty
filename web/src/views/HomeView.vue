@@ -535,6 +535,7 @@ onUnmounted(() => {
             <div class="d-flex gap-2">
               <button
                 v-if="platform.state.bootstrap && platform.state.bootstrap.phase !== 'ready'"
+                data-requires="operator"
                 type="button"
                 class="btn btn-sm btn-outline-primary"
                 :disabled="bootstrapBusy"
@@ -545,6 +546,7 @@ onUnmounted(() => {
               </button>
               <button
                 v-if="platform.state.mode === 'solo'"
+                data-requires="operator"
                 type="button"
                 class="btn btn-sm btn-warning"
                 data-testid="promote-fleet-btn"
@@ -648,6 +650,7 @@ onUnmounted(() => {
               </div>
               <div class="col-12 d-flex justify-content-end gap-2 mt-2">
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-outline-secondary"
                   @click="showPromoteModal = false"
@@ -707,6 +710,7 @@ onUnmounted(() => {
                     }}</span>
                   </div>
                   <button
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-outline-primary"
                     data-testid="configure-backups-btn"
@@ -741,6 +745,7 @@ onUnmounted(() => {
                     >)
                   </div>
                   <button
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-outline-primary"
                     data-testid="configure-dns-btn"
@@ -774,6 +779,7 @@ onUnmounted(() => {
                     ({{ platform.state.addons.kured.timeZone }})
                   </div>
                   <button
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-outline-secondary"
                     :disabled="addonsBusy"
@@ -807,6 +813,7 @@ onUnmounted(() => {
                     }}%)
                   </div>
                   <button
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-outline-secondary"
                     :disabled="addonsBusy"
@@ -841,6 +848,7 @@ onUnmounted(() => {
                     registries)
                   </div>
                   <button
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-outline-secondary"
                     :disabled="addonsBusy"
@@ -875,6 +883,7 @@ onUnmounted(() => {
                 <template v-else>Not configured</template>
               </div>
               <button
+                data-requires="operator"
                 type="button"
                 class="btn btn-sm btn-outline-secondary"
                 :disabled="addonsBusy"
@@ -1335,6 +1344,7 @@ onUnmounted(() => {
                   >{{ cluster.caFingerprint }}</span
                 >
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-outline-secondary cluster-copy"
                   :title="fingerprintCopied ? 'Copied' : 'Copy CA fingerprint'"
@@ -1435,6 +1445,7 @@ onUnmounted(() => {
                   >{{ secureBoot.flatcarCA.sha256 }}</span
                 >
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-outline-secondary secure-boot-copy"
                   :title="caCopied ? 'Copied' : 'Copy the SHA256 fingerprint'"
@@ -1504,6 +1515,7 @@ onUnmounted(() => {
             Pin version
           </button>
           <button
+            data-requires="operator"
             class="btn btn-outline-secondary"
             type="button"
             :disabled="pinBusy || !pin.pinned"

@@ -95,6 +95,7 @@ const canConfirm = computed(() => {
       <button
         v-for="b in buttons"
         :key="b.action"
+        data-requires="operator"
         type="button"
         class="btn btn-sm me-1"
         :class="b.action === 'shutdown' ? 'btn-outline-danger' : 'btn-outline-secondary'"
@@ -129,6 +130,7 @@ const canConfirm = computed(() => {
         <span class="form-check-label">Force ({{ pending.forceReason }})</span>
       </label>
       <button
+        data-requires="viewer"
         type="button"
         class="btn btn-sm btn-outline-secondary"
         :disabled="busy"
@@ -138,6 +140,7 @@ const canConfirm = computed(() => {
         Keep
       </button>
       <button
+        data-requires="operator"
         type="button"
         class="btn btn-sm"
         :class="pending.action === 'on' ? 'btn-primary' : 'btn-danger'"

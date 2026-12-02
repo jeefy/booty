@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useAuth } from './composables/useAuth'
 
-const { me, role, canOperate, authEnabled } = useAuth()
+const { me, role, roleClass, authEnabled } = useAuth()
 
 const navOpen = ref(false)
 const route = useRoute()
@@ -24,6 +24,7 @@ watch(
         Booty
       </RouterLink>
       <button
+        data-requires="viewer"
         class="navbar-toggler"
         type="button"
         aria-controls="navbarMain"
@@ -80,21 +81,25 @@ watch(
     </div>
   </nav>
 
-  <main
-    id="main-content"
-    class="container"
-    :class="{ 'booty-readonly': !canOperate }"
-    tabindex="-1"
-  >
+  <main id="main-content" class="container" :class="roleClass" tabindex="-1">
     <RouterView />
   </main>
 </template>
 
 <style>
-/* Actions marked data-requires="operator" are hidden from viewers; the
-   server enforces the role regardless. */
-.booty-readonly [data-requires='operator'] {
+/* Every action carries data-requires="viewer|operator|admin" (checked by
+   roles.spec.ts). Actions above the user's role are hidden; switches and
+   other inputs are shown read-only. The server enforces the role regardless. */
+.booty-role-viewer [data-requires='operator']:not(input, select, textarea),
+.booty-role-viewer [data-requires='admin']:not(input, select, textarea),
+.booty-role-operator [data-requires='admin']:not(input, select, textarea) {
   display: none !important;
+}
+.booty-role-viewer :is(input, select, textarea)[data-requires='operator'],
+.booty-role-viewer :is(input, select, textarea)[data-requires='admin'],
+.booty-role-operator :is(input, select, textarea)[data-requires='admin'] {
+  pointer-events: none;
+  opacity: 0.5;
 }
 </style>
 

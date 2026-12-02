@@ -305,6 +305,7 @@ const nvidiaDriver = computed<string>({
       </div>
       <div class="col-6 col-md-3 d-flex justify-content-end gap-2">
         <button
+          data-requires="viewer"
           type="button"
           class="btn btn-sm btn-outline-secondary"
           :disabled="busy"

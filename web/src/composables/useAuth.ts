@@ -88,6 +88,8 @@ export function useAuth() {
     can,
     canOperate: computed(() => can('operator')),
     isAdmin: computed(() => can('admin')),
+    /** Class for the layout root; App.vue's CSS hides [data-requires] actions above it. */
+    roleClass: computed(() => `booty-role-${role.value}`),
     authEnabled: computed(() => me.value?.mode === 'oidc')
   }
 }

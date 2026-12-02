@@ -11,7 +11,10 @@ import type {
   ReceiverType
 } from '@/types/platform'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import { useAuth } from '@/composables/useAuth'
 import LoadingState from '@/components/LoadingState.vue'
+
+const { canOperate } = useAuth()
 
 const loading = ref(true)
 const error = ref('')
@@ -214,6 +217,7 @@ onMounted(() => {
       <h2>Alerts &amp; Monitoring</h2>
       <div class="d-flex gap-2">
         <button
+          data-requires="operator"
           class="btn btn-sm btn-outline-secondary"
           type="button"
           data-testid="test-all-alerts-btn"
@@ -222,6 +226,7 @@ onMounted(() => {
           Send Test Alert
         </button>
         <button
+          data-requires="operator"
           class="btn btn-sm btn-primary"
           type="button"
           data-testid="add-receiver-btn"
@@ -250,6 +255,7 @@ onMounted(() => {
           </div>
           <div class="btn-group" role="group" aria-label="Monitoring engine">
             <button
+              data-requires="operator"
               type="button"
               class="btn btn-sm"
               :class="monitoring === 'lite' ? 'btn-primary' : 'btn-outline-secondary'"
@@ -260,6 +266,7 @@ onMounted(() => {
               Lite (Built-in)
             </button>
             <button
+              data-requires="operator"
               type="button"
               class="btn btn-sm"
               :class="monitoring === 'prometheus' ? 'btn-primary' : 'btn-outline-secondary'"
@@ -306,6 +313,7 @@ onMounted(() => {
               </td>
               <td class="text-end text-nowrap">
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-primary me-1"
                   type="button"
                   @click="sendTestAlert(r.id)"
@@ -313,6 +321,7 @@ onMounted(() => {
                   Test
                 </button>
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-danger"
                   type="button"
                   @click="deleteReceiver(r.id)"
@@ -330,6 +339,7 @@ onMounted(() => {
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 class="mb-0">Add Alert Receiver</h5>
           <button
+            data-requires="viewer"
             class="btn-close"
             type="button"
             aria-label="Close"
@@ -470,6 +480,7 @@ onMounted(() => {
 
           <div class="col-12 d-flex justify-content-end gap-2">
             <button
+              data-requires="viewer"
               class="btn btn-sm btn-outline-secondary"
               type="button"
               @click="showReceiverForm = false"
@@ -515,6 +526,7 @@ onMounted(() => {
                 </div>
                 <button
                   v-if="!a.silenced"
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-secondary"
                   type="button"
                   @click="silenceAlert(a.name)"
@@ -541,6 +553,7 @@ onMounted(() => {
                   <div class="small text-secondary">Ends {{ s.endsAt }}</div>
                 </div>
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-danger"
                   type="button"
                   @click="deleteSilence(s.id)"
@@ -571,6 +584,8 @@ onMounted(() => {
               class="form-check-input"
               type="checkbox"
               :checked="rp.enabled"
+              data-requires="operator"
+              :disabled="!canOperate"
               @change="toggleRulePack(rp)"
             />
           </div>

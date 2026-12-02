@@ -349,6 +349,7 @@ const arcHitRatio = computed(() => {
     <ul class="nav nav-tabs mb-3">
       <li v-for="t in tabs" :key="t.id" class="nav-item">
         <button
+          data-requires="viewer"
           class="nav-link"
           :class="{ active: tab === t.id }"
           :data-test="'tab-' + t.id"
@@ -388,12 +389,19 @@ const arcHitRatio = computed(() => {
               </div>
               <div class="btn-group btn-group-sm">
                 <button
+                  data-requires="operator"
                   class="btn btn-outline-primary"
                   @click="startJob('ZFSPool', p.metadata.name, 'pool.scrub')"
                 >
                   Scrub
                 </button>
-                <button class="btn btn-outline-secondary" @click="editAndGo(p)">Edit</button>
+                <button
+                  data-requires="operator"
+                  class="btn btn-outline-secondary"
+                  @click="editAndGo(p)"
+                >
+                  Edit
+                </button>
               </div>
             </div>
             <div class="progress my-2" role="progressbar" :aria-valuenow="pct(p)">
@@ -444,6 +452,7 @@ const arcHitRatio = computed(() => {
               <td>{{ st(d, 'smartHealth') || '-' }}</td>
               <td>
                 <button
+                  data-requires="operator"
                   class="btn btn-sm btn-outline-secondary"
                   @click="startJob('ZFSBlockDevice', d.metadata.name, 'disk.smartTest')"
                 >
@@ -471,10 +480,18 @@ const arcHitRatio = computed(() => {
               <td>{{ s(d, 'nodeName') }}</td>
               <td>{{ formatBytes(n(d, 'usedBytes')) }}</td>
               <td class="text-end">
-                <button class="btn btn-sm btn-outline-secondary me-1" @click="editObject(d)">
+                <button
+                  data-requires="operator"
+                  class="btn btn-sm btn-outline-secondary me-1"
+                  @click="editObject(d)"
+                >
                   Edit
                 </button>
-                <button class="btn btn-sm btn-outline-secondary" @click="openSnapshots(d)">
+                <button
+                  data-requires="viewer"
+                  class="btn btn-sm btn-outline-secondary"
+                  @click="openSnapshots(d)"
+                >
                   Snapshots
                 </button>
               </td>
@@ -498,7 +515,12 @@ const arcHitRatio = computed(() => {
             >Commit new objects to Booty's GitOps repo</label
           >
         </div>
-        <button class="btn btn-primary btn-sm" data-test="zfs-editor-preview" @click="previewEdit">
+        <button
+          data-requires="viewer"
+          class="btn btn-primary btn-sm"
+          data-test="zfs-editor-preview"
+          @click="previewEdit"
+        >
           Preview
         </button>
       </section>
@@ -512,7 +534,13 @@ const arcHitRatio = computed(() => {
               <td class="small">{{ JSON.stringify((p.spec?.targetSelector as object) ?? {}) }}</td>
               <td>{{ st(p, 'lastRunTime') || '-' }}</td>
               <td>
-                <button class="btn btn-sm btn-outline-secondary" @click="editAndGo(p)">Edit</button>
+                <button
+                  data-requires="operator"
+                  class="btn btn-sm btn-outline-secondary"
+                  @click="editAndGo(p)"
+                >
+                  Edit
+                </button>
               </td>
             </tr>
           </tbody>
@@ -525,7 +553,13 @@ const arcHitRatio = computed(() => {
               <td>{{ st(p, 'phase') || '-' }}</td>
               <td>{{ st(p, 'lastSuccessfulSync') || '-' }}</td>
               <td>
-                <button class="btn btn-sm btn-outline-secondary" @click="editAndGo(p)">Edit</button>
+                <button
+                  data-requires="operator"
+                  class="btn btn-sm btn-outline-secondary"
+                  @click="editAndGo(p)"
+                >
+                  Edit
+                </button>
               </td>
             </tr>
           </tbody>
@@ -540,7 +574,12 @@ const arcHitRatio = computed(() => {
             placeholder="pool/dataset"
             data-test="snap-dataset"
           />
-          <button class="btn btn-outline-primary" data-test="snap-list" @click="listSnapshots">
+          <button
+            data-requires="viewer"
+            class="btn btn-outline-primary"
+            data-test="snap-list"
+            @click="listSnapshots"
+          >
             List
           </button>
         </div>
@@ -568,7 +607,12 @@ const arcHitRatio = computed(() => {
         <div class="input-group input-group-sm mb-2">
           <input v-model="snapName" class="form-control" placeholder="snapshot" />
           <input v-model="snapPath" class="form-control" placeholder="path" />
-          <button class="btn btn-outline-primary" data-test="snap-browse" @click="browse">
+          <button
+            data-requires="viewer"
+            class="btn btn-outline-primary"
+            data-test="snap-browse"
+            @click="browse"
+          >
             Browse
           </button>
         </div>
@@ -579,6 +623,7 @@ const arcHitRatio = computed(() => {
             >
             <button
               v-if="snapListing.path !== '/'"
+              data-requires="viewer"
               class="btn btn-link btn-sm"
               data-test="snap-up"
               @click="browseUp"
@@ -623,7 +668,14 @@ const arcHitRatio = computed(() => {
         <div class="input-group input-group-sm mb-2">
           <input v-model="snapDiffFrom" class="form-control" placeholder="from snapshot" />
           <input v-model="snapDiffTo" class="form-control" placeholder="to (empty: live)" />
-          <button class="btn btn-outline-primary" data-test="snap-diff" @click="diff">Diff</button>
+          <button
+            data-requires="viewer"
+            class="btn btn-outline-primary"
+            data-test="snap-diff"
+            @click="diff"
+          >
+            Diff
+          </button>
         </div>
         <div v-if="snapDiff">
           <table class="table table-sm small" data-test="snap-diff-table">
@@ -686,7 +738,12 @@ const arcHitRatio = computed(() => {
             <label for="job-dry" class="form-check-label small">dry run</label>
           </div>
           <div class="col-auto">
-            <button class="btn btn-sm btn-primary" data-test="job-preview" @click="previewJob">
+            <button
+              data-requires="viewer"
+              class="btn btn-sm btn-primary"
+              data-test="job-preview"
+              @click="previewJob"
+            >
               Preview
             </button>
           </div>
@@ -737,7 +794,12 @@ const arcHitRatio = computed(() => {
           <select v-model="metricsNode" class="form-select">
             <option v-for="nd in nodes" :key="nd">{{ nd }}</option>
           </select>
-          <button class="btn btn-outline-primary" data-test="metrics-load" @click="loadMetrics">
+          <button
+            data-requires="viewer"
+            class="btn btn-outline-primary"
+            data-test="metrics-load"
+            @click="loadMetrics"
+          >
             Load
           </button>
         </div>

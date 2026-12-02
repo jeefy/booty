@@ -272,6 +272,7 @@ onMounted(() => {
     <div class="page-header">
       <h2>Hosts</h2>
       <button
+        data-requires="viewer"
         type="button"
         class="btn btn-sm btn-outline-secondary"
         :disabled="loading"
@@ -299,6 +300,7 @@ onMounted(() => {
             </p>
           </div>
           <button
+            data-requires="operator"
             type="button"
             class="btn btn-sm btn-primary"
             :disabled="tokenBusy"
@@ -317,6 +319,7 @@ onMounted(() => {
               mintedToken.joinCommand
             }}</code>
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-sm btn-outline-secondary text-nowrap"
               @click="copyJoinCommand"
@@ -537,6 +540,7 @@ onMounted(() => {
                 <td class="text-end text-nowrap">
                   <template v-if="!drafts[mac] && !confirmingDelete[mac]">
                     <button
+                      data-requires="operator"
                       type="button"
                       class="btn btn-sm btn-outline-secondary me-1"
                       :disabled="busy[mac] || confirmingPower[mac]"
@@ -546,6 +550,7 @@ onMounted(() => {
                       Edit
                     </button>
                     <button
+                      data-requires="operator"
                       type="button"
                       class="btn btn-sm btn-outline-danger"
                       :disabled="busy[mac] || confirmingPower[mac]"
@@ -560,6 +565,7 @@ onMounted(() => {
                       >Unregister {{ host.hostname || mac }}?</span
                     >
                     <button
+                      data-requires="viewer"
                       type="button"
                       class="btn btn-sm btn-outline-secondary me-1"
                       :disabled="busy[mac]"
@@ -569,6 +575,7 @@ onMounted(() => {
                       Keep
                     </button>
                     <button
+                      data-requires="operator"
                       type="button"
                       class="btn btn-sm btn-danger"
                       :disabled="busy[mac]"
@@ -660,6 +667,7 @@ onMounted(() => {
                 <td class="text-end text-nowrap">
                   <button
                     v-if="!drafts[mac]"
+                    data-requires="operator"
                     type="button"
                     class="btn btn-sm btn-primary"
                     data-action="register"
