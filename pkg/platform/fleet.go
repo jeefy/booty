@@ -194,6 +194,12 @@ db:
       size: %s
 kv:
   passwordSecretName: %s
+# Remote console (F4): flightctl-remote-access relays console sessions;
+# devices dial agent-remote-access.<domain>, derived by the agent from its
+# agent-api URL. On by default in the chart; pinned here so a chart default
+# change cannot silently break the console.
+remoteAccess:
+  enabled: true
 ui:
   enabled: false
 cliArtifacts:
@@ -219,16 +225,9 @@ alertmanagerProxy:
 // with client certificates.
 func renderFleetRoutes(st State) string {
 	var b strings.Builder
-	for i, r := range []struct{ name, host, svc string }{
-		{"flightctl-api", "api." + st.FleetDomain(), "flightctl-api"},
-		{"flightctl-agent-api", "agent-api." + st.FleetDomain(), "flightctl-api-agent"},
-	} {
+	for i, r := range fleetRoutes(st) {
 		if i > 0 {
 			b.WriteString("---\n")
-		}
-		port := 3443
-		if r.svc == "flightctl-api-agent" {
-			port = 7443
 		}
 		fmt.Fprintf(&b, `apiVersion: gateway.networking.k8s.io/v1alpha2
 kind: TLSRoute
@@ -246,9 +245,27 @@ spec:
     - backendRefs:
         - name: %s
           port: %d
-`, r.name, FleetNamespace, FleetGatewayListener, r.host, r.svc, port)
+`, r.name, FleetNamespace, FleetGatewayListener, r.host, r.svc, r.port)
 	}
 	return b.String()
+}
+
+type fleetRoute struct {
+	name, host, svc string
+	port            int
+}
+
+// fleetRoutes are the passthrough hosts: the user API, the device API,
+// the device side of the remote console and (with telemetry) the
+// telemetry gateway, all under the fleet domain's wildcard listener.
+func fleetRoutes(st State) []fleetRoute {
+	d := st.FleetDomain()
+	rs := []fleetRoute{
+		{"flightctl-api", "api." + d, "flightctl-api", 3443},
+		{"flightctl-agent-api", "agent-api." + d, "flightctl-api-agent", 7443},
+		{"flightctl-agent-remote-access", "agent-remote-access." + d, "flightctl-remote-access-agent", 7444},
+	}
+	return rs
 }
 
 // renderFleetGatewayListener is the passthrough listener appended to

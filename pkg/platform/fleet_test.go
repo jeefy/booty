@@ -94,8 +94,16 @@ func TestFleetHelmTemplate(t *testing.T) {
 		}
 		routes = append(routes, m)
 	}
-	if len(routes) != 2 {
-		t.Fatalf("want 2 routes, got %d", len(routes))
+	if len(routes) != len(fleetRoutes(st)) || len(routes) < 3 {
+		t.Fatalf("want %d routes, got %d", len(fleetRoutes(st)), len(routes))
+	}
+	// The remote console needs the remote-access service and its
+	// agent-facing route (agents derive agent-remote-access.<domain>).
+	if findObject(docs, "Deployment", "flightctl-remote-access") == nil {
+		t.Error("remote access (console relay) not deployed")
+	}
+	if !strings.Contains(string(files["flightctl/values.yaml"]), "remoteAccess:\n  enabled: true") {
+		t.Error("remoteAccess.enabled not pinned")
 	}
 	for _, r := range routes {
 		be := r["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["backendRefs"].([]any)[0].(map[string]any)

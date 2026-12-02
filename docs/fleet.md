@@ -11,11 +11,13 @@ bootyctl platform fleet --enable [--domain fleet.home.lan] [--db-size 20Gi]
 
 - `argocd-apps/flightctl.yaml`: the `oci://quay.io/flightctl/charts/flightctl`
   chart (pinned in `FleetChartVersion`, Renovate bumps it) into namespace
-  `flightctl`, with values in `flightctl/values.yaml`. The UI, CLI artifacts,
+  `flightctl`, with values in `flightctl/values.yaml`. `remoteAccess.enabled`
+  (the console relay, chart default on) is pinned to `true`. The UI, CLI artifacts,
   image builder and alerting components are off.
 - `envoy-gateway/routes/flightctl.yaml`: TLS passthrough `TLSRoute`s for
-  `api.<domain>` (port 3443) and `agent-api.<domain>` (port 7443, mTLS from
-  devices), and a `fleet-tls` passthrough listener for `*.<domain>` on
+  `api.<domain>` (port 3443), `agent-api.<domain>` (port 7443, mTLS from
+  devices) and `agent-remote-access.<domain>` (port 7444, the device side
+  of the remote console; agents derive it from their `agent-api` URL), and a `fleet-tls` passthrough listener for `*.<domain>` on
   `homelab-gateway`. The default domain is `fleet.<platform domain>`.
 - Certificates: the chart builds its own CA (`flightctl-ca`) with
   cert-manager.
