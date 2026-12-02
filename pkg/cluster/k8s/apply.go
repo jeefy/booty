@@ -98,9 +98,9 @@ var knownResources = map[string]resourceSpec{
 	"storage.bluefin.io/v1alpha1/ZFSBlockDevice":         {plural: "zfsblockdevices", namespaced: false},
 	"storage.bluefin.io/v1alpha1/ZFSPool":                {plural: "zfspools", namespaced: false},
 	"storage.bluefin.io/v1alpha1/ZFSDataset":             {plural: "zfsdatasets", namespaced: false},
-	"storage.bluefin.io/v1alpha1/ZFSSnapshotPolicy":      {plural: "zfssnapshotpolicies", namespaced: false},
-	"storage.bluefin.io/v1alpha1/ZFSReplicationPipeline": {plural: "zfsreplicationpipelines", namespaced: false},
-	"storage.bluefin.io/v1alpha1/ZFSJob":                 {plural: "zfsjobs", namespaced: false},
+	"storage.bluefin.io/v1alpha1/ZFSSnapshotPolicy":      {plural: "zfssnapshotpolicies", namespaced: true},
+	"storage.bluefin.io/v1alpha1/ZFSReplicationPipeline": {plural: "zfsreplicationpipelines", namespaced: true},
+	"storage.bluefin.io/v1alpha1/ZFSJob":                 {plural: "zfsjobs", namespaced: true},
 
 	// metallb.io/v1beta1
 	"metallb.io/v1beta1/IPAddressPool":   {plural: "ipaddresspools", namespaced: true},
