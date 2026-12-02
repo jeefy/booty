@@ -62,6 +62,7 @@ func newRootCmd() *cobra.Command {
 		newAppCmd(opts),
 		newAlertCmd(opts),
 		newPlatformCmd(opts),
+		newZFSCmd(opts),
 	)
 	return root
 }
