@@ -21,7 +21,7 @@ const redactedValue = "••••"
 // secretSettings are shown redacted by GET /config. joinStringFile,
 // clusterCADir, k0sTokenFile and kubeconfig are paths, not the secrets
 // they point at, and stay visible; the file contents never appear.
-var secretSettings = []string{config.JoinString, config.GithubToken}
+var secretSettings = []string{config.JoinString, config.GithubToken, config.OIDCClientSecret}
 
 type settingEntry struct {
 	Key      string `json:"key"`

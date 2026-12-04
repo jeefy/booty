@@ -1,0 +1,235 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: zfssnapshotpolicies.storage.bluefin.io
+spec:
+  group: storage.bluefin.io
+  names:
+    kind: ZFSSnapshotPolicy
+    listKind: ZFSSnapshotPolicyList
+    plural: zfssnapshotpolicies
+    shortNames:
+    - zsp
+    singular: zfssnapshotpolicy
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.targetSelector.nodeName
+      name: Node
+      type: string
+    - jsonPath: .status.lastRunTime
+      name: Last Run
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ZFSSnapshotPolicy schedules and prunes snapshots.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ZFSSnapshotPolicySpec is a declarative snapshot schedule
+              and retention.
+            properties:
+              csiQuiesce:
+                description: |-
+                  CSIQuiesce runs hooks around snapshots of CSI-backed datasets. For each
+                  dataset whose last path component is the volume handle of a CSI
+                  PersistentVolume, the hooks run (`sh -c`) in every running pod that
+                  mounts the bound claim, through the Kubernetes exec API.
+                properties:
+                  container:
+                    description: Container to exec in; default the pod's first container.
+                    type: string
+                  enabled:
+                    type: boolean
+                  postHook:
+                    description: PostHook runs after the snapshot, also when the snapshot
+                      failed.
+                    type: string
+                  preHook:
+                    description: PreHook runs before the snapshot (e.g. `fsfreeze`-free
+                      app flush).
+                    type: string
+                  timeoutSeconds:
+                    description: TimeoutSeconds bounds each hook (default 30).
+                    format: int32
+                    maximum: 600
+                    minimum: 1
+                    type: integer
+                type: object
+              frequentPeriodMinutes:
+                description: |-
+                  FrequentPeriodMinutes is the period of the frequent bucket
+                  (default 15).
+                format: int32
+                maximum: 59
+                minimum: 1
+                type: integer
+              recursive:
+                type: boolean
+              retention:
+                description: Retention is the number of snapshots kept per bucket.
+                properties:
+                  daily:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  frequent:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  hourly:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  monthly:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  weekly:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  yearly:
+                    format: int32
+                    minimum: 0
+                    type: integer
+                type: object
+              suspend:
+                description: Suspend stops creating and pruning snapshots.
+                type: boolean
+              targetSelector:
+                description: TargetSelector selects datasets on a node.
+                properties:
+                  datasetPatterns:
+                    description: Glob patterns of dataset names.
+                    items:
+                      type: string
+                    minItems: 1
+                    type: array
+                  excludePatterns:
+                    items:
+                      type: string
+                    type: array
+                  nodeName:
+                    minLength: 1
+                    type: string
+                required:
+                - datasetPatterns
+                - nodeName
+                type: object
+              useBookmarks:
+                description: |-
+                  UseBookmarks creates a bookmark next to every snapshot, so pruned
+                  snapshots can still be incremental send sources.
+                type: boolean
+            required:
+            - retention
+            - targetSelector
+            type: object
+          status:
+            description: ZFSSnapshotPolicyStatus is observed policy state.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              datasets:
+                description: Datasets is how many datasets the selector matched on
+                  the last run.
+                format: int32
+                type: integer
+              lastRunTime:
+                format: date-time
+                type: string
+              lastSnapshot:
+                description: LastSnapshot is the newest snapshot name the policy created.
+                type: string
+              nextRunTime:
+                format: date-time
+                type: string
+              snapshotsCreated:
+                format: int64
+                type: integer
+              snapshotsPruned:
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

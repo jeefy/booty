@@ -3,8 +3,10 @@ package kubeadm
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -320,4 +322,55 @@ func CloseBody(resp *http.Response) {
 	if err := resp.Body.Close(); err != nil {
 		slog.Debug("Closing API response failed", "error", err)
 	}
+}
+
+// Upgrade opens a WebSocket connection to path (pods/exec), offering
+// protocols as Sec-WebSocket-Protocol. It returns the raw upgraded
+// connection and the protocol the server chose; the caller speaks the
+// WebSocket framing. ctx bounds the whole connection, not only the
+// handshake.
+func (c *Client) Upgrade(ctx context.Context, path string, protocols []string) (io.ReadWriteCloser, string, error) {
+	if c.cfg.APIServer == "" {
+		return nil, "", ErrNotInCluster
+	}
+	client, err := c.httpClient()
+	if err != nil {
+		return nil, "", err
+	}
+	token, err := c.bearerToken()
+	if err != nil {
+		return nil, "", err
+	}
+	u := strings.TrimRight(c.cfg.APIServer, "/") + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	key := make([]byte, 16)
+	if _, err := rand.Read(key); err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString(key))
+	req.Header.Set("Sec-WebSocket-Protocol", strings.Join(protocols, ", "))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	// No client timeout: the upgraded stream lives as long as ctx.
+	resp, err := (&http.Client{Transport: client.Transport}).Do(req) //nolint:bodyclose // returned to the caller
+	if err != nil {
+		return nil, "", fmt.Errorf("GET %s: %w: %w", path, ErrUnreachable, err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		defer CloseBody(resp)
+		return nil, "", StatusFromResponse(resp)
+	}
+	rwc, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		CloseBody(resp)
+		return nil, "", fmt.Errorf("GET %s: upgraded body is not writable", path)
+	}
+	return rwc, resp.Header.Get("Sec-WebSocket-Protocol"), nil
 }

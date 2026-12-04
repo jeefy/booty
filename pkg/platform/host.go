@@ -1,0 +1,443 @@
+package platform
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/cni"
+	"github.com/jeefy/booty/pkg/config"
+)
+
+// Paths used on OS-agnostic Linux hosts bootstrapped with `bootyctl up` / `bootyctl join`.
+const (
+	DefaultK0sBin      = "/usr/local/bin/k0s"
+	DefaultBootyBin    = "/usr/local/bin/booty"
+	DefaultBootyctlBin = "/usr/local/bin/bootyctl"
+	DefaultDataDir     = "/var/lib/booty"
+	DefaultEnvFile     = "/etc/booty/booty.env"
+	BootyServiceUnit   = "booty.service"
+	NodeHealthUnit     = "booty-node-health.service"
+	NodeHealthTimer    = "booty-node-health.timer"
+	NodeHealthScript   = "/usr/local/lib/booty/node-health.sh"
+
+	// LocalPathProvisionerVersion is pinned for deterministic day-0 storage.
+	LocalPathProvisionerVersion = "v0.0.35"
+	LocalPathImage              = "rancher/local-path-provisioner:" + LocalPathProvisionerVersion
+	LocalPathHelperImage        = "busybox:1.37"
+	LocalPathStorageDir         = "/var/lib/booty/local-path"
+)
+
+// SoloControllerUnit renders the systemd unit for a solo-mode (fleet-ready)
+// k0s controller+worker node. It deliberately runs with etcd and
+// `--enable-worker --no-taints` (never `--single`) so scaling from solo to
+// fleet requires zero cluster rebuild.
+func SoloControllerUnit(k0sBin string) string {
+	if k0sBin == "" {
+		k0sBin = DefaultK0sBin
+	}
+	return fmt.Sprintf(`[Unit]
+Description=k0s Kubernetes Controller (Booty Homelab)
+Documentation=https://docs.k0sproject.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=10s
+Delegate=yes
+KillMode=process
+LimitCORE=infinity
+LimitNOFILE=infinity
+LimitNPROC=infinity
+TasksMax=infinity
+OOMScoreAdjust=-999
+ExecStart=%s controller -c %s --enable-worker --no-taints --disable-components=helm,autopilot
+
+[Install]
+WantedBy=multi-user.target
+`, k0sBin, k0s.ConfigPath)
+}
+
+// WorkerUnit renders the systemd unit for an OS-agnostic Linux k0s worker
+// joined via `bootyctl join`.
+func WorkerUnit(k0sBin string) string {
+	if k0sBin == "" {
+		k0sBin = DefaultK0sBin
+	}
+	return fmt.Sprintf(`[Unit]
+Description=k0s Kubernetes Worker (Booty Fleet)
+Documentation=https://docs.k0sproject.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=10s
+Delegate=yes
+KillMode=process
+LimitCORE=infinity
+LimitNOFILE=infinity
+LimitNPROC=infinity
+TasksMax=infinity
+OOMScoreAdjust=-999
+ExecStart=%s worker --token-file %s
+
+[Install]
+WantedBy=multi-user.target
+`, k0sBin, k0s.TokenPath)
+}
+
+// BootyServiceConfig holds the runtime parameters rendered into /etc/booty/booty.env
+// for booty.service on a solo/fleet control-plane host.
+type BootyServiceConfig struct {
+	DataDir              string
+	ServerIP             string
+	HTTPPort             int
+	ControlPlaneEndpoint string
+	CNI                  string
+	PlatformMode         Mode
+	K0sVersion           string
+}
+
+// RenderBootyEnv formats /etc/booty/booty.env for systemd's EnvironmentFile=.
+func RenderBootyEnv(cfg BootyServiceConfig) string {
+	if cfg.DataDir == "" {
+		cfg.DataDir = DefaultDataDir
+	}
+	if cfg.HTTPPort == 0 {
+		cfg.HTTPPort = 8080
+	}
+	if cfg.CNI == "" {
+		cfg.CNI = cni.Cilium
+	}
+	if cfg.PlatformMode == "" {
+		cfg.PlatformMode = ModeSolo
+	}
+	if cfg.K0sVersion == "" {
+		cfg.K0sVersion = config.DefaultK0sVersion
+	}
+	ep := cfg.ControlPlaneEndpoint
+	if ep == "" {
+		ep = cfg.ServerIP
+	}
+	lines := []string{
+		"# Managed by bootyctl up — edit carefully or reconfigure via bootyctl.",
+		fmt.Sprintf("BOOTY_DATADIR=%s", cfg.DataDir),
+		fmt.Sprintf("BOOTY_SERVERIP=%s", cfg.ServerIP),
+		fmt.Sprintf("BOOTY_HTTPPORT=%d", cfg.HTTPPort),
+		fmt.Sprintf("BOOTY_PLATFORM=%s", cfg.PlatformMode),
+		"BOOTY_CLUSTERDISTRIBUTION=k0s",
+		"BOOTY_CONTROLPLANE=managed",
+		fmt.Sprintf("BOOTY_CONTROLPLANEENDPOINT=%s", ep),
+		fmt.Sprintf("BOOTY_CNI=%s", cfg.CNI),
+		fmt.Sprintf("BOOTY_K0SVERSION=%s", cfg.K0sVersion),
+		fmt.Sprintf("BOOTY_GITEA_URL=%s", DefaultGiteaHostURL),
+		// Disable OS image sync loops until PXE/netboot is explicitly enabled.
+		"BOOTY_FLATCARCHANNEL=none",
+		"BOOTY_COREOSCHANNEL=none",
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// RenderBootyService renders /etc/systemd/system/booty.service.
+func RenderBootyService(bootyBin, envFile string) string {
+	if bootyBin == "" {
+		bootyBin = DefaultBootyBin
+	}
+	if envFile == "" {
+		envFile = DefaultEnvFile
+	}
+	return fmt.Sprintf(`[Unit]
+Description=Booty Homelab Management Server
+After=network-online.target %s
+Wants=network-online.target %s
+
+[Service]
+Type=simple
+EnvironmentFile=%s
+ExecStart=%s
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+`, k0s.ControllerUnit, k0s.ControllerUnit, envFile, bootyBin)
+}
+
+// shellSingleQuote wraps s in POSIX single quotes, escaping embedded single
+// quotes so Bash never expands $(...), backticks, or $VAR.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// RenderNodeHealthScript renders the lightweight host-health reporter run on
+// joined Linux workers every 5 minutes (POSTs to Booty's /health endpoint).
+func RenderNodeHealthScript(bootyURL, mac, hostname string) string {
+	bootyURL = strings.TrimRight(bootyURL, "/")
+	return fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+
+BOOTY_URL=%s
+MAC=%s
+HOSTNAME_VAL=%s
+
+KERNEL="$(uname -r)"
+FAILED_UNITS="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd, - || true)"
+
+# Build minimal JSON array of failed units without requiring jq.
+units_json="[]"
+if [[ -n "$FAILED_UNITS" ]]; then
+  IFS=',' read -r -a arr <<< "$FAILED_UNITS"
+  parts=()
+  for u in "${arr[@]}"; do
+    esc="${u//\\/\\\\}"
+    esc="${esc//\"/\\\"}"
+    parts+=("\"$esc\"")
+  done
+  units_json="[$(IFS=,; echo "${parts[*]}")]"
+fi
+
+payload=$(printf '{"hostname":"%%s","kernel":"%%s","failedUnits":%%s}' \
+  "${HOSTNAME_VAL//\"/\\\"}" "${KERNEL//\"/\\\"}" "$units_json")
+
+curl -fsS --max-time 10 -X POST \
+  -H "Content-Type: application/json" \
+  -d "$payload" \
+  "${BOOTY_URL}/health?mac=${MAC}" >/dev/null
+`, shellSingleQuote(bootyURL), shellSingleQuote(mac), shellSingleQuote(hostname))
+}
+
+// RenderNodeHealthUnits renders the systemd service and timer units for
+// periodic host health reporting on OS-agnostic Linux workers.
+func RenderNodeHealthUnits(scriptPath string) (service, timer string) {
+	if scriptPath == "" {
+		scriptPath = NodeHealthScript
+	}
+	service = fmt.Sprintf(`[Unit]
+Description=Report host health to Booty
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%s
+`, scriptPath)
+	timer = `[Unit]
+Description=Periodic Booty host health report
+
+[Timer]
+OnBootSec=1m
+OnUnitActiveSec=5m
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target
+`
+	return service, timer
+}
+
+// RenderJoinScript renders a convenience shell script served at
+// GET /fleet/join.sh (active in fleet mode only) so fresh Linux boxes can join
+// with a one-liner.
+func RenderJoinScript(bootyURL string) string {
+	bootyURL = strings.TrimRight(bootyURL, "/")
+	return fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+
+BOOTY_URL=%s
+TOKEN=""
+HOSTNAME_ARG=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --token) TOKEN="$2"; shift 2 ;;
+    --hostname) HOSTNAME_ARG="$2"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
+if [[ -z "$TOKEN" ]]; then
+  echo "usage: join.sh --token <enrollment-token> [--hostname <name>]" >&2
+  exit 1
+fi
+
+if ! command -v bootyctl >/dev/null 2>&1; then
+  echo "bootyctl not found in PATH; install bootyctl first and re-run:" >&2
+  echo "  sudo bootyctl join ${BOOTY_URL} --token ${TOKEN}" >&2
+  exit 1
+fi
+
+args=(join "${BOOTY_URL}" --token "${TOKEN}")
+if [[ -n "$HOSTNAME_ARG" ]]; then
+  args+=(--hostname "${HOSTNAME_ARG}")
+fi
+exec bootyctl "${args[@]}"
+`, shellSingleQuote(bootyURL))
+}
+
+// LocalPathManifest returns the pinned rancher/local-path-provisioner manifest
+// configured as the cluster's default StorageClass so PVCs bind out of the box
+// in solo mode.
+func LocalPathManifest(storageDir string) []byte {
+	if storageDir == "" {
+		storageDir = LocalPathStorageDir
+	}
+	return []byte(fmt.Sprintf(`---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-path-storage
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: local-path-provisioner-service-account
+  namespace: local-path-storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: local-path-provisioner-role
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "persistentvolumeclaims", "configmaps", "pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: local-path-provisioner-bind
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: local-path-provisioner-role
+subjects:
+  - kind: ServiceAccount
+    name: local-path-provisioner-service-account
+    namespace: local-path-storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: local-path-provisioner-role
+  namespace: local-path-storage
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: local-path-provisioner-bind
+  namespace: local-path-storage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: local-path-provisioner-role
+subjects:
+  - kind: ServiceAccount
+    name: local-path-provisioner-service-account
+    namespace: local-path-storage
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-path-config
+  namespace: local-path-storage
+data:
+  config.json: |-
+    {
+      "nodePathMap": [
+        {
+          "node": "DEFAULT_PATH_FOR_NON_LISTED_NODES",
+          "paths": ["%s"]
+        }
+      ]
+    }
+  setup: |-
+    #!/bin/sh
+    set -eu
+    mkdir -m 0777 -p "$VOL_DIR"
+  teardown: |-
+    #!/bin/sh
+    set -eu
+    rm -rf "$VOL_DIR"
+  helperPod.yaml: |-
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: helper-pod
+    spec:
+      priorityClassName: system-node-critical
+      tolerations:
+        - key: node.kubernetes.io/disk-pressure
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: helper-pod
+          image: %s
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: local-path-provisioner
+  namespace: local-path-storage
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: local-path-provisioner
+  template:
+    metadata:
+      labels:
+        app: local-path-provisioner
+    spec:
+      serviceAccountName: local-path-provisioner-service-account
+      containers:
+        - name: local-path-provisioner
+          image: %s
+          imagePullPolicy: IfNotPresent
+          command:
+            - local-path-provisioner
+            - --debug
+            - start
+            - --config
+            - /etc/config/config.json
+          volumeMounts:
+            - name: config-volume
+              mountPath: /etc/config/
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: CONFIG_MOUNT_PATH
+              value: /etc/config/
+      volumes:
+        - name: config-volume
+          configMap:
+            name: local-path-config
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-path
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: rancher.io/local-path
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+`, storageDir, LocalPathHelperImage, LocalPathImage))
+}

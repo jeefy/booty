@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/jeefy/booty/pkg/cluster/k0s"
@@ -15,6 +16,7 @@ import (
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 // ErrNotK0s is returned by K0sNodeFiles under another distribution.
@@ -44,6 +46,7 @@ func (m *Manager) K0sNodeFiles(ctx context.Context, hosts map[string]*hardware.H
 		ServiceCIDR: m.Settings.ServiceCIDR,
 		CNI:         string(m.Settings.CNI),
 		CNIRelease:  m.Settings.CNIRelease,
+		Labels:      NodeLabels(host),
 	}
 	if host.IsControlPlane() {
 		if !m.Settings.Managed() || m.PKI == nil {
@@ -192,4 +195,14 @@ func (m *Manager) k0sBootstrapSecrets() ([]byte, error) {
 		out.Write(secret)
 	}
 	return out.Bytes(), nil
+}
+
+// NodeLabels are the node labels host registers with from its extensions:
+// booty.dev/zfs=true schedules booty-zfs-agent on hosts with the zfs
+// extension.
+func NodeLabels(host *hardware.Host) []string {
+	if slices.Contains(host.Extensions, hardware.ExtensionZFS) {
+		return []string{platform.ZFSNodeLabel + "=true"}
+	}
+	return nil
 }

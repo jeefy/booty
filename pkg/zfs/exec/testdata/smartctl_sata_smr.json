@@ -1,0 +1,44 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "argv": ["smartctl", "-j", "-a", "/dev/sdb"],
+    "exit_status": 0
+  },
+  "device": {
+    "name": "/dev/sdb",
+    "info_name": "/dev/sdb [SAT]",
+    "type": "sat",
+    "protocol": "ATA"
+  },
+  "model_family": "Western Digital Red (SMR)",
+  "model_name": "WDC WD40EFAX-68JH4N1",
+  "serial_number": "FIXTURE0000002",
+  "wwn": { "naa": 5, "oui": 3274, "id": 12345678901 },
+  "firmware_version": "83.00A83",
+  "user_capacity": { "blocks": 7814037168, "bytes": 4000787030016 },
+  "logical_block_size": 512,
+  "physical_block_size": 4096,
+  "rotation_rate": 5400,
+  "trim": { "supported": true, "deterministic": true, "zeroed": false },
+  "interface_speed": {
+    "max": { "sata_value": 14, "string": "6.0 Gb/s", "units_per_second": 60, "bits_per_unit": 100000000 },
+    "current": { "sata_value": 3, "string": "6.0 Gb/s", "units_per_second": 60, "bits_per_unit": 100000000 }
+  },
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": true },
+  "ata_smart_attributes": {
+    "revision": 16,
+    "table": [
+      { "id": 5, "name": "Reallocated_Sector_Ct", "value": 200, "worst": 200, "thresh": 140, "when_failed": "", "raw": { "value": 0, "string": "0" } },
+      { "id": 9, "name": "Power_On_Hours", "value": 72, "worst": 72, "thresh": 0, "when_failed": "", "raw": { "value": 20513, "string": "20513" } },
+      { "id": 194, "name": "Temperature_Celsius", "value": 112, "worst": 99, "thresh": 0, "when_failed": "", "raw": { "value": 158914707496, "string": "40 (Min/Max 18/51)" } },
+      { "id": 197, "name": "Current_Pending_Sector", "value": 200, "worst": 200, "thresh": 0, "when_failed": "", "raw": { "value": 2, "string": "2" } },
+      { "id": 198, "name": "Offline_Uncorrectable", "value": 100, "worst": 253, "thresh": 0, "when_failed": "", "raw": { "value": 0, "string": "0" } },
+      { "id": 199, "name": "UDMA_CRC_Error_Count", "value": 200, "worst": 200, "thresh": 0, "when_failed": "", "raw": { "value": 7, "string": "7" } }
+    ]
+  },
+  "power_on_time": { "hours": 20513 },
+  "power_cycle_count": 112,
+  "temperature": { "current": 40 }
+}

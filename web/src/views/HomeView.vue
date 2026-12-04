@@ -9,7 +9,8 @@ import {
   getClusterInfo,
   getInfo,
   apiPost,
-  errorMessage
+  errorMessage,
+  postPlatformConfig
 } from '@/api'
 import {
   normalizeBootyData,
@@ -20,6 +21,7 @@ import {
   type Info,
   type PinState
 } from '@/types'
+import type { BackupProvider, MonitoringProfile, PlatformStatusResponse } from '@/types/platform'
 import {
   bluefinVersion,
   fleetSummary,
@@ -31,6 +33,7 @@ import {
 import { powerSummaryText, summarizePower } from '@/utils/power'
 import { formatAbsolute, formatRelative } from '@/utils/time'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import FleetCard from '@/components/FleetCard.vue'
 import LoadingState from '@/components/LoadingState.vue'
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -51,6 +54,40 @@ const pinInput = ref('')
 const pinBusy = ref(false)
 const pinStatus = ref('')
 const pinError = ref('')
+
+const platform = ref<PlatformStatusResponse | null>(null)
+const bootstrapBusy = ref(false)
+const platformNotice = ref('')
+const platformError = ref('')
+const showPromoteModal = ref(false)
+const promoteConfirmChecked = ref(false)
+const promoteEndpoint = ref('')
+const promoteMonitoring = ref<MonitoringProfile>('prometheus')
+const promoteMetalLBPool = ref('')
+const promoteBusy = ref(false)
+const promoteError = ref('')
+
+const addonsBusy = ref(false)
+const addonsNotice = ref('')
+const addonsError = ref('')
+const editingBackups = ref(false)
+const editingDNS = ref(false)
+
+const backupEnabled = ref(false)
+const backupProvider = ref<BackupProvider>('s3')
+const backupBucket = ref('')
+const backupRegion = ref('us-east-1')
+const backupEndpoint = ref('')
+const backupDailySchedule = ref('0 2 * * *')
+const backupAccessKey = ref('')
+const backupSecretKey = ref('')
+const backupRawCredentials = ref('')
+
+const dnsCoreDNSEnabled = ref(true)
+const dnsAdGuardEnabled = ref(true)
+const dnsAdGuardReplicas = ref(1)
+const dnsAdGuardIP = ref('')
+const dnsUpstreams = ref('1.1.1.1, 9.9.9.9')
 
 const hostCount = computed(() => Object.keys(hostData.value.hosts).length)
 const unknownCount = computed(() => Object.keys(hostData.value.unknownHosts).length)
@@ -113,9 +150,190 @@ async function loadCluster() {
   }
 }
 
+async function loadPlatform() {
+  try {
+    platform.value = await apiGet<PlatformStatusResponse>('/platform/status')
+    const addons = platform.value?.state?.addons
+    if (addons) {
+      if (!editingBackups.value) {
+        backupEnabled.value = addons.backups.enabled
+        backupProvider.value = addons.backups.provider || 's3'
+        backupBucket.value = addons.backups.bucket || ''
+        backupRegion.value = addons.backups.region || 'us-east-1'
+        backupEndpoint.value = addons.backups.endpoint || ''
+        backupDailySchedule.value = addons.backups.dailySchedule || '0 2 * * *'
+      }
+      if (!editingDNS.value) {
+        dnsCoreDNSEnabled.value = addons.dns.corednsEnabled
+        dnsAdGuardEnabled.value = addons.dns.adguardEnabled
+        dnsAdGuardReplicas.value = addons.dns.adguardReplicas || 1
+        dnsAdGuardIP.value = addons.dns.adguardIP || ''
+        dnsUpstreams.value = (addons.dns.upstreams || ['1.1.1.1', '9.9.9.9']).join(', ')
+      }
+    }
+  } catch {
+    platform.value = null
+  }
+}
+
+async function saveAddonPatch(patch: Record<string, unknown>, message: string) {
+  addonsBusy.value = true
+  addonsError.value = ''
+  addonsNotice.value = ''
+  try {
+    await postPlatformConfig({ addons: patch })
+    addonsNotice.value = message
+    await loadPlatform()
+  } catch (err) {
+    addonsError.value = errorMessage(err)
+  } finally {
+    addonsBusy.value = false
+  }
+}
+
+function toggleSimpleAddon(name: 'kured' | 'descheduler' | 'spegel') {
+  const addons = platform.value?.state.addons
+  if (!addons) return
+  const next = !addons[name].enabled
+  void saveAddonPatch(
+    { [name]: { enabled: next } },
+    `${name} ${next ? 'enabled' : 'disabled'} and synced to GitOps.`
+  )
+}
+
+const editingStorage = ref(false)
+const storageEnabled = ref(false)
+const storageParent = ref('')
+const storageSnapshotParent = ref('')
+const storageZvol = ref(false)
+const storageDefaultClass = ref<'' | 'dataset' | 'zvol'>('')
+const storageReclaim = ref<'Delete' | 'Retain'>('Delete')
+
+function openStorageForm() {
+  const s = platform.value?.state.addons?.storage
+  storageEnabled.value = s?.enabled ?? false
+  storageParent.value = s?.parentDataset ?? ''
+  storageSnapshotParent.value = s?.snapshotParentDataset ?? ''
+  storageZvol.value = s?.zvol ?? false
+  storageDefaultClass.value = s?.defaultClass ?? ''
+  storageReclaim.value = s?.reclaimPolicy ?? 'Delete'
+  editingStorage.value = true
+}
+
+async function saveStorage() {
+  await saveAddonPatch(
+    {
+      storage: {
+        enabled: storageEnabled.value,
+        parentDataset: storageParent.value.trim(),
+        snapshotParentDataset: storageSnapshotParent.value.trim(),
+        zvol: storageZvol.value,
+        defaultClass: storageDefaultClass.value,
+        reclaimPolicy: storageReclaim.value
+      }
+    },
+    'Storage (democratic-csi) configuration saved and synced to GitOps.'
+  )
+  if (!addonsError.value) editingStorage.value = false
+}
+
+async function saveBackups() {
+  const payload: Record<string, unknown> = {
+    enabled: backupEnabled.value,
+    provider: backupProvider.value,
+    bucket: backupBucket.value.trim(),
+    region: backupRegion.value.trim(),
+    endpoint: backupEndpoint.value.trim(),
+    dailySchedule: backupDailySchedule.value.trim()
+  }
+  if (backupRawCredentials.value.trim()) {
+    payload.credentials = backupRawCredentials.value
+  } else if (backupAccessKey.value.trim() || backupSecretKey.value.trim()) {
+    payload.accessKey = backupAccessKey.value.trim()
+    payload.secretKey = backupSecretKey.value.trim()
+  }
+  await saveAddonPatch({ backups: payload }, 'Velero backup settings saved.')
+  if (!addonsError.value) {
+    backupAccessKey.value = ''
+    backupSecretKey.value = ''
+    backupRawCredentials.value = ''
+    editingBackups.value = false
+  }
+}
+
+async function saveDNS() {
+  const upstreams = dnsUpstreams.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  await saveAddonPatch(
+    {
+      dns: {
+        corednsEnabled: dnsCoreDNSEnabled.value,
+        adguardEnabled: dnsAdGuardEnabled.value,
+        adguardReplicas: Number(dnsAdGuardReplicas.value) || 1,
+        adguardIP: dnsAdGuardIP.value.trim(),
+        upstreams
+      }
+    },
+    'CoreDNS and AdGuard Home settings saved.'
+  )
+  if (!addonsError.value) {
+    editingDNS.value = false
+  }
+}
+
+async function runBootstrap() {
+  bootstrapBusy.value = true
+  platformError.value = ''
+  platformNotice.value = ''
+  try {
+    await apiPost('/platform/bootstrap', {})
+    platformNotice.value = 'Day-0 platform bootstrap started.'
+    await loadPlatform()
+  } catch (err) {
+    platformError.value = errorMessage(err)
+  } finally {
+    bootstrapBusy.value = false
+  }
+}
+
+function openPromoteModal() {
+  promoteConfirmChecked.value = false
+  promoteError.value = ''
+  promoteEndpoint.value = platform.value?.state.controlPlaneEndpoint || ''
+  promoteMonitoring.value = 'prometheus'
+  promoteMetalLBPool.value = platform.value?.state.networking?.metallbPool || ''
+  showPromoteModal.value = true
+}
+
+async function submitPromote() {
+  if (!promoteConfirmChecked.value) return
+  promoteBusy.value = true
+  promoteError.value = ''
+  platformNotice.value = ''
+  try {
+    await apiPost('/platform/promote', {
+      confirm: true,
+      endpoint: promoteEndpoint.value.trim(),
+      monitoring: promoteMonitoring.value,
+      metallbPool: promoteMetalLBPool.value.trim() || undefined
+    })
+    showPromoteModal.value = false
+    platformNotice.value =
+      'Cluster promoted to Fleet mode. Visit Hosts to generate a join token for new nodes.'
+    await loadPlatform()
+  } catch (err) {
+    promoteError.value = errorMessage(err)
+  } finally {
+    promoteBusy.value = false
+  }
+}
+
 async function load() {
   error.value = ''
   const clusterRequest = loadCluster()
+  const platformRequest = loadPlatform()
   let ok = true
   try {
     const [data, infoData, pinData] = await Promise.all([
@@ -133,7 +351,7 @@ async function load() {
   } finally {
     loading.value = false
   }
-  await clusterRequest
+  await Promise.all([clusterRequest, platformRequest])
   // /cluster has its own error slot and does not slow the poll down.
   return ok
 }
@@ -296,6 +514,671 @@ onUnmounted(() => {
           </li>
         </ul>
       </div>
+
+      <template v-if="platform && platform.state.mode !== 'off'">
+        <div class="section-title">Homelab Platform</div>
+        <div class="panel fade-in mb-3" data-testid="platform-card">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="d-flex align-items-center gap-2">
+              <span
+                class="badge text-uppercase"
+                :class="platform.state.mode === 'fleet' ? 'text-bg-primary' : 'text-bg-info'"
+                data-testid="platform-mode-badge"
+              >
+                {{ platform.state.mode }} mode
+              </span>
+              <span class="small text-secondary">
+                Monitoring: <strong class="mono">{{ platform.state.monitoring }}</strong> ·
+                Exposure:
+                <strong class="mono">{{ platform.state.networking?.exposure }}</strong>
+              </span>
+            </div>
+            <div class="d-flex gap-2">
+              <button
+                v-if="platform.state.bootstrap && platform.state.bootstrap.phase !== 'ready'"
+                data-requires="operator"
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                :disabled="bootstrapBusy"
+                data-testid="run-bootstrap-btn"
+                @click="runBootstrap"
+              >
+                {{ bootstrapBusy ? 'Bootstrapping…' : 'Run Day-0 Bootstrap' }}
+              </button>
+              <button
+                v-if="platform.state.mode === 'solo'"
+                data-requires="operator"
+                type="button"
+                class="btn btn-sm btn-warning"
+                data-testid="promote-fleet-btn"
+                @click="openPromoteModal"
+              >
+                Scale to Fleet…
+              </button>
+              <RouterLink
+                v-else
+                to="/hosts"
+                class="btn btn-sm btn-outline-primary"
+                data-testid="add-fleet-node-link"
+              >
+                Add Fleet Node
+              </RouterLink>
+            </div>
+          </div>
+
+          <div v-if="platformNotice" class="alert alert-success py-2 small mb-2" role="status">
+            {{ platformNotice }}
+          </div>
+          <div v-if="platformError" class="alert alert-danger py-2 small mb-2" role="alert">
+            {{ platformError }}
+          </div>
+
+          <div v-if="platform.state.bootstrap" class="small text-secondary">
+            Bootstrap:
+            <span
+              class="badge"
+              :class="
+                platform.state.bootstrap.phase === 'ready'
+                  ? 'text-bg-success'
+                  : platform.state.bootstrap.phase === 'failed'
+                    ? 'text-bg-danger'
+                    : 'text-bg-secondary'
+              "
+            >
+              {{ platform.state.bootstrap.phase }}
+            </span>
+            <span v-if="platform.state.bootstrap.lastError" class="text-danger ms-2">
+              {{ platform.state.bootstrap.lastError }}
+            </span>
+          </div>
+
+          <!-- Irreversible Solo -> Fleet Warning Panel -->
+          <div
+            v-if="showPromoteModal"
+            class="alert alert-warning mt-3 mb-0"
+            role="dialog"
+            aria-label="Promote solo node to fleet mode"
+            data-testid="promote-warning-modal"
+          >
+            <h5 class="alert-heading mb-2">Warning: Converting from Solo to Fleet is one-way</h5>
+            <p class="small mb-2">
+              Once promoted to <strong>fleet mode</strong>, returning to <strong>solo mode</strong>
+              is not supported. Booty will configure a stable control-plane endpoint, prepare
+              multi-node enrollment tokens, and optionally enable kube-prometheus-stack.
+            </p>
+            <div v-if="promoteError" class="alert alert-danger py-2 small mb-2">
+              {{ promoteError }}
+            </div>
+            <form class="row g-2" @submit.prevent="submitPromote">
+              <div class="col-md-5">
+                <label class="form-label small mb-1">Control-plane Endpoint (IP or DNS)</label>
+                <input
+                  v-model="promoteEndpoint"
+                  class="form-control form-control-sm mono"
+                  placeholder="192.168.1.50"
+                  required
+                  data-testid="promote-endpoint-input"
+                />
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small mb-1">MetalLB Pool (optional)</label>
+                <input
+                  v-model="promoteMetalLBPool"
+                  class="form-control form-control-sm mono"
+                  placeholder="192.168.1.200-192.168.1.220"
+                />
+              </div>
+              <div class="col-md-3">
+                <label class="form-label small mb-1">Monitoring</label>
+                <select v-model="promoteMonitoring" class="form-select form-select-sm">
+                  <option value="prometheus">Prometheus + Grafana</option>
+                  <option value="lite">Keep Lite</option>
+                </select>
+              </div>
+              <div class="col-12 mt-2">
+                <div class="form-check">
+                  <input
+                    id="promoteConfirm"
+                    v-model="promoteConfirmChecked"
+                    class="form-check-input"
+                    type="checkbox"
+                    data-testid="promote-confirm-checkbox"
+                  />
+                  <label class="form-check-label small" for="promoteConfirm">
+                    I understand converting from solo to fleet mode is irreversible.
+                  </label>
+                </div>
+              </div>
+              <div class="col-12 d-flex justify-content-end gap-2 mt-2">
+                <button
+                  data-requires="viewer"
+                  type="button"
+                  class="btn btn-sm btn-outline-secondary"
+                  @click="showPromoteModal = false"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  data-requires="operator"
+                  class="btn btn-sm btn-danger"
+                  :disabled="!promoteConfirmChecked || promoteBusy"
+                  data-testid="promote-confirm-btn"
+                >
+                  {{ promoteBusy ? 'Promoting…' : 'Promote to Fleet' }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <template v-if="platform.state.addons">
+          <div class="section-title">Platform Addons</div>
+          <div class="panel fade-in mb-3" data-testid="platform-addons-card">
+            <div v-if="addonsNotice" class="alert alert-success py-2 small mb-2" role="status">
+              {{ addonsNotice }}
+            </div>
+            <div v-if="addonsError" class="alert alert-danger py-2 small mb-2" role="alert">
+              {{ addonsError }}
+            </div>
+
+            <div class="row g-2">
+              <!-- Backups (Velero) -->
+              <div class="col-md-6">
+                <div class="border rounded p-2 h-100" data-testid="addon-backups">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong>Backups (Velero)</strong>
+                    <span
+                      class="badge"
+                      :class="
+                        platform.state.addons.backups.enabled
+                          ? 'text-bg-success'
+                          : 'text-bg-secondary'
+                      "
+                    >
+                      {{ platform.state.addons.backups.enabled ? 'enabled' : 'disabled' }}
+                    </span>
+                  </div>
+                  <div class="small text-secondary mb-2">
+                    Provider: <span class="mono">{{ platform.state.addons.backups.provider }}</span>
+                    · Bucket:
+                    <span class="mono">{{ platform.state.addons.backups.bucket || 'unset' }}</span>
+                    · Credentials:
+                    <span>{{
+                      platform.state.addons.backups.hasCredentials
+                        ? 'stored in K8s Secret'
+                        : 'not set'
+                    }}</span>
+                  </div>
+                  <button
+                    data-requires="operator"
+                    type="button"
+                    class="btn btn-sm btn-outline-primary"
+                    data-testid="configure-backups-btn"
+                    @click="editingBackups = !editingBackups"
+                  >
+                    {{ editingBackups ? 'Close' : 'Configure Backups…' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- DNS (CoreDNS + AdGuard Home) -->
+              <div class="col-md-6">
+                <div class="border rounded p-2 h-100" data-testid="addon-dns">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong>DNS (CoreDNS &amp; AdGuard)</strong>
+                    <span
+                      class="badge"
+                      :class="
+                        platform.state.addons.dns.corednsEnabled ||
+                        platform.state.addons.dns.adguardEnabled
+                          ? 'text-bg-success'
+                          : 'text-bg-secondary'
+                      "
+                    >
+                      CoreDNS {{ platform.state.addons.dns.corednsEnabled ? 'on' : 'off' }} ·
+                      AdGuard {{ platform.state.addons.dns.adguardEnabled ? 'on' : 'off' }}
+                    </span>
+                  </div>
+                  <div class="small text-secondary mb-2">
+                    Split-horizon CoreDNS + AdGuard Home (replicas:
+                    <span class="mono">{{ platform.state.addons.dns.adguardReplicas || 1 }}</span
+                    >)
+                  </div>
+                  <button
+                    data-requires="operator"
+                    type="button"
+                    class="btn btn-sm btn-outline-primary"
+                    data-testid="configure-dns-btn"
+                    @click="editingDNS = !editingDNS"
+                  >
+                    {{ editingDNS ? 'Close' : 'Configure DNS…' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Kured -->
+              <div class="col-md-4">
+                <div class="border rounded p-2 h-100" data-testid="addon-kured">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong>Kured</strong>
+                    <span
+                      class="badge"
+                      :class="
+                        platform.state.addons.kured.enabled
+                          ? 'text-bg-success'
+                          : 'text-bg-secondary'
+                      "
+                    >
+                      {{ platform.state.addons.kured.enabled ? 'enabled' : 'disabled' }}
+                    </span>
+                  </div>
+                  <div class="small text-secondary mb-2">
+                    Reboots {{ platform.state.addons.kured.startTime }}–{{
+                      platform.state.addons.kured.endTime
+                    }}
+                    ({{ platform.state.addons.kured.timeZone }})
+                  </div>
+                  <button
+                    data-requires="operator"
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    :disabled="addonsBusy"
+                    data-testid="toggle-kured-btn"
+                    @click="toggleSimpleAddon('kured')"
+                  >
+                    {{ platform.state.addons.kured.enabled ? 'Disable' : 'Enable' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Descheduler -->
+              <div class="col-md-4">
+                <div class="border rounded p-2 h-100" data-testid="addon-descheduler">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong>Descheduler</strong>
+                    <span
+                      class="badge"
+                      :class="
+                        platform.state.addons.descheduler.enabled
+                          ? 'text-bg-success'
+                          : 'text-bg-secondary'
+                      "
+                    >
+                      {{ platform.state.addons.descheduler.enabled ? 'enabled' : 'disabled' }}
+                    </span>
+                  </div>
+                  <div class="small text-secondary mb-2">
+                    Pod balance ({{ platform.state.addons.descheduler.lowNodePodThreshold }}%/{{
+                      platform.state.addons.descheduler.targetPodThreshold
+                    }}%)
+                  </div>
+                  <button
+                    data-requires="operator"
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    :disabled="addonsBusy"
+                    data-testid="toggle-descheduler-btn"
+                    @click="toggleSimpleAddon('descheduler')"
+                  >
+                    {{ platform.state.addons.descheduler.enabled ? 'Disable' : 'Enable' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Spegel -->
+              <div class="col-md-4">
+                <div class="border rounded p-2 h-100" data-testid="addon-spegel">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong>Spegel</strong>
+                    <span
+                      class="badge"
+                      :class="
+                        platform.state.addons.spegel.enabled
+                          ? 'text-bg-success'
+                          : 'text-bg-secondary'
+                      "
+                    >
+                      {{ platform.state.addons.spegel.enabled ? 'enabled' : 'disabled' }}
+                    </span>
+                  </div>
+                  <div class="small text-secondary mb-2">
+                    P2P OCI mirror ({{
+                      platform.state.addons.spegel.mirroredRegistries?.length || 0
+                    }}
+                    registries)
+                  </div>
+                  <button
+                    data-requires="operator"
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    :disabled="addonsBusy"
+                    data-testid="toggle-spegel-btn"
+                    @click="toggleSimpleAddon('spegel')"
+                  >
+                    {{ platform.state.addons.spegel.enabled ? 'Disable' : 'Enable' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Storage (democratic-csi) -->
+            <div class="border rounded p-2 mt-3" data-testid="addon-storage">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <strong>Storage (democratic-csi ZFS)</strong>
+                <span
+                  class="badge"
+                  :class="
+                    platform.state.addons.storage?.enabled ? 'text-bg-success' : 'text-bg-secondary'
+                  "
+                >
+                  {{ platform.state.addons.storage?.enabled ? 'enabled' : 'disabled' }}
+                </span>
+              </div>
+              <div class="small text-secondary mb-2">
+                <template v-if="platform.state.addons.storage?.parentDataset">
+                  {{ platform.state.addons.storage.parentDataset }} · zvol
+                  {{ platform.state.addons.storage.zvol ? 'on' : 'off' }} · default
+                  {{ platform.state.addons.storage.defaultClass || 'none' }}
+                </template>
+                <template v-else>Not configured</template>
+              </div>
+              <button
+                data-requires="operator"
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                :disabled="addonsBusy"
+                data-testid="configure-storage-btn"
+                @click="editingStorage ? (editingStorage = false) : openStorageForm()"
+              >
+                {{ editingStorage ? 'Close' : 'Configure' }}
+              </button>
+              <form
+                v-if="editingStorage"
+                class="border rounded p-3 mt-2 bg-body-tertiary"
+                data-testid="storage-form"
+                @submit.prevent="saveStorage"
+              >
+                <div class="form-check form-switch mb-2">
+                  <input
+                    id="storageEnabledSwitch"
+                    v-model="storageEnabled"
+                    class="form-check-input"
+                    type="checkbox"
+                    data-testid="storage-enabled-checkbox"
+                  />
+                  <label class="form-check-label small" for="storageEnabledSwitch">Enabled</label>
+                </div>
+                <div class="row g-2">
+                  <div class="col-md-6">
+                    <label class="form-label small" for="storageParent">Parent dataset</label>
+                    <input
+                      id="storageParent"
+                      v-model="storageParent"
+                      class="form-control form-control-sm"
+                      placeholder="tank/k8s"
+                      data-testid="storage-parent-input"
+                    />
+                  </div>
+                  <div class="col-md-6">
+                    <label class="form-label small" for="storageSnapParent">
+                      Snapshot parent dataset
+                    </label>
+                    <input
+                      id="storageSnapParent"
+                      v-model="storageSnapshotParent"
+                      class="form-control form-control-sm"
+                      placeholder="default: <parent>-snapshots"
+                      data-testid="storage-snapshot-parent-input"
+                    />
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small" for="storageDefault">Default class</label>
+                    <select
+                      id="storageDefault"
+                      v-model="storageDefaultClass"
+                      class="form-select form-select-sm"
+                      data-testid="storage-default-select"
+                    >
+                      <option value="">none</option>
+                      <option value="dataset">zfs-dataset</option>
+                      <option value="zvol" :disabled="!storageZvol">zfs-zvol</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small" for="storageReclaim">Reclaim policy</label>
+                    <select
+                      id="storageReclaim"
+                      v-model="storageReclaim"
+                      class="form-select form-select-sm"
+                      data-testid="storage-reclaim-select"
+                    >
+                      <option value="Delete">Delete</option>
+                      <option value="Retain">Retain</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4 d-flex align-items-end">
+                    <div class="form-check">
+                      <input
+                        id="storageZvol"
+                        v-model="storageZvol"
+                        class="form-check-input"
+                        type="checkbox"
+                        data-testid="storage-zvol-checkbox"
+                      />
+                      <label class="form-check-label small" for="storageZvol">
+                        zvol driver (zfs-zvol class)
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  data-requires="operator"
+                  class="btn btn-sm btn-primary mt-2"
+                  :disabled="addonsBusy"
+                  data-testid="storage-save-btn"
+                >
+                  Save
+                </button>
+              </form>
+            </div>
+
+            <!-- Velero Backups Configuration Form -->
+            <form
+              v-if="editingBackups"
+              class="border rounded p-3 mt-3 bg-body-tertiary"
+              data-testid="backups-form"
+              @submit.prevent="saveBackups"
+            >
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="small">Configure Velero Backups</strong>
+                <div class="form-check form-switch mb-0">
+                  <input
+                    id="backupEnabledSwitch"
+                    v-model="backupEnabled"
+                    class="form-check-input"
+                    type="checkbox"
+                    data-testid="backups-enabled-checkbox"
+                  />
+                  <label class="form-check-label small" for="backupEnabledSwitch">Enabled</label>
+                </div>
+              </div>
+              <div class="row g-2">
+                <div class="col-md-3">
+                  <label class="form-label small mb-1">Provider</label>
+                  <select
+                    v-model="backupProvider"
+                    class="form-select form-select-sm"
+                    data-testid="backups-provider-select"
+                  >
+                    <option value="s3">S3 / MinIO / R2 / B2</option>
+                    <option value="gcp">Google Cloud Storage</option>
+                    <option value="azure">Azure Blob Storage</option>
+                  </select>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label small mb-1">Bucket</label>
+                  <input
+                    v-model="backupBucket"
+                    class="form-control form-control-sm mono"
+                    placeholder="homelab-velero-backups"
+                    data-testid="backups-bucket-input"
+                  />
+                </div>
+                <div class="col-md-2">
+                  <label class="form-label small mb-1">Region</label>
+                  <input
+                    v-model="backupRegion"
+                    class="form-control form-control-sm mono"
+                    placeholder="us-east-1"
+                  />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label small mb-1">Daily Schedule</label>
+                  <input
+                    v-model="backupDailySchedule"
+                    class="form-control form-control-sm mono"
+                    placeholder="0 2 * * *"
+                  />
+                </div>
+                <div v-if="backupProvider === 's3'" class="col-md-6">
+                  <label class="form-label small mb-1"
+                    >S3 Endpoint URL (optional for MinIO/R2)</label
+                  >
+                  <input
+                    v-model="backupEndpoint"
+                    class="form-control form-control-sm mono"
+                    placeholder="https://minio.local:9000"
+                  />
+                </div>
+                <template v-if="backupProvider === 's3'">
+                  <div class="col-md-3">
+                    <label class="form-label small mb-1">Access Key (write-only)</label>
+                    <input
+                      v-model="backupAccessKey"
+                      type="password"
+                      class="form-control form-control-sm mono"
+                      autocomplete="off"
+                      placeholder="AKIA…"
+                      data-testid="backups-access-key-input"
+                    />
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label small mb-1">Secret Key (write-only)</label>
+                    <input
+                      v-model="backupSecretKey"
+                      type="password"
+                      class="form-control form-control-sm mono"
+                      autocomplete="off"
+                      placeholder="••••••"
+                      data-testid="backups-secret-key-input"
+                    />
+                  </div>
+                </template>
+                <div v-else class="col-12">
+                  <label class="form-label small mb-1">Cloud Credentials File (write-only)</label>
+                  <textarea
+                    v-model="backupRawCredentials"
+                    rows="3"
+                    class="form-control form-control-sm mono"
+                    placeholder="Paste GCP service account JSON or Azure credentials…"
+                  ></textarea>
+                </div>
+                <div class="col-12 d-flex justify-content-between align-items-center mt-2">
+                  <span class="small text-secondary">
+                    Credentials go straight into Kubernetes Secret
+                    <span class="mono">velero/cloud-credentials</span> and are never committed to
+                    Git.
+                  </span>
+                  <button
+                    type="submit"
+                    data-requires="operator"
+                    class="btn btn-sm btn-primary"
+                    :disabled="addonsBusy"
+                    data-testid="save-backups-btn"
+                  >
+                    {{ addonsBusy ? 'Saving…' : 'Save Backups' }}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <!-- DNS (CoreDNS + AdGuard) Configuration Form -->
+            <form
+              v-if="editingDNS"
+              class="border rounded p-3 mt-3 bg-body-tertiary"
+              data-testid="dns-form"
+              @submit.prevent="saveDNS"
+            >
+              <strong class="small d-block mb-2">Configure CoreDNS &amp; AdGuard Home</strong>
+              <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                  <div class="form-check form-switch">
+                    <input
+                      id="corednsSwitch"
+                      v-model="dnsCoreDNSEnabled"
+                      class="form-check-input"
+                      type="checkbox"
+                    />
+                    <label class="form-check-label small" for="corednsSwitch"
+                      >CoreDNS split-horizon</label
+                    >
+                  </div>
+                </div>
+                <div class="col-md-3">
+                  <div class="form-check form-switch">
+                    <input
+                      id="adguardSwitch"
+                      v-model="dnsAdGuardEnabled"
+                      class="form-check-input"
+                      type="checkbox"
+                    />
+                    <label class="form-check-label small" for="adguardSwitch">AdGuard Home</label>
+                  </div>
+                </div>
+                <div class="col-md-2">
+                  <label class="form-label small mb-1">AdGuard Replicas</label>
+                  <input
+                    v-model.number="dnsAdGuardReplicas"
+                    type="number"
+                    min="1"
+                    max="5"
+                    class="form-control form-control-sm mono"
+                  />
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label small mb-1">Static MetalLB IP (optional)</label>
+                  <input
+                    v-model="dnsAdGuardIP"
+                    class="form-control form-control-sm mono"
+                    placeholder="192.168.1.250"
+                  />
+                </div>
+                <div class="col-md-9">
+                  <label class="form-label small mb-1">Fallback Upstreams (comma-separated)</label>
+                  <input
+                    v-model="dnsUpstreams"
+                    class="form-control form-control-sm mono"
+                    placeholder="1.1.1.1, 9.9.9.9"
+                  />
+                </div>
+                <div class="col-md-3 d-flex justify-content-end">
+                  <button
+                    type="submit"
+                    data-requires="operator"
+                    class="btn btn-sm btn-primary"
+                    :disabled="addonsBusy"
+                    data-testid="save-dns-btn"
+                  >
+                    {{ addonsBusy ? 'Saving…' : 'Save DNS' }}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </template>
+      </template>
 
       <div class="section-title">Fleet</div>
       <div
@@ -462,6 +1345,7 @@ onUnmounted(() => {
                   >{{ cluster.caFingerprint }}</span
                 >
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-outline-secondary cluster-copy"
                   :title="fingerprintCopied ? 'Copied' : 'Copy CA fingerprint'"
@@ -562,6 +1446,7 @@ onUnmounted(() => {
                   >{{ secureBoot.flatcarCA.sha256 }}</span
                 >
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-outline-secondary secure-boot-copy"
                   :title="caCopied ? 'Copied' : 'Copy the SHA256 fingerprint'"
@@ -622,10 +1507,16 @@ onUnmounted(() => {
             aria-label="Flatcar version to pin"
             :disabled="pinBusy"
           />
-          <button class="btn btn-primary" type="submit" :disabled="pinBusy || !pinInput.trim()">
+          <button
+            class="btn btn-primary"
+            type="submit"
+            data-requires="operator"
+            :disabled="pinBusy || !pinInput.trim()"
+          >
             Pin version
           </button>
           <button
+            data-requires="operator"
             class="btn btn-outline-secondary"
             type="button"
             :disabled="pinBusy || !pin.pinned"
@@ -640,6 +1531,7 @@ onUnmounted(() => {
         </div>
       </div>
     </template>
+    <FleetCard />
   </div>
 </template>
 
