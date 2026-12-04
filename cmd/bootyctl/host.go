@@ -373,6 +373,7 @@ func newJoinCmd() *cobra.Command {
 		k0sBin        string
 		skipPreflight bool
 		dryRun        bool
+		trustBootySum bool
 	)
 	cmd := &cobra.Command{
 		Use:   "join <booty-url>",
@@ -437,6 +438,9 @@ func newJoinCmd() *cobra.Command {
 				if enrolled.K0sSHA256 == "" {
 					return fmt.Errorf("cannot verify k0s binary: %w", sumErr)
 				}
+				if !trustBootySum {
+					return fmt.Errorf("cannot verify k0s binary independently: %w (on an air-gapped network pass --trust-booty-checksum to accept the checksum Booty sends over plain HTTP)", sumErr)
+				}
 				_, _ = fmt.Fprintf(out, "Warning: %v; verifying against the checksum supplied by Booty\n", sumErr)
 				k0sSum = enrolled.K0sSHA256
 			} else if enrolled.K0sSHA256 != "" && !strings.EqualFold(enrolled.K0sSHA256, k0sSum) {
@@ -483,6 +487,7 @@ func newJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&k0sBin, "k0s-bin", platform.DefaultK0sBin, "Destination path for the k0s binary")
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print join plan without enrolling or modifying the host")
+	cmd.Flags().BoolVar(&trustBootySum, "trust-booty-checksum", false, "When the published k0s checksum is unreachable (air-gapped), trust the one Booty supplies over plain HTTP")
 	return cmd
 }
 

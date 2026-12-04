@@ -195,7 +195,7 @@ func (c *Client) EnsureRepo(ctx context.Context, org, repo, description string) 
 	err = c.do(ctx, http.MethodPost, fmt.Sprintf("/api/v1/orgs/%s/repos", url.PathEscape(org)), map[string]any{
 		"name":           repo,
 		"description":    description,
-		"private":        false,
+		"private":        true, // GitOps inventory: Argo CD and Renovate authenticate with a token
 		"auto_init":      true,
 		"default_branch": "main",
 	}, nil)

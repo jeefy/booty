@@ -171,6 +171,9 @@ func (h *handler) open(filename string) (io.ReadCloser, error) {
 		return h.cfg.BootFiles.Open(filename)
 	}
 
+	if config.DeniedDataPath(filename) {
+		return nil, fmt.Errorf("%s is not served", filename)
+	}
 	root, err := os.OpenRoot(h.cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("opening data dir: %w", err)

@@ -100,6 +100,8 @@ spec:
                       host:
                         description: Host name or address; default the target node's
                           InternalIP.
+                        maxLength: 253
+                        pattern: ^[A-Za-z0-9_.:\[\]][A-Za-z0-9_.:\[\]-]*$
                         type: string
                       port:
                         format: int32
@@ -116,6 +118,8 @@ spec:
                       user:
                         description: User to log in as (default root); it needs `zfs
                           receive` rights.
+                        maxLength: 64
+                        pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*$
                         type: string
                     required:
                     - secretName
@@ -148,6 +152,8 @@ spec:
                       host:
                         description: Host name or address; default the target node's
                           InternalIP.
+                        maxLength: 253
+                        pattern: ^[A-Za-z0-9_.:\[\]][A-Za-z0-9_.:\[\]-]*$
                         type: string
                       port:
                         format: int32
@@ -164,6 +170,8 @@ spec:
                       user:
                         description: User to log in as (default root); it needs `zfs
                           receive` rights.
+                        maxLength: 64
+                        pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*$
                         type: string
                     required:
                     - secretName

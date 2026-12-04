@@ -290,7 +290,8 @@ func (s *Service) resolveTarget(ctx context.Context, spec zfsv1.ZFSJobSpec) (pla
 		}
 		node, t.Name, t.Encryption = d.Spec.NodeName, d.Spec.Path, d.Spec.Encryption
 		t.Pool, _, _ = strings.Cut(d.Spec.Path, "/")
-		t.Mountpoint = nonEmpty(d.Status.InheritedProperties["mountpoint"], "/"+d.Spec.Path)
+		// Default mountpoint; the agent resolves the live one before running fio.
+		t.Mountpoint = "/" + d.Spec.Path
 	}
 	return t, node, nil
 }

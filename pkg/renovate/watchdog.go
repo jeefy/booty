@@ -191,6 +191,18 @@ func RunDeployWatchdog(ctx context.Context, cfg WatchdogConfig) (WatchdogResult,
 				lookupFailed = true
 				break
 			}
+			// Only revert when main still holds exactly what the target
+			// commit wrote: a later commit to the same file would otherwise be
+			// silently undone, since the parent's content is written on top.
+			targetFile, targetErr := gc.GetFile(ctx, cfg.Repo, f.Filename, target.SHA)
+			if targetErr != nil && !errors.Is(targetErr, gitea.ErrNotFound) {
+				lookupFailed = true
+				break
+			}
+			if (curErr == nil) != (targetErr == nil) || (curErr == nil && curFile.Content != targetFile.Content) {
+				lookupFailed = true
+				break
+			}
 			parentFile, parentErr := gc.GetFile(ctx, cfg.Repo, f.Filename, parentSHA)
 			if parentErr != nil && !errors.Is(parentErr, gitea.ErrNotFound) {
 				lookupFailed = true
@@ -350,7 +362,7 @@ func findCandidateCommit(
 		if age < WatchdogMinCommitAge || age > WatchdogMaxCommitAge {
 			continue
 		}
-		if !strings.EqualFold(c.Commit.Author.Name, author) && !strings.Contains(strings.ToLower(c.Commit.Author.Name), "renovate") {
+		if name := c.Commit.Author.Name; !strings.EqualFold(name, author) && !strings.EqualFold(name, "renovate") && !strings.EqualFold(name, "renovate[bot]") {
 			continue
 		}
 		detail, err := gc.GetCommit(ctx, repo, c.SHA)

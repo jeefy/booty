@@ -90,3 +90,13 @@ func TestExecForbidden(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestExecLostConnectionIsError(t *testing.T) {
+	var q string
+	srv := wsServer(t, &q, append([]byte{1}, "partial"...))
+	defer srv.Close()
+	c := k8s.FromConfig(kubeadm.KubeConfig{APIServer: srv.URL})
+	if _, err := c.Exec(context.Background(), "ns", "p", "", []string{"sleep", "60"}); err == nil {
+		t.Fatal("a stream that ends without an exit status must be an error")
+	}
+}

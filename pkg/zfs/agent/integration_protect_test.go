@@ -65,7 +65,7 @@ func TestIntegrationProtection(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	kube := newMemKube()
 	ssh := filepath.Join(dir, "fakessh")
-	_ = os.WriteFile(ssh, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done; shift; exec sh -c \"$*\"\n"), 0o755)
+	_ = os.WriteFile(ssh, []byte("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done; shift 2; exec sh -c \"$*\"\n"), 0o755)
 	a := &Agent{Node: "n1", Runner: r, Host: Host{Root: "/"}, Kube: kube, Cluster: &fakeCluster{},
 		SSHCommand: ssh, SSHDir: filepath.Join(dir, "ssh"), Now: func() time.Time { return now }}
 

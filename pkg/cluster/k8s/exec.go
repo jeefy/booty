@@ -85,8 +85,10 @@ func readExec(conn io.ReadWriter) (ExecResult, error) {
 	for {
 		op, msg, err := readMessage(br, conn)
 		if errors.Is(err, io.EOF) || (err == nil && op == opClose) {
+			// v4.channel.k8s.io always ends with a status on channel 3; a
+			// close without one means the connection was lost mid-command.
 			finish()
-			return res, nil
+			return res, errors.New("exec: connection closed before the command reported its exit status")
 		}
 		if err != nil {
 			finish()

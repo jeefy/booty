@@ -231,6 +231,7 @@ func (b *Bundle) IgnitionSnippet() (string, error) {
 
 // ShellCommand installs the bundle on a running host.
 func (b *Bundle) ShellCommand() string {
-	return fmt.Sprintf("echo %s | base64 -d | sudo install -D -m 0600 /dev/stdin /etc/flightctl/config.yaml && sudo systemctl enable --now flightctl-agent",
+	// A heredoc keeps the private key out of argv (ps, /proc/<pid>/cmdline).
+	return fmt.Sprintf("base64 -d <<'BOOTY_FLIGHTCTL_EOF' | sudo install -D -m 0600 /dev/stdin /etc/flightctl/config.yaml && sudo systemctl enable --now flightctl-agent\n%s\nBOOTY_FLIGHTCTL_EOF",
 		base64.StdEncoding.EncodeToString([]byte(b.ConfigYAML)))
 }

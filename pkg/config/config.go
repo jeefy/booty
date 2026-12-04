@@ -375,6 +375,33 @@ func IsBootFile(name string) bool {
 // version pin set via the Web UI.
 const FlatcarPinFile = "flatcar_pin.txt"
 
+// AuthDir holds the session signing key and the audit log (relative to
+// DataDir).
+const AuthDir = "auth"
+
+// DeniedDataPath reports whether a DataDir-relative path must never be served
+// over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
+// temp files and the registry, cluster (CA keys), platform (tokens) and auth
+// (session signing key) trees.
+func DeniedDataPath(p string) bool {
+	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
+	hwMap := filepath.ToSlash(filepath.Clean(viper.GetString(HardwareMap)))
+	switch {
+	case rel == "" || rel == ".":
+		return true
+	case rel == hwMap || rel == FlatcarPinFile:
+		return true
+	case strings.HasSuffix(rel, ".tmp"):
+		return true
+	}
+	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir} {
+		if rel == dir || strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // DefaultIgnitionFile is the Butane template (relative to DataDir) used when
 // neither --ignitionFile nor a per-host ignitionFile is set. When it does
 // not exist Booty renders an embedded minimal template instead.

@@ -80,6 +80,7 @@ func TestJobRenderErrors(t *testing.T) {
 		{"pool.scrub", poolT, map[string]string{"op": "nuke"}},
 		{"pool.replace", poolT, map[string]string{"old": "a", "new": "relative"}},
 		{"pool.replace", poolT, map[string]string{"old": "a", "new": "/dev/../etc/passwd"}},
+		{"pool.replace", poolT, map[string]string{"old": "-f", "new": "/dev/sdb"}},
 		{"pool.raidzExpand", poolT, map[string]string{"vdev": "mirror-0", "device": "/dev/sdb"}},
 		{"dataset.rollback", dsT, map[string]string{"snapshot": "a b"}},
 		{"dataset.clone", dsT, map[string]string{"snapshot": "s", "target": "other/x"}},
@@ -166,4 +167,10 @@ func TestSameValue(t *testing.T) {
 	if SameValue("lz4", "zstd") || SameValue("1M", "131072") {
 		t.Error("different values")
 	}
+}
+
+func TestRotateKeyNilKeyRefNoPanic(t *testing.T) {
+	tgt := Target{Kind: "ZFSDataset", Name: "tank/fs", Pool: "tank", Encryption: &zfsv1.Encryption{Enabled: true, KeyProvider: "raw-keyfile"}}
+	// Must not panic on a raw-keyfile dataset whose KeyRef is nil, whatever the outcome.
+	_, _ = Job(job("dataset.rotateKey", tgt, map[string]string{"keyFilePath": "/etc/zfs/k"}), tgt)
 }

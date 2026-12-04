@@ -28,7 +28,7 @@ func authMode() string {
 // newAuthenticator builds the API authenticator from the flags. The
 // session key and audit log live under <dataDir>/auth/.
 func newAuthenticator() (*auth.Authenticator, error) {
-	dir := filepath.Join(viper.GetString(config.DataDir), "auth")
+	dir := filepath.Join(viper.GetString(config.DataDir), config.AuthDir)
 	audit := auth.NewAuditLog(filepath.Join(dir, "audit.jsonl"), 0)
 	mode := authMode()
 	if mode == auth.ModeNone {

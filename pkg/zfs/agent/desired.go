@@ -252,7 +252,7 @@ func (a *Agent) desiredDataset(ctx context.Context, o *zfsv1.ZFSDataset, have ma
 		if err != nil {
 			return false, "Invalid", err.Error()
 		}
-		a.logger().Info("desired state", "cmd", plan.Quote(step.Argv[:len(step.Argv)-1])+" "+spec.Path)
+		a.logger().Info("desired state", "cmd", plan.Quote(redactJWE(step.Argv[:len(step.Argv)-1]))+" "+spec.Path)
 		if step.Key != nil {
 			_, err = a.keyedStep(ctx, step, spec.Path, key)
 		} else {
@@ -282,4 +282,17 @@ func (a *Agent) desiredDataset(ctx context.Context, o *zfsv1.ZFSDataset, have ma
 		return true, "InSync", "dataset matches spec"
 	}
 	return true, "Updated", strings.Join(done, "; ")
+}
+
+// redactJWE replaces a clevis JWE property value so sealed key material
+// never reaches the logs (the preview redacts it the same way).
+func redactJWE(argv []string) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if k, _, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, plan.JWEProperty) {
+			a = k + "=<clevis-jwe>"
+		}
+		out[i] = a
+	}
+	return out
 }

@@ -157,6 +157,10 @@ func newKubeconfigCmd(opts *cliOptions) *cobra.Command {
 			if err := os.WriteFile(outFile, data, 0o600); err != nil {
 				return fmt.Errorf("writing %s: %w", outFile, err)
 			}
+			// WriteFile's mode applies only on create; tighten an existing file.
+			if err := os.Chmod(outFile, 0o600); err != nil {
+				return fmt.Errorf("chmod %s: %w", outFile, err)
+			}
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Wrote admin kubeconfig to %s (mode 0600)\n", outFile)
 			return nil
 		},

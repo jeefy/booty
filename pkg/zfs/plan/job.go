@@ -289,6 +289,9 @@ func render(action zfsv1.JobAction, ps map[string]string, t Target) (Plan, error
 		if old == "" {
 			return Plan{}, fmt.Errorf("parameter old is required")
 		}
+		if strings.HasPrefix(old, "-") || strings.ContainsAny(old, " \t\n") {
+			return Plan{}, fmt.Errorf("parameter old=%q: must be a device path, vdev name or GUID", old)
+		}
 		if err := devicePath("new", nw); err != nil {
 			return Plan{}, err
 		}
@@ -454,7 +457,11 @@ func render(action zfsv1.JobAction, ps map[string]string, t Target) (Plan, error
 		argv := []string{"zfs", "change-key", "-o", "keyformat=" + format, "-o", "keylocation=" + location, name}
 		p := Plan{}
 		if next.KeyProvider == "raw-keyfile" {
-			if next.KeyRef.KeyFilePath == e.KeyRef.KeyFilePath {
+			cur := ""
+			if e.KeyRef != nil {
+				cur = e.KeyRef.KeyFilePath
+			}
+			if next.KeyRef.KeyFilePath == cur {
 				return Plan{}, fmt.Errorf("raw-keyfile rotation needs a new keyFilePath parameter")
 			}
 			p.Steps = []Step{{Argv: argv}}

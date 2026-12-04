@@ -113,6 +113,25 @@ func TestAppsAndAlertsHTTPAPI(t *testing.T) {
 		t.Fatal("rejected request changed state")
 	}
 
+	// giteaDB is fixed once bootstrap has started (no data migration).
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(`{"giteaDB":"postgres"}`)))
+	if rec.Code != http.StatusOK || pm.State().GiteaDB != platform.GiteaDBPostgres {
+		t.Fatalf("giteaDB before bootstrap = %d: %s", rec.Code, rec.Body.String())
+	}
+	bs := pm.State().Bootstrap
+	bs.Phase = "ready"
+	if err := pm.UpdateBootstrap(bs); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(`{"giteaDB":"sqlite"}`)))
+	if rec.Code == http.StatusOK || pm.State().GiteaDB != platform.GiteaDBPostgres {
+		t.Fatalf("giteaDB after bootstrap = %d: %s", rec.Code, rec.Body.String())
+	}
+	bs.Phase = "pending"
+	_ = pm.UpdateBootstrap(bs)
+
 	// Storage addon: invalid dataset names are rejected, valid ones saved.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/config", bytes.NewBufferString(`{"addons":{"storage":{"enabled":true,"parentDataset":"tank/a@b"}}}`)))

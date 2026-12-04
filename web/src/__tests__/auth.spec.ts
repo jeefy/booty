@@ -36,4 +36,16 @@ describe('useAuth', () => {
     _resetAuthForTests({ mode: 'none', authenticated: true })
     expect(a.isAdmin.value).toBe(true)
   })
+
+  it('treats an unknown auth state as viewer', () => {
+    _resetAuthForTests()
+    const a = useAuth()
+    expect(a.role.value).toBe('viewer')
+  })
+
+  it('does not send the CSRF token to a look-alike origin', async () => {
+    _resetAuthForTests({ mode: 'oidc', authenticated: true, csrfToken: 'tok' })
+    await fetch(window.location.origin + '.evil.example/x', { method: 'POST' })
+    expect(new Headers(seen?.headers).get('X-CSRF-Token')).toBeNull()
+  })
 })

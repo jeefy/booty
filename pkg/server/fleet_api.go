@@ -18,9 +18,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spf13/viper"
 	"rsc.io/qr"
 
 	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/fleet"
 )
 
@@ -475,7 +477,7 @@ func fleetCreateBundle(s *Server, c *fleet.Client, w http.ResponseWriter, r *htt
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	install := fmt.Sprintf("curl -fsSL %s/fleet/bundle/%s | sudo sh", bootyBaseURL(r), id)
+	install := fmt.Sprintf("curl -fsSL %s/fleet/bundle/%s | sudo sh", bundleBaseURL(r), id)
 	out := fleetBundleResponse{Bundle: *b, Ignition: ign, ShellCommand: b.ShellCommand(),
 		InstallCommand: install, InstallExpires: s.now().Add(fleetBundleTTL)}
 	if code, err := qr.Encode(install, qr.M); err == nil {
@@ -614,4 +616,15 @@ func fleetStream(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Requ
 		case <-t.C:
 		}
 	}
+}
+
+// bundleBaseURL is the base of the one-shot `curl | sudo sh` install URL.
+// The script carries the enrollment private key and runs as root, so the
+// public (TLS-terminated) URL is preferred when --authPublicURL is set;
+// otherwise it falls back to Booty's plain-HTTP address.
+func bundleBaseURL(r *http.Request) string {
+	if pub := strings.TrimRight(strings.TrimSpace(viper.GetString(config.AuthPublicURL)), "/"); strings.HasPrefix(pub, "https://") {
+		return pub
+	}
+	return bootyBaseURL(r)
 }

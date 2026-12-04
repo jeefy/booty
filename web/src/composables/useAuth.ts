@@ -48,7 +48,12 @@ export function installFetchAuth(): void {
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    const sameOrigin = url.startsWith('/') || url.startsWith(window.location.origin)
+    let sameOrigin = false
+    try {
+      sameOrigin = new URL(url, window.location.href).origin === window.location.origin
+    } catch {
+      sameOrigin = false
+    }
     if (sameOrigin && MUTATING.has(method)) {
       const token = readCookie('booty_csrf') || csrfToken
       if (token) {
@@ -84,7 +89,9 @@ export async function loadAuth(): Promise<AuthMe | null> {
 
 export function useAuth() {
   const role = computed<Role>(
-    () => me.value?.identity?.role ?? (me.value?.mode === 'oidc' ? 'viewer' : 'admin')
+    // Least privilege until /auth/me answers (or when it fails): the server
+    // enforces roles anyway, but the UI must not flash admin controls.
+    () => me.value?.identity?.role ?? (me.value && me.value.mode !== 'oidc' ? 'admin' : 'viewer')
   )
   const can = (needed: Role) => RANK[role.value] >= RANK[needed]
   return {

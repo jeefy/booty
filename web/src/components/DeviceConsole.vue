@@ -81,6 +81,7 @@ function connect() {
   term.onResize(({ cols, rows }) =>
     send(RESIZE, enc.encode(JSON.stringify({ Width: cols, Height: rows })))
   )
+  if (onResize) window.removeEventListener('resize', onResize)
   onResize = () => fit.fit()
   window.addEventListener('resize', onResize)
 }

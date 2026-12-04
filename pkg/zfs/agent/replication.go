@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -207,9 +208,14 @@ func (a *Agent) applyPipelineStatus(ctx context.Context, p *zfsv1.ZFSReplication
 	return err
 }
 
+var (
+	sshHostRe = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]][A-Za-z0-9_.:\[\]-]*$`)
+	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+)
+
 // sshTarget runs commands on the receiving host.
 type sshTarget struct {
-	argv    []string // ssh ... host --
+	argv    []string // ssh ... -- host
 	cleanup func()
 }
 
@@ -244,6 +250,12 @@ func (a *Agent) openSSH(ctx context.Context, p *zfsv1.ZFSReplicationPipeline) (s
 			return sshTarget{}, err
 		}
 		host = addr
+	}
+	if !sshHostRe.MatchString(host) {
+		return sshTarget{}, fmt.Errorf("invalid ssh host %q", host)
+	}
+	if e.User != "" && !sshUserRe.MatchString(e.User) {
+		return sshTarget{}, fmt.Errorf("invalid ssh user %q", e.User)
 	}
 	ns := a.Namespace
 	if ns == "" {
@@ -297,7 +309,10 @@ func (a *Agent) openSSH(ctx context.Context, p *zfsv1.ZFSReplicationPipeline) (s
 		"-o", "ServerAliveCountMax=4",
 		"-p", strconv.Itoa(int(port)),
 		"-l", user,
-		host, "--",
+		// "--" must precede the host: everything after the host is the
+		// remote command, and a host before "--" could be parsed as an
+		// option (getopt permutes).
+		"--", host,
 	}
 	return sshTarget{argv: argv, cleanup: cleanup}, nil
 }

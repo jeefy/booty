@@ -25,7 +25,7 @@ func replAgent(t *testing.T) (*Agent, *memKube, *zexec.FakeRunner, string) {
 	a := &Agent{Node: "n1", Runner: r, Kube: kube, Host: Host{Root: t.TempDir()}, SSHDir: "/ssh", Now: func() time.Time { return now }, Cluster: &fakeCluster{}}
 	kube.secrets[DefaultNamespace+"/repl-key"] = map[string][]byte{SecretSSHKey: []byte("KEY"), SecretKnownHosts: []byte("10.0.0.2 ssh-ed25519 AAAA")}
 	dir := "/ssh/u1-ns-p"
-	ssh := "ssh -i " + dir + "/id -o IdentitiesOnly=yes -o UserKnownHostsFile=" + dir + "/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -p 22 -l root 10.0.0.2 -- "
+	ssh := "ssh -i " + dir + "/id -o IdentitiesOnly=yes -o UserKnownHostsFile=" + dir + "/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -p 22 -l root -- 10.0.0.2 "
 	kube.put(KindPipeline, "ns/p", zfsv1.ZFSReplicationPipeline{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns", UID: "u1", CreationTimestamp: metav1.NewTime(now.Add(-time.Hour))},
 		Spec: zfsv1.ZFSReplicationPipelineSpec{
@@ -189,4 +189,20 @@ func readDirNames(dir string) ([]string, error) {
 		out = append(out, e.Name())
 	}
 	return out, err
+}
+
+func TestSSHHostUserValidation(t *testing.T) {
+	for _, h := range []string{"10.0.0.2", "nas.home.lan", "fe80::1", "[fe80::1]"} {
+		if !sshHostRe.MatchString(h) {
+			t.Errorf("host %q should be accepted", h)
+		}
+	}
+	for _, h := range []string{"-oProxyCommand=sh", "a b", "a;b", ""} {
+		if sshHostRe.MatchString(h) {
+			t.Errorf("host %q should be rejected", h)
+		}
+	}
+	if sshUserRe.MatchString("-oX") || !sshUserRe.MatchString("backup") {
+		t.Error("user validation")
+	}
 }

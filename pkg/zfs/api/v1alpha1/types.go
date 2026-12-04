@@ -560,6 +560,8 @@ type ReplicationEndpoint struct {
 // SSHEndpoint is how the source agent reaches the receiving host.
 type SSHEndpoint struct {
 	// Host name or address; default the target node's InternalIP.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.:\[\]][A-Za-z0-9_.:\[\]-]*$`
+	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Host string `json:"host,omitempty"`
 	// +kubebuilder:validation:Minimum=1
@@ -567,6 +569,8 @@ type SSHEndpoint struct {
 	// +optional
 	Port int32 `json:"port,omitempty"`
 	// User to log in as (default root); it needs `zfs receive` rights.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`
+	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	User string `json:"user,omitempty"`
 	// SecretName is a Secret in the agent namespace with keys

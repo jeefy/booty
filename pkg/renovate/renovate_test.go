@@ -415,3 +415,56 @@ func TestIsSoakPRIgnoresIncidentalWord(t *testing.T) {
 		t.Fatal("incidental 'soak' must not trigger soak gating")
 	}
 }
+
+func TestDeployWatchdogSkipsRevertWhenFileChangedSince(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	reverted := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/homelab/homelab/commits":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"sha": "badsha123456",
+				"commit": map[string]any{
+					"message": "chore(deps): update jellyfin to 10.9.9 (#42)",
+					"author":  map[string]any{"name": "Renovate Bot", "date": now.Add(-30 * time.Minute)},
+				},
+			}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/homelab/homelab/git/commits/badsha123456":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":     "badsha123456",
+				"parents": []map[string]any{{"sha": "goodparent000"}},
+				"files":   []map[string]any{{"filename": "apps/jellyfin/values.yaml", "status": "modified"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/homelab/homelab/pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/homelab/homelab/contents/apps/jellyfin/values.yaml":
+			val := map[string]string{"goodparent000": "tag: 10.9.8\n", "badsha123456": "tag: 10.9.9\n", "main": "tag: 10.9.9\nreplicas: 2\n"}[r.URL.Query().Get("ref")]
+			_ = json.NewEncoder(w).Encode(map[string]any{"path": "apps/jellyfin/values.yaml", "sha": "s", "content": base64.StdEncoding.EncodeToString([]byte(val))})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/homelab/homelab/contents":
+			reverted = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "revert-sha"}})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	backend := &fakeHealthBackend{
+		apps: []AppHealthSnapshot{{Name: "jellyfin", Health: "Degraded", Sync: "Synced"}},
+		history: map[string][]AppHealthSample{"jellyfin": {
+			{Timestamp: now.Add(-15 * time.Minute), Status: "Degraded"},
+			{Timestamp: now, Status: "Degraded"},
+		}},
+	}
+	if _, err := RunDeployWatchdog(context.Background(), WatchdogConfig{
+		GiteaURL: srv.URL, GiteaToken: "tok", Repo: "homelab/homelab", BootyURL: srv.URL,
+		Backend: backend, Now: func() time.Time { return now },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reverted {
+		t.Fatal("must not revert when main changed the file after the target commit")
+	}
+}
