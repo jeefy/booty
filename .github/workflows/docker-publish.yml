@@ -333,8 +333,19 @@ jobs:
         # makes it read the legacy attestation until the generator emits
         # bundles (slsa-framework/slsa-github-generator has no release doing
         # so yet).
+        #
+        # Identities are pinned: the provenance must come from the SLSA
+        # generator's reusable workflow (any release tag, so Dependabot bumps
+        # keep passing) and the signature from this repository's workflow.
         run: |
-          COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false --certificate-identity-regexp=".*" --certificate-oidc-issuer-regexp=".*" --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+            --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          cosign verify \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/v.*)$' \
+            "${IMAGE_NAME}@${IMAGE_DIGEST}"
       # TODO(github.com/slsa-framework/slsa-verifier/issues/92): Add step to verify using slsa-verifier
 
   # Cross-compile standalone booty + bootyctl binaries and attach them (with

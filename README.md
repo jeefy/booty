@@ -104,8 +104,16 @@ tagged commit with SLSA provenance and a keyless cosign signature. Verify a
 release with:
 
 ```
+# Signature: made by this repository's release workflow.
+cosign verify \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/tags/v' \
+  ghcr.io/jeefy/booty@<digest>
+
+# SLSA provenance: made by the slsa-github-generator reusable workflow.
 COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
-  --certificate-identity-regexp=".*" --certificate-oidc-issuer-regexp=".*" \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v' \
   --type slsaprovenance ghcr.io/jeefy/booty@<digest>
 ```
 
