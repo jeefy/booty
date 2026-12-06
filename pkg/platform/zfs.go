@@ -225,9 +225,20 @@ spec:
             httpGet: {path: /readyz, port: metrics}
             periodSeconds: 30
             timeoutSeconds: 10
+          volumeMounts:
+            - name: browse-token
+              mountPath: /var/run/booty-zfs-agent
+              readOnly: true
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
+      volumes:
+        # Created by Booty (never committed to Git); optional so the agent
+        # starts before it exists, with snapshot browsing disabled.
+        - name: browse-token
+          secret:
+            secretName: %[4]s
+            optional: true
 ---
 apiVersion: v1
 kind: Service
@@ -243,8 +254,12 @@ spec:
   ports:
     - name: metrics
       port: 9850
-`, ZFSNamespace, ZFSNodeLabel, image)
+`, ZFSNamespace, ZFSNodeLabel, image, ZFSAgentTokenSecret)
 }
+
+// ZFSAgentTokenSecret holds the token Booty sends to the agents' snapshot
+// browse endpoints (key "token").
+const ZFSAgentTokenSecret = "booty-zfs-agent-token"
 
 func renderZFSMonitoring() string {
 	return fmt.Sprintf(`apiVersion: monitoring.coreos.com/v1

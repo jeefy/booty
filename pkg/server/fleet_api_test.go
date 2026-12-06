@@ -264,3 +264,21 @@ func TestFleetAPIRolesAndAudit(t *testing.T) {
 		t.Fatalf("audit: %s", body)
 	}
 }
+
+func TestFleetAPIStreamCap(t *testing.T) {
+	s, _ := fleetTestServer(t)
+	for range maxStreams {
+		if !s.streams.acquire(maxStreams) {
+			t.Fatal("slot refused below the cap")
+		}
+	}
+	rec := httptest.NewRecorder()
+	s.handleFleetAPI(rec, httptest.NewRequest("GET", "/api/fleet/stream", nil))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d, want 429", rec.Code)
+	}
+	s.streams.release()
+	if !s.streams.acquire(maxStreams) {
+		t.Fatal("released slot not reusable")
+	}
+}

@@ -6,7 +6,9 @@ The agent runs `zpool`/`zfs`/`smartctl` on the host (`nsenter -t 1 -m`) and
 reconciles the `storage.bluefin.io/v1alpha1` resources below. CRDs live in
 `pkg/platform/manifests/zfs/crds/`.
 
-There is no authentication on the agent's HTTP endpoints yet (phase A1).
+The agent's `/metrics`, `/healthz` and `/readyz` are open; the snapshot
+browse endpoints require the shared token described under
+[Browse and diff](#browse-and-diff-agent-http-same-listener).
 
 ## Z1: API and agent
 
@@ -21,7 +23,8 @@ There is no authentication on the agent's HTTP endpoints yet (phase A1).
 
 Main agent flags: `--node-name`, `--interval` (1m), `--listen` (:9850),
 `--dataset-exclude`, `--max-datasets`, `--no-kube`,
-`--max-download-bytes` (64 MiB), `--ssh-dir` (`/run/booty-zfs-agent/ssh`).
+`--max-download-bytes` (64 MiB), `--ssh-dir` (`/run/booty-zfs-agent/ssh`),
+`--browse-token-file` (`/var/run/booty-zfs-agent/token`).
 
 ## Z2: Discovery, metrics, events
 
@@ -153,6 +156,14 @@ Files are read through an `os.Root` opened at
 `<mountpoint>/.zfs/snapshot/S`, so neither `..` nor symlinks can escape the
 snapshot. Dataset and snapshot names are validated, and the snapshot must
 exist. Booty will proxy these endpoints in Z6.
+
+The browse endpoints read any snapshot on the node as root, so they need the
+`X-Booty-Agent-Token` header to match `--browse-token-file` (401 otherwise;
+503 while the file is missing). The DaemonSet mounts it from the
+`booty-zfs/booty-zfs-agent-token` Secret (optional volume). Booty creates
+that Secret with a random token the first time it proxies a browse request
+and never commits it to Git; the kubelet syncs it into running agents within
+about a minute. To rotate, delete the Secret.
 
 ### Metrics and alerts
 

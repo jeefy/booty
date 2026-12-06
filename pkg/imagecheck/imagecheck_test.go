@@ -312,3 +312,27 @@ func TestService(t *testing.T) {
 		t.Errorf("key not redacted: %v", r.Policy.PublicKeys)
 	}
 }
+
+func TestServiceCapsConcurrentChecks(t *testing.T) {
+	sc := &fakeScanner{gate: make(chan struct{})}
+	s := &Service{Scanner: sc, MaxRunning: 2}
+	p := Policy{}
+	for _, img := range []string{"a", "b"} {
+		if r := s.Start(img, p, false); r.State != StateRunning {
+			t.Fatalf("%s: state %s", img, r.State)
+		}
+	}
+	r := s.Start("c", p, false)
+	if r.State != StateError || !strings.Contains(r.Error, "too many image checks") {
+		t.Fatalf("third check not refused: %+v", r)
+	}
+	if _, ok := s.Get("c", p); ok {
+		t.Error("refused check was cached")
+	}
+	close(sc.gate)
+	waitDone(t, s, "a", p)
+	waitDone(t, s, "b", p)
+	if r := s.Start("c", p, false); r.State != StateRunning {
+		t.Fatalf("check not started once slots freed: %s", r.State)
+	}
+}

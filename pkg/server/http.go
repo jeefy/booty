@@ -173,6 +173,39 @@ type Server struct {
 	auth                     *auth.Authenticator
 	nowFunc                  func() time.Time
 	handler                  http.Handler
+	// consoles and streams cap concurrent console WebSockets and SSE
+	// streams so a reconnect loop cannot exhaust file descriptors.
+	consoles, streams slots
+}
+
+// Caps on long-lived connections (per Booty process).
+const (
+	maxConsoleSessions = 16
+	maxStreams         = 64
+)
+
+// slots is a non-blocking counting semaphore.
+type slots struct{ n atomic.Int32 }
+
+func (l *slots) acquire(limit int32) bool {
+	if l.n.Add(1) > limit {
+		l.n.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (l *slots) release() { l.n.Add(-1) }
+
+// withSlot runs fn holding one of limit slots, or answers 429.
+func withSlot(w http.ResponseWriter, l *slots, limit int32, what string, fn func()) {
+	if !l.acquire(limit) {
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many concurrent %s (max %d)", what, limit))
+		return
+	}
+	defer l.release()
+	fn()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

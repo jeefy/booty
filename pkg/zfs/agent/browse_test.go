@@ -67,3 +67,30 @@ func TestBrowse(t *testing.T) {
 		}
 	}
 }
+
+func TestRequireBrowseToken(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	h := RequireBrowseToken(tokenFile, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	get := func(tok string) int {
+		req := httptest.NewRequest("GET", "/api/v1/snapshots?dataset=tank", nil)
+		if tok != "" {
+			req.Header.Set(BrowseTokenHeader, tok)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c := get("anything"); c != http.StatusServiceUnavailable {
+		t.Fatalf("no token file: %d, want 503", c)
+	}
+	if err := os.WriteFile(tokenFile, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for tok, want := range map[string]int{"": http.StatusUnauthorized, "wrong": http.StatusUnauthorized, "s3cret": http.StatusTeapot} {
+		if c := get(tok); c != want {
+			t.Errorf("token %q: %d, want %d", tok, c, want)
+		}
+	}
+}

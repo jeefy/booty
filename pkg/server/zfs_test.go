@@ -3,14 +3,20 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/zfs/agent"
 	"github.com/jeefy/booty/pkg/zfs/service"
 )
 
@@ -116,5 +122,55 @@ func TestZFSAPIStream(t *testing.T) {
 	}
 	if len(saw) != 2 || saw[0] != "object" {
 		t.Fatalf("events: %v", saw)
+	}
+}
+
+// Booty creates the browse token Secret on first use and sends it to
+// the agent through the pod proxy; later calls reuse the same token.
+func TestZFSAgentProxySendsBrowseToken(t *testing.T) {
+	var mu sync.Mutex
+	stored := ""
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/pods") && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"agent-x"},"status":{"phase":"Running"}}]}`)
+		case strings.HasSuffix(r.URL.Path, "/secrets/booty-zfs-agent-token") && r.Method == http.MethodGet:
+			if stored == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":404}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(stored))}})
+		case strings.HasSuffix(r.URL.Path, "/secrets/booty-zfs-agent-token"):
+			var body struct {
+				Data map[string]string `json:"data"`
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &body)
+			raw, _ := base64.StdEncoding.DecodeString(body.Data["token"])
+			stored = string(raw)
+			_, _ = io.WriteString(w, `{}`)
+		case strings.Contains(r.URL.Path, "/pods/agent-x:9850/proxy/"):
+			sent = append(sent, r.Header.Get(agent.BrowseTokenHeader))
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	z := zfsKube{k8s.FromConfig(kubeadm.KubeConfig{APIServer: srv.URL})}
+	for range 2 {
+		resp, err := z.Agent(context.Background(), "n1", "/api/v1/snapshots", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	if stored == "" || len(sent) != 2 || sent[0] != stored || sent[1] != stored {
+		t.Fatalf("stored %q, sent %q", stored, sent)
 	}
 }

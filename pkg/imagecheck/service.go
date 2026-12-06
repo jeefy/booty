@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -18,15 +19,38 @@ const DefaultTTL = 6 * time.Hour
 // maxReports bounds the in-memory cache.
 const maxReports = 256
 
+// DefaultMaxRunning caps concurrent checks (each one is a scanner pod).
+const DefaultMaxRunning = 4
+
 // Service runs checks in the background and caches the reports per
 // image and policy (in memory: a restart forgets them).
 type Service struct {
 	Scanner Scanner
 	TTL     time.Duration
 	Now     func() time.Time
+	// MaxRunning caps concurrent checks; 0 means DefaultMaxRunning.
+	MaxRunning int
 
 	mu      sync.Mutex
 	reports map[string]*Report
+}
+
+func (s *Service) maxRunning() int {
+	if s.MaxRunning > 0 {
+		return s.MaxRunning
+	}
+	return DefaultMaxRunning
+}
+
+// running counts checks in flight (mu held).
+func (s *Service) running() int {
+	n := 0
+	for _, r := range s.reports {
+		if r.State == StateRunning {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) now() time.Time {
@@ -82,6 +106,12 @@ func (s *Service) Start(image string, p Policy, force bool) Report {
 		}
 	}
 	r := &Report{Image: image, State: StateRunning, StartedAt: s.now().UTC(), Policy: redacted(p)}
+	if s.running() >= s.maxRunning() {
+		s.mu.Unlock()
+		r.State, r.CheckedAt = StateError, r.StartedAt
+		r.Error = fmt.Sprintf("too many image checks running (max %d); retry shortly", s.maxRunning())
+		return *r
+	}
 	s.reports[k] = r
 	s.prune()
 	out := *r

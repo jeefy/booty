@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"github.com/jeefy/booty/pkg/cluster/k8s"
 	"github.com/jeefy/booty/pkg/gitea"
 	"github.com/jeefy/booty/pkg/platform"
+	"github.com/jeefy/booty/pkg/zfs/agent"
 	"github.com/jeefy/booty/pkg/zfs/service"
 )
 
@@ -166,11 +169,37 @@ func (z zfsKube) Agent(ctx context.Context, node, path string, q url.Values) (*h
 	if pod == "" {
 		return nil, fmt.Errorf("%w %s", service.ErrNoAgent, node)
 	}
+	token, err := z.agentToken(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("zfs agent browse token: %w", err)
+	}
 	target := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy%s", platform.ZFSNamespace, pod, zfsAgentPort, path)
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	return z.c.API().Do(ctx, http.MethodGet, target, nil)
+	return z.c.API().DoHeader(ctx, http.MethodGet, target, nil, http.Header{agent.BrowseTokenHeader: {token}})
+}
+
+// agentToken returns the agents' browse token, creating the Secret on
+// first use (the agents pick it up through their optional volume).
+func (z zfsKube) agentToken(ctx context.Context) (string, error) {
+	sec, err := z.c.GetSecret(ctx, platform.ZFSNamespace, platform.ZFSAgentTokenSecret)
+	if err == nil && len(sec.Data["token"]) > 0 {
+		return string(sec.Data["token"]), nil
+	}
+	if err != nil && !k8s.IsNotFound(err) {
+		return "", err
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(b)
+	if err := z.c.UpsertSecret(ctx, k8s.Secret{Namespace: platform.ZFSNamespace, Name: platform.ZFSAgentTokenSecret,
+		Data: map[string][]byte{"token": []byte(tok)}}); err != nil {
+		return "", err
+	}
+	return tok, nil
 }
 
 // zfsGit commits to Booty's GitOps repository through Gitea.
@@ -266,7 +295,9 @@ func (s *Server) zfsRouteFor(method string, parts []string) (zfsRoute, bool) {
 	case len(parts) == 1 && parts[0] == "events" && get:
 		return zfsRoute{"read", zfsEvents}, true
 	case len(parts) == 1 && parts[0] == "stream" && get:
-		return zfsRoute{"read", zfsStream}, true
+		return zfsRoute{"read", func(svc *service.Service, w http.ResponseWriter, r *http.Request) {
+			withSlot(w, &s.streams, maxStreams, "live-update streams", func() { zfsStream(svc, w, r) })
+		}}, true
 	case len(parts) == 1 && parts[0] == "metrics" && get:
 		return zfsRoute{"read", zfsMetrics}, true
 	case len(parts) == 2 && parts[0] == "snapshots" && get:

@@ -551,7 +551,11 @@ func deviceStates(ds []fleet.Device) []fleetDeviceState {
 // fleetStream sends "enrollments" (pending requests) and "devices"
 // (device summaries) whenever they change, "error" when flightctl is
 // unreachable, and "ready" after the first round.
-func fleetStream(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+func fleetStream(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+	withSlot(w, &s.streams, maxStreams, "live-update streams", func() { runFleetStream(c, w, r) })
+}
+
+func runFleetStream(c *fleet.Client, w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")

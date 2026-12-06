@@ -39,20 +39,21 @@ var (
 )
 
 type options struct {
-	listen       string
-	nodeName     string
-	nsenter      bool
-	probeTimeout time.Duration
-	debug        bool
-	hostRoot     string
-	interval     time.Duration
-	smartEvery   time.Duration
-	exclude      string
-	maxDatasets  int
-	kubeconfig   string
-	noKube       bool
-	maxFile      int64
-	sshDir       string
+	listen          string
+	nodeName        string
+	nsenter         bool
+	probeTimeout    time.Duration
+	debug           bool
+	hostRoot        string
+	interval        time.Duration
+	smartEvery      time.Duration
+	exclude         string
+	maxDatasets     int
+	kubeconfig      string
+	noKube          bool
+	maxFile         int64
+	sshDir          string
+	browseTokenFile string
 }
 
 func main() {
@@ -96,6 +97,7 @@ func newRootCmd() *cobra.Command {
 	f.BoolVar(&o.noKube, "no-kube", false, "observe and serve /metrics only, no Kubernetes writes")
 	f.Int64Var(&o.maxFile, "max-download-bytes", agent.DefaultMaxFileBytes, "size cap for snapshot file downloads")
 	f.StringVar(&o.sshDir, "ssh-dir", agent.DefaultSSHDir, "host directory (tmpfs) where replication ssh keys are staged per transfer")
+	f.StringVar(&o.browseTokenFile, "browse-token-file", agent.DefaultBrowseTokenFile, "file holding the token Booty must send to browse snapshots (browsing is disabled while it is missing)")
 	return cmd
 }
 
@@ -135,8 +137,9 @@ func run(ctx context.Context, o options, r zexec.Runner) error {
 	}
 	mux := newMux(r, o.probeTimeout)
 	mux.Handle("GET /metrics", a.MetricsHandler(filepath.Join(o.hostRoot, zexec.ARCStatsPath)))
-	mux.Handle("/api/v1/snapshots", a.BrowseHandler(o.maxFile))
-	mux.Handle("/api/v1/snapshots/", a.BrowseHandler(o.maxFile))
+	browse := agent.RequireBrowseToken(o.browseTokenFile, a.BrowseHandler(o.maxFile))
+	mux.Handle("/api/v1/snapshots", browse)
+	mux.Handle("/api/v1/snapshots/", browse)
 	go loop(ctx, a, o.interval, log)
 	if a.Events != nil {
 		if s, ok := r.(zexec.Streamer); ok {

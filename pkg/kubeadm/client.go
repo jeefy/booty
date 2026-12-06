@@ -185,6 +185,20 @@ func (c *Client) bearerToken() (string, error) {
 // (strategic-merge patches). Transport failures wrap ErrUnreachable; a
 // status is never turned into an error here, see Drain and Decode.
 func (c *Client) Do(ctx context.Context, method, path string, body []byte, contentType ...string) (*http.Response, error) {
+	var h http.Header
+	if body != nil {
+		ct := "application/json"
+		if len(contentType) > 0 && contentType[0] != "" {
+			ct = contentType[0]
+		}
+		h = http.Header{"Content-Type": {ct}}
+	}
+	return c.DoHeader(ctx, method, path, body, h)
+}
+
+// DoHeader is Do with extra request headers (e.g. for pod proxy requests
+// to services that authenticate Booty themselves).
+func (c *Client) DoHeader(ctx context.Context, method, path string, body []byte, header http.Header) (*http.Response, error) {
 	if c.cfg.APIServer == "" {
 		return nil, ErrNotInCluster
 	}
@@ -204,16 +218,17 @@ func (c *Client) Do(ctx context.Context, method, path string, body []byte, conte
 		cancel()
 		return nil, err
 	}
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		ct := "application/json"
-		if len(contentType) > 0 && contentType[0] != "" {
-			ct = contentType[0]
-		}
-		req.Header.Set("Content-Type", ct)
+	if body != nil && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := client.Do(req) //nolint:bodyclose // callers close via Drain/Decode/CloseBody
 	if err != nil {

@@ -134,6 +134,12 @@ func (s *Server) handleFleetConsole(w http.ResponseWriter, r *http.Request, name
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	withSlot(w, &s.consoles, maxConsoleSessions, "console sessions", func() {
+		s.runFleetConsole(w, r, name, target, reason)
+	})
+}
+
+func (s *Server) runFleetConsole(w http.ResponseWriter, r *http.Request, name, target, reason string) {
 	c, err := s.fleetAPI(r.Context())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())

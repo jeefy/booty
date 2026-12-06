@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,8 +43,8 @@ var (
 //
 // Files are read below <host root><mountpoint>/.zfs/snapshot/S through an
 // os.Root, so neither ".." nor symlinks can leave the snapshot. Downloads
-// above maxFile bytes are refused (413). There is no authentication yet
-// (login is phase A1); Booty proxies these endpoints (Z6).
+// above maxFile bytes are refused (413). Callers wrap it in
+// RequireBrowseToken; Booty proxies these endpoints (Z6).
 func (a *Agent) BrowseHandler(maxFile int64) http.Handler {
 	if maxFile <= 0 {
 		maxFile = DefaultMaxFileBytes
@@ -54,6 +55,34 @@ func (a *Agent) BrowseHandler(maxFile int64) http.Handler {
 	mux.HandleFunc("GET /api/v1/snapshots/file", func(w http.ResponseWriter, r *http.Request) { a.handleFile(w, r, maxFile) })
 	mux.HandleFunc("GET /api/v1/snapshots/diff", a.handleDiff)
 	return mux
+}
+
+// BrowseTokenHeader carries the shared browse token. Booty reaches the
+// agent through the API server pod proxy, which strips Authorization.
+const BrowseTokenHeader = "X-Booty-Agent-Token"
+
+// DefaultBrowseTokenFile is where the DaemonSet mounts the token Secret.
+const DefaultBrowseTokenFile = "/var/run/booty-zfs-agent/token"
+
+// RequireBrowseToken refuses requests whose BrowseTokenHeader does not
+// match the token in tokenFile (re-read per request, so a rotated or newly
+// created Secret is picked up). Without a token the endpoints answer 503:
+// they read every snapshot on the node as root, so they never run open.
+func RequireBrowseToken(tokenFile string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want, err := os.ReadFile(tokenFile)
+		want = []byte(strings.TrimSpace(string(want)))
+		if err != nil || len(want) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "snapshot browsing is disabled: no browse token provisioned"})
+			return
+		}
+		got := []byte(r.Header.Get(BrowseTokenHeader))
+		if subtle.ConstantTimeCompare(got, want) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid " + BrowseTokenHeader})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type httpError struct {
