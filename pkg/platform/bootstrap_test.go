@@ -23,6 +23,8 @@ func TestRunBootstrapIdempotentAndNoSecretsInGit(t *testing.T) {
 	repos := map[string]bool{}
 	files := map[string][]byte{}
 	commits := 0
+	tokenScopes := map[string]string{}
+	mints := 0
 
 	giteaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -31,7 +33,15 @@ func TestRunBootstrapIdempotentAndNoSecretsInGit(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/healthz":
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/users/") && strings.HasSuffix(r.URL.Path, "/tokens"):
-			_ = json.NewEncoder(w).Encode(map[string]string{"sha1": "gitea-pat-secret-value"})
+			var req struct {
+				Name   string   `json:"name"`
+				Scopes []string `json:"scopes"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			prefix, _, _ := strings.Cut(req.Name, "-")
+			tokenScopes[prefix] = strings.Join(req.Scopes, ",")
+			mints++
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha1": "gitea-pat-secret-value-" + prefix})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/homelab":
 			if !orgs["homelab"] {
 				http.Error(w, "missing", http.StatusNotFound)
@@ -169,9 +179,29 @@ spec:
 	if len(api.Applied["/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/homelab-apps"]) == 0 {
 		t.Fatalf("homelab-apps bootstrap Application was not applied")
 	}
-	if _, err := client.GetSecret(context.Background(), "renovate", "renovate-token"); err != nil {
+	ren, err := client.GetSecret(context.Background(), "renovate", "renovate-token")
+	if err != nil {
 		t.Fatalf("renovate-token secret missing: %v", err)
 	}
+	argo, err := client.GetSecret(context.Background(), "argocd", "gitea-repo-secret")
+	if err != nil {
+		t.Fatalf("gitea-repo-secret missing: %v", err)
+	}
+	if string(ren.Data["token"]) != "gitea-pat-secret-value-renovate" || string(argo.Data["password"]) != "gitea-pat-secret-value-argocd" ||
+		pm.GiteaToken() != "gitea-pat-secret-value-booty" {
+		t.Fatalf("consumers do not have their own tokens: renovate %q argocd %q booty %q", ren.Data["token"], argo.Data["password"], pm.GiteaToken())
+	}
+	wantScopes := map[string]string{
+		"booty":    "write:repository,write:organization,write:issue",
+		"argocd":   "read:repository",
+		"renovate": "write:repository,write:issue,read:user,read:organization",
+	}
+	for k, v := range wantScopes {
+		if tokenScopes[k] != v {
+			t.Errorf("%s token scopes %q, want %q", k, tokenScopes[k], v)
+		}
+	}
+	minted := mints
 
 	// Running RunBootstrap a second time must be a no-op commit (idempotent).
 	if err := RunBootstrap(context.Background(), cfg); err != nil {
@@ -179,5 +209,8 @@ spec:
 	}
 	if commits != 1 {
 		t.Fatalf("expected second RunBootstrap to skip unchanged files (commits=%d)", commits)
+	}
+	if mints != minted {
+		t.Fatalf("second RunBootstrap minted new tokens: %v", tokenScopes)
 	}
 }

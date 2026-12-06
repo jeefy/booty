@@ -215,9 +215,7 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		tok := cfg.Manager.GiteaToken()
 		if tok == "" {
 			var err error
-			tok, err = basic.CreateToken(ctx, adminUser, fmt.Sprintf("booty-%d", time.Now().Unix()), []string{
-				"write:repository", "write:organization", "write:issue", "write:user",
-			})
+			tok, err = basic.CreateToken(ctx, adminUser, fmt.Sprintf("booty-%d", time.Now().Unix()), giteaBootyScopes)
 			if err != nil {
 				return fmt.Errorf("minting booty gitea token: %w", err)
 			}
@@ -240,6 +238,12 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		if err := cfg.K8s.ApplyYAML(ctx, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: argocd\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: renovate\n"), "booty"); err != nil {
 			return err
 		}
+		// Each consumer gets its own least-privilege token, minted once and
+		// kept in its Secret across re-runs.
+		argoTok, err := consumerToken(ctx, cfg.K8s, basic, adminUser, tok, "argocd", "gitea-repo-secret", "password", "argocd", giteaArgoCDScopes)
+		if err != nil {
+			return err
+		}
 		if err := cfg.K8s.UpsertSecret(ctx, k8s.Secret{
 			Namespace: "argocd",
 			Name:      "gitea-repo-secret",
@@ -248,16 +252,20 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 				"type":     []byte("git"),
 				"url":      []byte(repoURL),
 				"username": []byte(adminUser),
-				"password": []byte(tok),
+				"password": []byte(argoTok),
 			},
 		}); err != nil {
 			return fmt.Errorf("creating argocd repo secret: %w", err)
+		}
+		renovateTok, err := consumerToken(ctx, cfg.K8s, basic, adminUser, tok, "renovate", "renovate-token", "token", "renovate", giteaRenovateScopes)
+		if err != nil {
+			return err
 		}
 		if err := cfg.K8s.UpsertSecret(ctx, k8s.Secret{
 			Namespace: "renovate",
 			Name:      "renovate-token",
 			Data: map[string][]byte{
-				"token": []byte(tok),
+				"token": []byte(renovateTok),
 			},
 		}); err != nil {
 			return fmt.Errorf("creating renovate token secret: %w", err)
@@ -574,4 +582,32 @@ func RequireLoadBalancer(st State) error {
 func dayZeroGiteaState(st State) State {
 	st.GiteaDB = GiteaDBSQLite
 	return st
+}
+
+// Gitea token scopes per consumer. Booty manages the org, repo and PRs;
+// Argo CD only clones; Renovate pushes branches and opens PRs (and reads
+// its user and org labels, per the Renovate Gitea platform docs).
+var (
+	giteaBootyScopes    = []string{"write:repository", "write:organization", "write:issue"}
+	giteaArgoCDScopes   = []string{"read:repository"}
+	giteaRenovateScopes = []string{"write:repository", "write:issue", "read:user", "read:organization"}
+)
+
+// consumerToken returns the token already stored under key in
+// namespace/secret, or mints a new one named <prefix>-<unix> with scopes.
+// A stored value equal to shared (Booty's own token, which older installs
+// reused for every consumer) is replaced by a scoped one.
+func consumerToken(ctx context.Context, kc *k8s.Client, basic *gitea.Client, user, shared, namespace, secret, key, prefix string, scopes []string) (string, error) {
+	sec, err := kc.GetSecret(ctx, namespace, secret)
+	if err == nil && len(sec.Data[key]) > 0 && string(sec.Data[key]) != shared {
+		return string(sec.Data[key]), nil
+	}
+	if err != nil && !k8s.IsNotFound(err) {
+		return "", fmt.Errorf("reading %s/%s: %w", namespace, secret, err)
+	}
+	tok, err := basic.CreateToken(ctx, user, fmt.Sprintf("%s-%d", prefix, time.Now().Unix()), scopes)
+	if err != nil {
+		return "", fmt.Errorf("minting %s gitea token: %w", prefix, err)
+	}
+	return tok, nil
 }
