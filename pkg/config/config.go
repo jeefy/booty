@@ -384,8 +384,15 @@ const AuthDir = "auth"
 // temp files and the registry, cluster (CA keys), platform (tokens) and auth
 // (session signing key) trees.
 func DeniedDataPath(p string) bool {
+	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
+}
+
+// DeniedDataPathFor is DeniedDataPath with an explicit hardwareMap path, so
+// callers that snapshot config at startup (like the TFTP handler) do not read
+// global viper state during request handling.
+func DeniedDataPathFor(p, hardwareMap string) bool {
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
-	hwMap := filepath.ToSlash(filepath.Clean(viper.GetString(HardwareMap)))
+	hwMap := filepath.ToSlash(filepath.Clean(hardwareMap))
 	switch {
 	case rel == "" || rel == ".":
 		return true
