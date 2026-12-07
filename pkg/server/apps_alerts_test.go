@@ -30,10 +30,11 @@ func TestAppsAndAlertsHTTPAPI(t *testing.T) {
 	mon := monitor.New(pm, am, nil)
 
 	h := NewHandler(Options{
-		Platform: pm,
-		Catalog:  cm,
-		Alerts:   am,
-		Monitor:  mon,
+		NotifyToken: "nt",
+		Platform:    pm,
+		Catalog:     cm,
+		Alerts:      am,
+		Monitor:     mon,
 	})
 
 	// 1. List curated catalog.
@@ -88,8 +89,21 @@ func TestAppsAndAlertsHTTPAPI(t *testing.T) {
 		t.Fatalf("webhook secret leaked in POST response: %s", rec.Body.String())
 	}
 
+	for _, hdr := range []string{"", "Bearer wrong"} {
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/alerts/notify", bytes.NewBufferString(`{"name":"TestEvent","severity":"warning","summary":"hello"}`))
+		if hdr != "" {
+			req.Header.Set("Authorization", hdr)
+		}
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || hookHit {
+			t.Fatalf("notify with %q = %d, hookHit=%v", hdr, rec.Code, hookHit)
+		}
+	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/alerts/notify", bytes.NewBufferString(`{"name":"TestEvent","severity":"warning","summary":"hello"}`)))
+	req := httptest.NewRequest(http.MethodPost, "/alerts/notify", bytes.NewBufferString(`{"name":"TestEvent","severity":"warning","summary":"hello"}`))
+	req.Header.Set("Authorization", "Bearer nt")
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted || !hookHit {
 		t.Fatalf("POST /alerts/notify = %d, hookHit=%v", rec.Code, hookHit)
 	}

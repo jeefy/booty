@@ -207,6 +207,7 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		Repo:             req.Repo,
 		BootyURL:         persistedBootyURL(),
 		BootyImage:       req.BootyImage,
+		NotifyToken:      s.notifyToken,
 		ArgoCDInstallURL: strings.TrimSpace(os.Getenv("BOOTY_ARGOCD_INSTALL_URL")),
 	}
 	// Bootstrap takes minutes; run it on the server context (not the request,

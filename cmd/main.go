@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	booty "github.com/jeefy/booty"
 	"github.com/jeefy/booty/pkg/alerts"
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/autopilot"
 	"github.com/jeefy/booty/pkg/catalog"
 	"github.com/jeefy/booty/pkg/cluster"
@@ -519,20 +521,26 @@ func startServers(ctx context.Context, subs *subsystems) (*runningServers, error
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, err
 	}
+	notifyKey, err := auth.LoadOrCreateKey(filepath.Join(viper.GetString(config.DataDir), config.AuthDir, "notify.token"))
+	if err != nil {
+		srv.tftp.Shutdown(5 * time.Second)
+		return nil, fmt.Errorf("notify token: %w", err)
+	}
 	srv.http, err = server.Start(server.Options{
-		Auth:      authn,
-		Context:   ctx,
-		WebFS:     webFS,
-		WebDir:    viper.GetString(config.WebDir),
-		BootFiles: subs.bootFiles,
-		Minter:    subs.minter,
-		Cluster:   subs.cluster,
-		Platform:  subs.platform,
-		Catalog:   subs.catalog,
-		Alerts:    subs.alerts,
-		Monitor:   subs.monitor,
-		Autopilot: subs.pilot,
-		Power:     subs.tracker,
+		Auth:        authn,
+		NotifyToken: hex.EncodeToString(notifyKey),
+		Context:     ctx,
+		WebFS:       webFS,
+		WebDir:      viper.GetString(config.WebDir),
+		BootFiles:   subs.bootFiles,
+		Minter:      subs.minter,
+		Cluster:     subs.cluster,
+		Platform:    subs.platform,
+		Catalog:     subs.catalog,
+		Alerts:      subs.alerts,
+		Monitor:     subs.monitor,
+		Autopilot:   subs.pilot,
+		Power:       subs.tracker,
 	}, srv.errCh)
 	if err != nil {
 		srv.tftp.Shutdown(5 * time.Second)

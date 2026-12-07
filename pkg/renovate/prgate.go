@@ -44,9 +44,11 @@ type PRGateConfig struct {
 	GiteaToken     string
 	Repo           string
 	BootyNotifyURL string // e.g. http://192.168.50.10:8080/alerts/notify
-	SoakOnly       bool
-	Now            func() time.Time
-	HTTPClient     *http.Client
+	// NotifyToken is the bearer token /alerts/notify requires.
+	NotifyToken string
+	SoakOnly    bool
+	Now         func() time.Time
+	HTTPClient  *http.Client
 }
 
 // PRGateResult summarizes actions taken by RunPRGate.
@@ -240,7 +242,7 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 				}
 				res.SoakPending = append(res.SoakPending, pr.Number)
 				if !cfg.SoakOnly && prAgeDays >= SoakRestartingAfterDay {
-					if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, NotifyAlert{
+					if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, cfg.NotifyToken, NotifyAlert{
 						Name:        "RenovateSoakRestarting",
 						Severity:    "warning",
 						State:       "firing",
@@ -299,7 +301,7 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 				)
 				_ = gc.Comment(ctx, cfg.Repo, pr.Number, comment)
 				res.Flagged = append(res.Flagged, pr.Number)
-				if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, NotifyAlert{
+				if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, cfg.NotifyToken, NotifyAlert{
 					Name:        "RenovatePRHeld",
 					Severity:    "info",
 					State:       "firing",
@@ -318,7 +320,7 @@ func RunPRGate(ctx context.Context, cfg PRGateConfig) (PRGateResult, error) {
 		// waiting on an active soak window < SoakDays).
 		if !createdAt.IsZero() && prAgeDays >= StalledAfterDays && prAgeDays < ExemptAfterDays && !IsSoakPR(pr) {
 			res.Stalled = append(res.Stalled, pr.Number)
-			if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, NotifyAlert{
+			if err := sendNotification(ctx, cfg.HTTPClient, cfg.BootyNotifyURL, cfg.NotifyToken, NotifyAlert{
 				Name:        "RenovateAutomergeStalled",
 				Severity:    "warning",
 				State:       "firing",
@@ -344,7 +346,7 @@ func parseGiteaTime(s string) time.Time {
 	return time.Time{}
 }
 
-func sendNotification(ctx context.Context, client *http.Client, endpoint string, alert NotifyAlert) error {
+func sendNotification(ctx context.Context, client *http.Client, endpoint, token string, alert NotifyAlert) error {
 	if strings.TrimSpace(endpoint) == "" {
 		return nil
 	}
@@ -360,6 +362,9 @@ func sendNotification(ctx context.Context, client *http.Client, endpoint string,
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

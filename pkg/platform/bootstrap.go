@@ -68,6 +68,7 @@ type BootstrapConfig struct {
 	Repo                  string       // e.g. homelab/homelab
 	BootyURL              string       // e.g. http://192.168.50.10:8080
 	BootyImage            string       // container image for pr-gate / deploy-watchdog CronJobs
+	NotifyToken           string       // bearer token for /alerts/notify, stored in renovate/booty-notify-token
 	ArgoCDInstallURL      string       // optional override for Argo CD Day-0 install manifest URL
 	ArgoCDInstallManifest []byte       // optional pre-loaded Argo CD install manifest (for offline/tests)
 	HTTPClient            *http.Client // optional HTTP client for fetching Argo CD manifest
@@ -269,6 +270,15 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 			},
 		}); err != nil {
 			return fmt.Errorf("creating renovate token secret: %w", err)
+		}
+		if cfg.NotifyToken != "" {
+			if err := cfg.K8s.UpsertSecret(ctx, k8s.Secret{
+				Namespace: "renovate",
+				Name:      "booty-notify-token",
+				Data:      map[string][]byte{"token": []byte(cfg.NotifyToken)},
+			}); err != nil {
+				return fmt.Errorf("creating notify token secret: %w", err)
+			}
 		}
 
 		files, err := RenderGitOpsRepo(TemplateOptions{

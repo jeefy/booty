@@ -43,6 +43,7 @@ func init() {
 				GiteaToken:     giteaToken,
 				Repo:           repo,
 				BootyNotifyURL: bootyNotifyURL,
+				NotifyToken:    os.Getenv("BOOTY_NOTIFY_TOKEN"),
 				SoakOnly:       soakOnly,
 			})
 			if err != nil {
@@ -110,6 +111,7 @@ func init() {
 				GiteaToken:    wdGiteaToken,
 				Repo:          wdRepo,
 				BootyURL:      wdBootyURL,
+				NotifyToken:   os.Getenv("BOOTY_NOTIFY_TOKEN"),
 				PrometheusURL: wdPromURL,
 				NoAutoRevert:  noRevert,
 			})

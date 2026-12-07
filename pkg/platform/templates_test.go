@@ -176,3 +176,11 @@ func TestShellQuotingAndValidationHardening(t *testing.T) {
 		t.Errorf("ValidateMetalLBPool should reject invalid range")
 	}
 }
+
+func TestAutomationJobsReadNotifyToken(t *testing.T) {
+	for name, out := range map[string]string{"pr-gate": renderPRGateCronJob(TemplateOptions{}), "watchdog": renderDeployWatchdogCronJob(TemplateOptions{})} {
+		if !strings.Contains(out, "BOOTY_NOTIFY_TOKEN") || !strings.Contains(out, "name: booty-notify-token") {
+			t.Errorf("%s does not mount the notify token:\n%s", name, out)
+		}
+	}
+}

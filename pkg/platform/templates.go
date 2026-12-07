@@ -753,6 +753,12 @@ spec:
                   value: %q
                 - name: BOOTY_NOTIFY_URL
                   value: %q
+                - name: BOOTY_NOTIFY_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: booty-notify-token
+                      key: token
+                      optional: true
                 - name: GITEA_TOKEN
                   valueFrom:
                     secretKeyRef:
@@ -821,6 +827,12 @@ spec:
                   value: %q
                 - name: BOOTY_URL
                   value: %q
+                - name: BOOTY_NOTIFY_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: booty-notify-token
+                      key: token
+                      optional: true
                 - name: PROMETHEUS_URL
                   value: %q
                 - name: ARGOCD_NAMESPACE

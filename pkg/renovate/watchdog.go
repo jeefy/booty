@@ -69,6 +69,7 @@ type WatchdogConfig struct {
 	GiteaToken     string
 	Repo           string
 	BootyURL       string // used for /alerts/notify and lite /monitor/apps/{name}/history
+	NotifyToken    string // bearer token for /alerts/notify
 	PrometheusURL  string // when non-empty, Prometheus is queried instead of Booty lite monitor
 	Backend        HealthBackend
 	RenovateAuthor string
@@ -121,7 +122,7 @@ func RunDeployWatchdog(ctx context.Context, cfg WatchdogConfig) (WatchdogResult,
 		if strings.TrimSpace(cfg.PrometheusURL) != "" {
 			backend = &PrometheusBackend{BaseURL: cfg.PrometheusURL, HTTPClient: cfg.HTTPClient}
 		} else if strings.TrimSpace(cfg.BootyURL) != "" {
-			backend = &BootyLiteBackend{BaseURL: cfg.BootyURL, HTTPClient: cfg.HTTPClient}
+			backend = &BootyLiteBackend{BaseURL: cfg.BootyURL, Token: cfg.NotifyToken, HTTPClient: cfg.HTTPClient}
 		} else {
 			return res, fmt.Errorf("deploy-watchdog: either PrometheusURL or BootyURL must be set")
 		}
@@ -284,7 +285,7 @@ func RunDeployWatchdog(ctx context.Context, cfg WatchdogConfig) (WatchdogResult,
 		if cfg.BootyURL != "" {
 			notifyURL = strings.TrimRight(cfg.BootyURL, "/") + "/alerts/notify"
 		}
-		_ = sendNotification(ctx, cfg.HTTPClient, notifyURL, NotifyAlert{
+		_ = sendNotification(ctx, cfg.HTTPClient, notifyURL, cfg.NotifyToken, NotifyAlert{
 			Name:        "DeployWatchdogAutoRevert",
 			Severity:    "critical",
 			State:       "firing",
@@ -402,6 +403,7 @@ func stripPRNumber(s string) string {
 // BootyLiteBackend queries Booty's built-in lightweight monitor endpoints.
 type BootyLiteBackend struct {
 	BaseURL    string
+	Token      string // notify token (history needs it)
 	HTTPClient *http.Client
 }
 
@@ -441,6 +443,9 @@ func (b *BootyLiteBackend) AppHistory(ctx context.Context, app string, window ti
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
+	}
+	if b.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.Token)
 	}
 	resp, err := b.client().Do(req)
 	if err != nil {

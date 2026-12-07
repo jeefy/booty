@@ -29,6 +29,7 @@ var machinePaths = map[string]bool{
 	"/fleet/k0s":             true, // bootyctl join k0s download
 	"/fleet/join.sh":         true, // curl | sh join helper
 	"/alerts/notify":         true, // pr-gate/deploy-watchdog/autopilot jobs
+	"/monitor/apps":          true, // deploy-watchdog (list only; history needs a viewer)
 	"/auth/login":            true,
 	"/auth/callback":         true,
 	"/auth/logout":           true,
@@ -42,7 +43,6 @@ var machinePrefixes = []string{
 	bootPathPrefix,     // iPXE/shim binaries
 	bluefinPathPrefix,  // Bluefin netboot UKI, Ignition, DDI
 	"/alerts/webhook/", // Alertmanager bridge
-	"/monitor/apps",    // deploy-watchdog
 	"/fleet/bundle/",   // single-use flightctl enrollment bundle (random id)
 }
 
@@ -72,6 +72,9 @@ func (s *Server) routeRole(r *http.Request) auth.Role {
 		if strings.HasPrefix(p, pre) {
 			return auth.Public
 		}
+	}
+	if strings.HasPrefix(p, "/monitor/apps/") && strings.HasSuffix(p, "/history") {
+		return auth.Optional // viewer session or the notify token (handler)
 	}
 	if optionalPaths[p] {
 		return auth.Optional

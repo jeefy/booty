@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jeefy/booty/pkg/alerts"
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/platform"
 )
 
@@ -293,6 +295,10 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
+		if !s.notifyAuthorized(r) {
+			writeError(w, http.StatusUnauthorized, "notify token required")
+			return
+		}
 		var req alerts.Alert
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
@@ -326,6 +332,10 @@ func (s *Server) handleMonitorRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(sub, "apps/") && strings.HasSuffix(sub, "/history") {
+		if id := auth.FromContext(r.Context()); (id == nil || id.Role < auth.RoleViewer) && !s.notifyAuthorized(r) {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
 		appName := strings.TrimSuffix(strings.TrimPrefix(sub, "apps/"), "/history")
 		win := 20 * time.Minute
 		if raw := r.URL.Query().Get("window"); raw != "" {
@@ -357,4 +367,11 @@ func (s *Server) alertmanager() (alertmanagerClient, bool) {
 		return alertmanagerClient{}, false
 	}
 	return alertmanagerClient{do: c.API().Do}, true
+}
+
+// notifyAuthorized checks the shared bearer token of /alerts/notify (the
+// route is public to the session middleware; jobs present this token).
+func (s *Server) notifyAuthorized(r *http.Request) bool {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && s.notifyToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.notifyToken)) == 1
 }

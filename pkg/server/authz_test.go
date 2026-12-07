@@ -43,7 +43,7 @@ var authMatrix = []authRoute{
 	{"POST", "/alerts/notify", auth.Public},
 	{"POST", "/alerts/webhook/r1", auth.Public},
 	{"GET", "/monitor/apps", auth.Public},
-	{"GET", "/monitor/apps/x/history", auth.Public},
+	{"GET", "/monitor/apps/x/history", auth.Optional},
 	{"GET", "/data/flatcar/x", auth.Public},
 	{"GET", "/ui/index.html", auth.Public},
 	{"GET", "/boot/ipxe.efi", auth.Public},
@@ -260,5 +260,26 @@ func TestZFSActorIsAuthenticatedUser(t *testing.T) {
 	r = r.WithContext(auth.WithIdentity(r.Context(), &auth.Identity{Username: "alice"}))
 	if got := zfsActor(r); got != "alice" {
 		t.Fatalf("actor = %q", got)
+	}
+}
+
+func TestMonitorHistoryNeedsViewerOrToken(t *testing.T) {
+	s := &Server{notifyToken: "nt"}
+	for _, c := range []struct {
+		id   *auth.Identity
+		hdr  string
+		want bool
+	}{{nil, "", false}, {nil, "Bearer bad", false}, {nil, "Bearer nt", true}, {&auth.Identity{Role: auth.RoleViewer}, "", true}} {
+		r := httptest.NewRequest("GET", "/monitor/apps/x/history", nil)
+		if c.hdr != "" {
+			r.Header.Set("Authorization", c.hdr)
+		}
+		if c.id != nil {
+			r = r.WithContext(auth.WithIdentity(r.Context(), c.id))
+		}
+		ok := s.notifyAuthorized(r) || (c.id != nil && c.id.Role >= auth.RoleViewer)
+		if ok != c.want {
+			t.Errorf("%+v %q: %v", c.id, c.hdr, ok)
+		}
 	}
 }

@@ -124,6 +124,10 @@ type Options struct {
 	Monitor *monitor.Monitor
 	// Auth authenticates API requests; nil is --auth=none.
 	Auth *auth.Authenticator
+	// NotifyToken is the bearer token /alerts/notify requires (the
+	// pr-gate and deploy-watchdog jobs read it from the
+	// renovate/booty-notify-token Secret). "" refuses every notify.
+	NotifyToken string
 }
 
 func uiFileSystem(o Options) http.FileSystem {
@@ -171,6 +175,7 @@ type Server struct {
 	imageCheckPolicyOverride *imagecheck.Policy
 	bundles                  bundleStore
 	auth                     *auth.Authenticator
+	notifyToken              string
 	nowFunc                  func() time.Time
 	handler                  http.Handler
 	// consoles and streams cap concurrent console WebSockets and SSE
@@ -231,6 +236,7 @@ func NewHandler(o Options) http.Handler {
 	s.setAutopilot(o.Autopilot)
 	s.setPowerTracker(o.Power)
 	s.auth = o.Auth
+	s.notifyToken = o.NotifyToken
 	if s.auth == nil {
 		s.auth, _ = auth.New(auth.Config{Mode: auth.ModeNone}, nil)
 	}
