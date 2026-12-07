@@ -148,11 +148,14 @@ async function report(p: Promise<FleetWriteResult>, done: string) {
 }
 
 function rollback() {
-  void report(fleetRollback(name.value, rollbackTo.value), `rolled back to ${rollbackTo.value}`)
+  void report(
+    fleetRollback(name.value, rollbackTo.value, override.value),
+    `rolled back to ${rollbackTo.value}`
+  )
 }
 
 function resume() {
-  void report(fleetResume(name.value, threshold.value), 'rollout resumed')
+  void report(fleetResume(name.value, threshold.value, override.value), 'rollout resumed')
 }
 
 function selectorString(b: FlightctlBatch): string {
@@ -433,6 +436,22 @@ defineExpose({ load })
           </button>
         </div>
       </div>
+      <template v-if="!editing && imageReport">
+        <ImageCheckPanel :report="imageReport" class="mt-2" />
+        <div
+          v-if="imageReport.decision.blocked || imageReport.state === 'error'"
+          data-test="fleet-rollout-override"
+        >
+          <label class="form-label small">
+            Type the image to roll back or resume onto it anyway (audited)
+          </label>
+          <input
+            v-model="override"
+            class="form-control form-control-sm mono"
+            data-test="fleet-rollout-override-input"
+          />
+        </div>
+      </template>
       <p class="small text-body-secondary mt-2 mb-0">
         Flight Control has no pause: batches advance while each meets its success threshold. A
         suspended batch resumes by lowering the fleet success threshold.

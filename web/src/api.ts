@@ -426,14 +426,27 @@ export function fleetDeviceHealth(name: string): Promise<DeviceHealth> {
   return apiGet<DeviceHealth>(`/api/fleet/devices/${encodeURIComponent(name)}/health`)
 }
 
-export function fleetResume(name: string, successThreshold = ''): Promise<FleetWriteResult> {
-  return apiPost<FleetWriteResult>(`${fleetPath(name)}/resume`, { confirm: name, successThreshold })
+export function fleetResume(
+  name: string,
+  successThreshold = '',
+  imageCheckOverride = ''
+): Promise<FleetWriteResult> {
+  return apiPost<FleetWriteResult>(`${fleetPath(name)}/resume`, {
+    confirm: name,
+    successThreshold,
+    ...(imageCheckOverride ? { imageCheckOverride } : {})
+  })
 }
 
-export function fleetRollback(name: string, templateVersion: string): Promise<FleetWriteResult> {
+export function fleetRollback(
+  name: string,
+  templateVersion: string,
+  imageCheckOverride = ''
+): Promise<FleetWriteResult> {
   return apiPost<FleetWriteResult>(`${fleetPath(name)}/rollback`, {
     confirm: name,
-    templateVersion
+    templateVersion,
+    ...(imageCheckOverride ? { imageCheckOverride } : {})
   })
 }
 

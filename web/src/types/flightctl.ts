@@ -231,6 +231,8 @@ export function labelList(l?: Record<string, string>): string[] {
 
 export interface ImageCheckReport {
   image: string
+  /** The digest that was scanned and verified; what Booty rolls out. */
+  pinnedImage?: string
   state: 'running' | 'done' | 'error'
   error?: string
   startedAt: string

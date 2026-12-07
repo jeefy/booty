@@ -12,6 +12,9 @@ defineProps<{ report: ImageCheckReport }>()
     data-test="image-check"
   >
     <div class="fw-semibold mono">{{ report.image }}</div>
+    <div v-if="report.pinnedImage" class="mono text-body-secondary" data-test="image-check-pinned">
+      rolls out {{ report.pinnedImage }}
+    </div>
     <div v-if="report.state === 'running'" data-test="image-check-running">
       Scanning (Trivy + Cosign)…
     </div>
