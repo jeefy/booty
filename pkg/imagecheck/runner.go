@@ -144,7 +144,7 @@ func signers(p Policy) []signer {
 	if p.Keyless() {
 		out = append(out, signer{
 			container: "cosign-keyless", label: "keyless " + p.KeylessIdentity,
-			args: []string{"verify", "--certificate-identity-regexp", p.KeylessIdentity, "--certificate-oidc-issuer", p.KeylessIssuer},
+			args: []string{"verify", "--certificate-identity-regexp", anchor(p.KeylessIdentity), "--certificate-oidc-issuer", p.KeylessIssuer},
 		})
 	}
 	return out
@@ -400,4 +400,16 @@ func Pin(image, digestRef string) string {
 		return ""
 	}
 	return Repository(image) + "@" + d
+}
+
+// anchor makes re match the whole certificate identity: an unanchored
+// regexp would accept any identity containing it.
+func anchor(re string) string {
+	if !strings.HasPrefix(re, "^") {
+		re = "^(?:" + re + ")"
+	}
+	if !strings.HasSuffix(re, "$") {
+		re += "$"
+	}
+	return re
 }

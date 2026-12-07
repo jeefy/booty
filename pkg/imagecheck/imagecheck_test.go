@@ -370,3 +370,16 @@ func TestPin(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchorKeylessIdentity(t *testing.T) {
+	for in, want := range map[string]string{
+		"^id$":                     "^id$",
+		"https://github.com/o/r/":  "^(?:https://github.com/o/r/)$",
+		"^https://github.com/o/.*": "^https://github.com/o/.*$",
+		"a|b":                      "^(?:a|b)$",
+	} {
+		if got := anchor(in); got != want {
+			t.Errorf("anchor(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
