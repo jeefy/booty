@@ -110,7 +110,7 @@ func TestPolicyCreatesAndPrunesOwnedOnly(t *testing.T) {
 	a, kube, r := policyAgent(t)
 	cl := &fakeCluster{
 		vols: []CSIVolume{{Name: "pv1", Handle: "pvc-1", ClaimNS: "app", ClaimName: "data"}},
-		pods: map[string][]PodRef{"app/data": {{Namespace: "app", Name: "db-0", Node: "n1", FirstContainer: "db"}, {Namespace: "app", Name: "elsewhere", Node: "n2", FirstContainer: "db"}}},
+		pods: map[string][]PodRef{"app/data": {{Namespace: "app", Name: "db-0", Node: "n1", FirstContainer: "db", Quiesce: true}, {Namespace: "app", Name: "not-opted-in", Node: "n1", FirstContainer: "db"}, {Namespace: "app", Name: "elsewhere", Node: "n2", FirstContainer: "db", Quiesce: true}}},
 	}
 	a.Cluster = cl
 	snapCmd := "zfs snapshot -o storage.bluefin.io:policy=ns/p tank/a@autosnap_2026-12-01_10:30:00_hourly tank/a/pvc-1@autosnap_2026-12-01_10:30:00_hourly"

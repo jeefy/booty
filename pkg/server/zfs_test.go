@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/cluster/k8s"
 	"github.com/jeefy/booty/pkg/kubeadm"
 	"github.com/jeefy/booty/pkg/zfs/agent"
@@ -172,5 +173,26 @@ func TestZFSAgentProxySendsBrowseToken(t *testing.T) {
 	}
 	if stored == "" || len(sent) != 2 || sent[0] != stored || sent[1] != stored {
 		t.Fatalf("stored %q, sent %q", stored, sent)
+	}
+}
+
+func TestZFSApplyQuiesceHooksNeedAdmin(t *testing.T) {
+	s, _ := zfsTestServer()
+	body := `{"object":{"apiVersion":"storage.bluefin.io/v1alpha1","kind":"ZFSSnapshotPolicy","metadata":{"name":"p","namespace":"ns"},` +
+		`"spec":{"targetSelector":{"nodeName":"n1","datasetPatterns":["tank/*"]},"retention":{"hourly":1},"csiQuiesce":{"enabled":true,"preHook":"id"}}}}`
+	for _, tc := range []struct {
+		role   auth.Role
+		forbid bool
+	}{{auth.RoleOperator, true}, {auth.RoleAdmin, false}} {
+		r := httptest.NewRequest("POST", "/api/zfs/objects", strings.NewReader(body))
+		r = r.WithContext(auth.WithIdentity(r.Context(), &auth.Identity{Username: "u", Role: tc.role}))
+		w := httptest.NewRecorder()
+		s.handleZFS(w, r)
+		if (w.Code == http.StatusForbidden) != tc.forbid {
+			t.Errorf("%s: %d %s", tc.role, w.Code, w.Body)
+		}
+	}
+	if hasQuiesceHooks(service.Object{"kind": "ZFSSnapshotPolicy", "spec": map[string]any{"csiQuiesce": map[string]any{"enabled": false, "preHook": "id"}}}) {
+		t.Error("disabled hooks counted")
 	}
 }

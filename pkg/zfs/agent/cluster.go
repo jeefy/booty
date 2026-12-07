@@ -27,7 +27,14 @@ type CSIVolume struct {
 // PodRef is a running pod and its first container.
 type PodRef struct {
 	Namespace, Name, Node, FirstContainer string
+	// Quiesce: the pod opted in to quiesce hooks (AnnotationQuiesce).
+	Quiesce bool
 }
+
+// AnnotationQuiesce must be "true" on a pod before a ZFSSnapshotPolicy's
+// csiQuiesce hooks are exec'd in it: a policy author picks datasets, not
+// workloads, so the workload owner has to consent.
+const AnnotationQuiesce = "storage.bluefin.io/quiesce"
 
 // CSIVolumes implements Cluster.
 func (k KubeClient) CSIVolumes(ctx context.Context) ([]CSIVolume, error) {
@@ -66,7 +73,8 @@ func (k KubeClient) ClaimPods(ctx context.Context, namespace, claim string) ([]P
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Name string `json:"name"`
+				Name        string            `json:"name"`
+				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
 			Spec struct {
 				NodeName   string `json:"nodeName"`
@@ -89,7 +97,8 @@ func (k KubeClient) ClaimPods(ctx context.Context, namespace, claim string) ([]P
 	for _, pod := range list.Items {
 		for _, v := range pod.Spec.Volumes {
 			if v.PVC != nil && v.PVC.ClaimName == claim && len(pod.Spec.Containers) > 0 {
-				out = append(out, PodRef{Namespace: namespace, Name: pod.Metadata.Name, Node: pod.Spec.NodeName, FirstContainer: pod.Spec.Containers[0].Name})
+				out = append(out, PodRef{Namespace: namespace, Name: pod.Metadata.Name, Node: pod.Spec.NodeName, FirstContainer: pod.Spec.Containers[0].Name,
+					Quiesce: pod.Metadata.Annotations[AnnotationQuiesce] == "true"})
 				break
 			}
 		}

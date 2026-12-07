@@ -41,7 +41,7 @@ func (a *Agent) quiesce(ctx context.Context, p *zfsv1.ZFSSnapshotPolicy, dataset
 		return func() {}
 	}
 	if len(pods) == 0 {
-		cond(true, "NoPods", "no running pods mount the selected CSI datasets")
+		cond(true, "NoPods", "no running pods annotated "+AnnotationQuiesce+"=true mount the selected CSI datasets")
 		return func() {}
 	}
 	timeout := 30 * time.Second
@@ -118,7 +118,8 @@ func (a *Agent) quiescePods(ctx context.Context, datasets []string) ([]PodRef, e
 			return nil, err
 		}
 		for _, pod := range pods {
-			if pod.Node != a.Node || seen[pod.Namespace+"/"+pod.Name] {
+			// Only pods that opted in (AnnotationQuiesce) run hooks.
+			if pod.Node != a.Node || !pod.Quiesce || seen[pod.Namespace+"/"+pod.Name] {
 				continue
 			}
 			seen[pod.Namespace+"/"+pod.Name] = true

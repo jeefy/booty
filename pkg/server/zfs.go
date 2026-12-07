@@ -402,12 +402,34 @@ func zfsApply(svc *service.Service, w http.ResponseWriter, r *http.Request) {
 	if !decodeZFSBody(w, r, &req) {
 		return
 	}
+	if hasQuiesceHooks(req.Object) {
+		if id := auth.FromContext(r.Context()); id != nil && id.Role < auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "csiQuiesce hooks run shell commands inside application pods; only admins may set them")
+			return
+		}
+	}
 	res, err := svc.Apply(r.Context(), req, zfsActor(r))
 	if err != nil {
 		zfsError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// hasQuiesceHooks reports whether o is a ZFSSnapshotPolicy with enabled
+// csiQuiesce hooks (pod exec: admin only).
+func hasQuiesceHooks(o service.Object) bool {
+	if o == nil || o["kind"] != "ZFSSnapshotPolicy" {
+		return false
+	}
+	spec, _ := o["spec"].(map[string]any)
+	q, _ := spec["csiQuiesce"].(map[string]any)
+	if q == nil || q["enabled"] != true {
+		return false
+	}
+	pre, _ := q["preHook"].(string)
+	post, _ := q["postHook"].(string)
+	return pre != "" || post != ""
 }
 
 func zfsEvents(svc *service.Service, w http.ResponseWriter, r *http.Request) {

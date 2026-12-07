@@ -89,8 +89,11 @@ spec:
   (`ds#name`). Bookmarks are not pruned.
 - Quiesce: pre/post hooks run through `pods/exec` (`sh -c <hook>`) in
   running pods on this node that mount a CSI volume whose handle matches a
-  selected dataset. A failed hook does not block the snapshot; it is
-  reported in the `Quiesced` condition.
+  selected dataset **and carry the annotation
+  `storage.bluefin.io/quiesce: "true"`** (the workload owner opts in).
+  Only admins may create or change a policy with hooks through Booty's
+  API. A failed hook does not block the snapshot; it is reported in the
+  `Quiesced` condition.
 - Status fields: `lastRunTime`, `nextRunTime`, `snapshotsCreated`,
   `snapshotsPruned`, `lastSnapshot`, `datasets`, and conditions `Ready` and
   `Quiesced`. Set `suspend: true` to pause a policy.
