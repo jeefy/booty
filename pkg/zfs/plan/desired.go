@@ -3,6 +3,7 @@ package plan
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ const (
 	JWEPendingProperty = "storage.bluefin.io:clevis-jwe-pending"
 )
 
+var tangThumbprint = regexp.MustCompile(`^[A-Za-z0-9_-]{16,}$`)
+
 // ValidateEncryption checks that e names a supported provider with the
 // reference it needs.
 func ValidateEncryption(e zfsv1.Encryption) error {
@@ -23,8 +26,11 @@ func ValidateEncryption(e zfsv1.Encryption) error {
 	switch e.KeyProvider {
 	case "tpm2":
 	case "tang-clevis":
-		if r == nil || !strings.HasPrefix(r.TangURL, "http") {
-			return fmt.Errorf("tang-clevis needs keyRef.tangUrl")
+		if r == nil || !(strings.HasPrefix(r.TangURL, "http://") || strings.HasPrefix(r.TangURL, "https://")) {
+			return fmt.Errorf("tang-clevis needs an http(s) keyRef.tangUrl")
+		}
+		if !tangThumbprint.MatchString(r.TangThumbprint) {
+			return fmt.Errorf("tang-clevis needs keyRef.tangThumbprint (the server's signing key thumbprint, from tang-show-keys)")
 		}
 	case "kubernetes-secret", "passphrase":
 		if r == nil || r.SecretName == "" || r.SecretKey == "" {

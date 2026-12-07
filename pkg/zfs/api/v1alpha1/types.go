@@ -318,6 +318,12 @@ type KeyRef struct {
 	// Tang server URL (tang-clevis).
 	// +optional
 	TangURL string `json:"tangUrl,omitempty"`
+	// TangThumbprint is the thumbprint of the Tang server's signing key
+	// (`tang-show-keys` on the server, or `jose jwk thp`); required for
+	// tang-clevis so sealing never trusts an advertisement on first use.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]{16,}$`
+	// +optional
+	TangThumbprint string `json:"tangThumbprint,omitempty"`
 	// Host path of a key file (raw-keyfile).
 	// +optional
 	KeyFilePath string `json:"keyFilePath,omitempty"`

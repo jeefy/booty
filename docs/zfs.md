@@ -49,7 +49,9 @@ SMART tests) are re-attached after an agent restart.
 
 Desired state: `ZFSPool` create/expand; `ZFSDataset` create, properties
 and encryption (tpm2, tang-clevis, kubernetes-secret, passphrase,
-raw-keyfile). Key Secrets must live in the agent namespace.
+raw-keyfile). Key Secrets must live in the agent namespace. tang-clevis
+needs `keyRef.tangThumbprint` (the Tang signing key thumbprint from
+`tang-show-keys`); sealing never trusts an advertisement on first use.
 
 ## Z4: Protection
 

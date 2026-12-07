@@ -88,6 +88,13 @@ spec:
                         type: string
                       secretNamespace:
                         type: string
+                      tangThumbprint:
+                        description: |-
+                          TangThumbprint is the thumbprint of the Tang server's signing key
+                          (`tang-show-keys` on the server, or `jose jwk thp`); required for
+                          tang-clevis so sealing never trusts an advertisement on first use.
+                        pattern: ^[A-Za-z0-9_-]{16,}$
+                        type: string
                       tangUrl:
                         description: Tang server URL (tang-clevis).
                         type: string

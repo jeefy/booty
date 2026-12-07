@@ -105,9 +105,10 @@ func (a *Agent) seal(ctx context.Context, key []byte, e zfsv1.Encryption) (strin
 	}
 	argv := []string{"encrypt", "tpm2", "{}"}
 	if e.KeyProvider == "tang-clevis" {
-		cfg, _ := json.Marshal(map[string]string{"url": e.KeyRef.TangURL})
-		// -y trusts the Tang server's advertised keys on first use.
-		argv = []string{"encrypt", "tang", string(cfg), "-y"}
+		// thp pins the server's signing key: clevis refuses an
+		// advertisement not signed by it (no trust on first use).
+		cfg, _ := json.Marshal(map[string]string{"url": e.KeyRef.TangURL, "thp": e.KeyRef.TangThumbprint})
+		argv = []string{"encrypt", "tang", string(cfg)}
 	}
 	out, err := r.RunInput(ctx, key, "clevis", argv...)
 	if err != nil {
