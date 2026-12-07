@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -66,6 +67,9 @@ func Open(dir string, pm *platform.Manager) (*Manager, error) {
 		if err := json.Unmarshal(raw, &list); err == nil {
 			for _, r := range list {
 				if r.ID != "" {
+					if r.WebhookSecret == "" {
+						r.WebhookSecret = newWebhookSecret()
+					}
 					m.receivers[r.ID] = r
 				}
 			}
@@ -123,6 +127,19 @@ func (m *Manager) ListReceivers() []Receiver {
 }
 
 // GetReceiver returns the unredacted receiver for internal dispatch/testing.
+// ReceiverByWebhookSecret returns the receiver whose bridge secret is
+// secret (constant-time compare).
+func (m *Manager) ReceiverByWebhookSecret(secret string) (Receiver, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.receivers {
+		if secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(r.WebhookSecret)) == 1 {
+			return r, true
+		}
+	}
+	return Receiver{}, false
+}
+
 func (m *Manager) GetReceiver(id string) (Receiver, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -134,9 +151,14 @@ func (m *Manager) GetReceiver(id string) (Receiver, bool) {
 // field blank, the previously saved secret value is preserved.
 func (m *Manager) UpsertReceiver(ctx context.Context, client *k8s.Client, r Receiver) (Receiver, error) {
 	m.mu.Lock()
+	r.WebhookSecret = ""
 	if r.ID == "" {
 		r.ID = newReceiverID()
-	} else if prev, ok := m.receivers[r.ID]; ok {
+	} else if prev, ok := m.receivers[r.ID]; !ok {
+		m.mu.Unlock()
+		return Receiver{}, fmt.Errorf("receiver %q: %w", r.ID, os.ErrNotExist)
+	} else {
+		r.WebhookSecret = prev.WebhookSecret
 		if r.WebhookURL == "" {
 			r.WebhookURL = prev.WebhookURL
 		}
@@ -149,6 +171,9 @@ func (m *Manager) UpsertReceiver(ctx context.Context, client *k8s.Client, r Rece
 		if r.SMTPPassword == "" {
 			r.SMTPPassword = prev.SMTPPassword
 		}
+	}
+	if r.WebhookSecret == "" {
+		r.WebhookSecret = newWebhookSecret()
 	}
 	if err := r.Validate(); err != nil {
 		m.mu.Unlock()
@@ -401,7 +426,7 @@ spec:
 			// and attaches the receiver's Bearer token when configured.
 			key := r.ID + "-ntfy-bridge-url"
 			bridgeBase := strings.TrimRight(m.effectiveBootyURL(), "/")
-			secretData[key] = []byte(bridgeBase + "/alerts/webhook/" + r.ID)
+			secretData[key] = []byte(bridgeBase + "/alerts/webhook/" + r.WebhookSecret)
 			fmt.Fprintf(&b, `      webhookConfigs:
         - urlSecret:
             name: %s
@@ -501,6 +526,12 @@ func (m *Manager) SyncRulePack(ctx context.Context, id string, enabled bool) err
 
 func newReceiverID() string {
 	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newWebhookSecret() string {
+	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }

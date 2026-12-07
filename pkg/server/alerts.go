@@ -34,6 +34,7 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 				return
 			}
+			req.ID = "" // the collection only creates; IDs are server-chosen
 			client, _ := s.k8sClient()
 			saved, err := s.alertsManager.UpsertReceiver(r.Context(), client, req)
 			if err != nil {
@@ -52,6 +53,10 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 			var req alerts.Receiver
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
+				return
+			}
+			if _, ok := s.alertsManager.GetReceiver(id); !ok || id == "" {
+				writeError(w, http.StatusNotFound, "receiver not found")
 				return
 			}
 			req.ID = id
@@ -231,8 +236,7 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		id := strings.TrimPrefix(sub, "webhook/")
-		rec, ok := s.alertsManager.GetReceiver(id)
+		rec, ok := s.alertsManager.ReceiverByWebhookSecret(strings.TrimPrefix(sub, "webhook/"))
 		if !ok {
 			writeError(w, http.StatusNotFound, "receiver not found")
 			return
@@ -283,7 +287,7 @@ func (s *Server) handleAlertsRequest(w http.ResponseWriter, r *http.Request) {
 				URL:         payload.ExternalURL,
 			}
 			if err := s.alertsManager.Dispatcher.Send(r.Context(), rec, a); err != nil {
-				slog.Warn("Alertmanager bridge dispatch failed", "receiver", id, "alert", name, "error", err)
+				slog.Warn("Alertmanager bridge dispatch failed", "receiver", rec.ID, "alert", name, "error", err)
 				continue
 			}
 			sent++
