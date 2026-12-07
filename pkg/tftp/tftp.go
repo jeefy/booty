@@ -46,16 +46,22 @@ type Config struct {
 	BootFiles fs.FS
 	// DataDir confines every other request; empty means --dataDir.
 	DataDir string
+	// HardwareMap is the DataDir-relative hardware map filename denied over
+	// TFTP; empty means --hardwareMap.
+	HardwareMap string
 	// ServerHostPort is the host[:port] the booty.ipxe stub chains to; nil
 	// means config.ServerHostPort.
 	ServerHostPort func() string
 }
 
-// withDefaults fills DataDir and ServerHostPort from the global
+// withDefaults fills DataDir, HardwareMap and ServerHostPort from the global
 // configuration, once, so request handling reads nothing global.
 func (c Config) withDefaults() Config {
 	if c.DataDir == "" {
 		c.DataDir = viper.GetString(config.DataDir)
+	}
+	if c.HardwareMap == "" {
+		c.HardwareMap = viper.GetString(config.HardwareMap)
 	}
 	if c.ServerHostPort == nil {
 		c.ServerHostPort = config.ServerHostPort
@@ -171,6 +177,9 @@ func (h *handler) open(filename string) (io.ReadCloser, error) {
 		return h.cfg.BootFiles.Open(filename)
 	}
 
+	if config.DeniedDataPathFor(filename, h.cfg.HardwareMap) {
+		return nil, fmt.Errorf("%s is not served", filename)
+	}
 	root, err := os.OpenRoot(h.cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("opening data dir: %w", err)

@@ -19,6 +19,7 @@ const emit = defineEmits<{
       <span data-testid="error-message">{{ message }}</span>
     </div>
     <button
+      data-requires="viewer"
       type="button"
       class="btn btn-sm btn-outline-danger flex-shrink-0"
       @click="emit('retry')"

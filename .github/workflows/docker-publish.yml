@@ -89,15 +89,109 @@ jobs:
           npm run build
 
       - name: Go vet
-        run: go vet . ./cmd/... ./pkg/...
+        run: |
+          go vet . ./cmd/... ./pkg/...
+          go vet -tags=e2e ./e2e
+
+      - name: Generated ZFS API and CRDs are up to date
+        run: make generate-check
 
       - name: Go test
         run: go test . ./cmd/... ./pkg/... -race -timeout=5m
+
+      - name: Go E2E test
+        run: go test -tags=e2e -v -timeout=5m ./e2e
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
+
+      - name: golangci-lint (e2e)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: --build-tags=e2e ./e2e
+
+  zfs-integration:
+    # Runs the pkg/zfs/exec parsers and the agent against file-backed pools.
+    # `-j` JSON output needs OpenZFS >= 2.3; Ubuntu 24.04 ships 2.2, so the
+    # pinned upstream release is built against the runner's kernel (cached
+    # per kernel) and its modules are loaded in place of the in-tree ones.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      ZFS_VERSION: 2.4.4
+      ZFS_SHA256: 2a3c70d55a37cc71618a95a60e81ad66530201eb118d37741dc92efcf848c8b1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Kernel release
+        id: kernel
+        run: echo "release=$(uname -r)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OpenZFS build
+        id: zfs-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/zfs-stage
+          key: openzfs-${{ env.ZFS_VERSION }}-${{ steps.kernel.outputs.release }}
+
+      - name: Build OpenZFS
+        if: steps.zfs-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential autoconf automake libtool \
+            gawk alien fakeroot dkms libblkid-dev uuid-dev libudev-dev libssl-dev zlib1g-dev libaio-dev \
+            libattr1-dev libelf-dev libtirpc-dev libffi-dev python3 python3-dev python3-setuptools \
+            python3-cffi linux-headers-"$(uname -r)"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o zfs.tar.gz "https://github.com/openzfs/zfs/releases/download/zfs-${ZFS_VERSION}/zfs-${ZFS_VERSION}.tar.gz"
+          echo "${ZFS_SHA256}  zfs.tar.gz" | sha256sum -c -
+          tar xzf zfs.tar.gz
+          cd "zfs-${ZFS_VERSION}"
+          ./configure --prefix=/usr/local --with-config=all --with-linux=/usr/src/linux-headers-"$(uname -r)"
+          make -j"$(nproc)"
+          make install DESTDIR="$RUNNER_TEMP/zfs-stage"
+
+      - name: Install OpenZFS
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libtirpc3 libaio1t64 || true
+          # Ubuntu is usr-merged (/lib, /sbin are symlinks); cp -a cannot
+          # merge a staged directory onto them, tar can.
+          sudo tar -C "$RUNNER_TEMP/zfs-stage" -cf - . | sudo tar -C / --keep-directory-symlink -xf -
+          sudo ldconfig
+          sudo modprobe -r zfs spl 2>/dev/null || true
+          dir=$(find /lib/modules/"$(uname -r)"/extra -name spl.ko -printf '%h' -quit)
+          sudo insmod "$dir/spl.ko"
+          sudo insmod "$(find /lib/modules/"$(uname -r)"/extra -name zfs.ko -print -quit)"
+          echo /usr/local/sbin >> "$GITHUB_PATH"
+          export PATH=/usr/local/sbin:$PATH
+          zfs version
+          # Fail loudly rather than skip if the build regresses below 2.3.
+          v=$(zfs version | head -1 | sed -E 's/^zfs-([0-9]+)\.([0-9]+).*/\1 \2/')
+          set -- $v
+          [ "$1" -gt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -ge 3 ]; } || { echo "OpenZFS >= 2.3 required for -j"; exit 1; }
+          k=$(cat /sys/module/zfs/version)
+          case "$k" in 2.[3-9]*|[3-9]*) ;; *) echo "loaded zfs module is $k, need >= 2.3"; exit 1;; esac
+
+      - name: ZFS integration test
+        run: |
+          go test -tags=zfsintegration -c -o zfs-exec.test ./pkg/zfs/exec
+          sudo ./zfs-exec.test -test.v -test.run Integration -test.count=1
+          go test -tags=zfsintegration -c -o zfs-agent.test ./pkg/zfs/agent
+          sudo ./zfs-agent.test -test.v -test.run Integration -test.count=1
 
   build:
     needs: test
@@ -239,6 +333,83 @@ jobs:
         # makes it read the legacy attestation until the generator emits
         # bundles (slsa-framework/slsa-github-generator has no release doing
         # so yet).
+        #
+        # Identities are pinned: the provenance must come from the SLSA
+        # generator's reusable workflow (any release tag, so Dependabot bumps
+        # keep passing) and the signature from this repository's workflow.
         run: |
-          COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false --certificate-identity-regexp=".*" --certificate-oidc-issuer-regexp=".*" --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+            --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          cosign verify \
+            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/v.*)$' \
+            "${IMAGE_NAME}@${IMAGE_DIGEST}"
       # TODO(github.com/slsa-framework/slsa-verifier/issues/92): Add step to verify using slsa-verifier
+
+  # Cross-compile standalone booty + bootyctl binaries and attach them (with
+  # SHA256SUMS.txt) to the GitHub Release for semver tags.
+  release-binaries:
+    needs: [test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build embedded web UI
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Cross-compile booty and bootyctl binaries
+        env:
+          BOOTY_VERSION: ${{ github.ref_name }}
+          BOOTY_TIMESTAMP: ${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
+        run: |
+          mkdir -p dist-release
+          LDFLAGS="-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}"
+
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/booty-linux-${arch}" ./cmd
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/bootyctl-linux-${arch}" ./cmd/bootyctl
+            CGO_ENABLED=0 GOOS=darwin GOARCH="${arch}" go build -trimpath -ldflags "${LDFLAGS}" \
+              -o "dist-release/bootyctl-darwin-${arch}" ./cmd/bootyctl
+          done
+
+          (cd dist-release && sha256sum booty-* bootyctl-* > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+
+      - name: Attach release binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-release/* --clobber
+          else
+            PRERELEASE_FLAG=""
+            if [[ "${TAG}" == *-* ]]; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+            gh release create "${TAG}" dist-release/* --title "${TAG}" --generate-notes ${PRERELEASE_FLAG}
+          fi

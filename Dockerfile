@@ -31,7 +31,11 @@ COPY --from=build-web /app/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags "-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}" \
-    -o /out/booty ./cmd
+    -o /out/booty ./cmd \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
+    -trimpath \
+    -ldflags "-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}" \
+    -o /out/booty-zfs-agent ./cmd/booty-zfs-agent
 
 RUN mkdir -p /out/data
 
@@ -57,6 +61,9 @@ LABEL org.opencontainers.image.source="https://github.com/jeefy/booty" \
       org.opencontainers.image.description="A simple (i)PXE server for booting Flatcar, CoreOS, and Universal Blue"
 
 COPY --from=build-go /out/booty /booty
+# Per-node ZFS agent (run as a privileged DaemonSet with command
+# /booty-zfs-agent; host tools are executed chrooted into /proc/1/root).
+COPY --from=build-go /out/booty-zfs-agent /booty-zfs-agent
 COPY --from=build-go --chown=65532:65532 /out/data /data
 
 EXPOSE 8080/tcp 69/udp

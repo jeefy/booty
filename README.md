@@ -29,6 +29,7 @@ A simple iPXE server for booting Flatcar-Linux, Fedora CoreOS (including [Univer
 * A **Storage** page and `GET /storage`: what the data directory holds per OS and release, why each release is kept, and how to free space (see [Storage](docs/storage.md#storage))
 * Self-contained binary: the iPXE bootloaders (`undionly.kpxe`, `ipxe.efi`, `snponly.efi`) and the Web UI are embedded, so it starts without network access
 * `--secureBoot`: UEFI HTTP Boot for machines with Secure Boot enabled -- a Microsoft-signed iPXE shim handed out over ProxyDHCP, the signed artefacts synced and pinned, the Flatcar Secure Boot CA extracted for enrolment (see [Secure Boot](docs/secure-boot.md#secure-boot-uefi-http-boot))
+* **Homelab Platform (`--platform=solo|fleet` + `bootyctl`)**: OS-agnostic single-node homelab bootstrap (`bootyctl up` → k0s + Cilium + local-path storage + `booty.service`) with Day-0 GitOps (`bootyctl platform bootstrap` → Argo CD, Gitea, Envoy Gateway, cert-manager, Renovate + `pr-gate`/`deploy-watchdog`, Kured, Descheduler, Spegel, CoreDNS, AdGuard Home, optional Velero S3/B2/GCS/Azure backups, optional democratic-csi ZFS storage with VolumeSnapshots), curated + Artifact Hub + custom Helm catalog (`bootyctl app`, `/ui/apps`), multi-channel alerting (`Discord`, `Slack`, `ntfy`, `Pushover`, `Email`, `Webhook` with built-in lite monitor or optional Prometheus/Alertmanager stack, `/ui/alerts`), and a one-way, irreversible `solo → fleet` promotion (`bootyctl fleet promote` + `bootyctl join`) to scale across additional Linux hosts
 * `/healthz` for liveness/readiness probes; graceful shutdown on SIGTERM
 
 ## Quick start
@@ -39,6 +40,43 @@ booty --dataDir ./data     # --serverIP is autodetected; pass it explicitly behi
 ```
 
 `booty init [dir]` (default: `--dataDir`, `BOOTY_DATADIR` or `./data`) never overwrites existing files -- rerunning it prints `exists, skipped` -- and ends with the DHCP settings for your network (`next-server`, `filename undionly.kpxe` / `ipxe.efi`), the run command and the UI URL. The starter template is valid on its own: hostname, SSH keys, the update timer and the booted callback come from the [builtin fragment](docs/ignition.md#composition), so edit it only for what is specific to your fleet.
+
+### Homelab Platform (Solo -> Fleet)
+
+Turn any fresh Linux machine (Ubuntu, Debian, Fedora, Arch, etc.) into a GitOps-managed homelab, then scale out when you add more machines:
+
+```bash
+# 1. Bring up a single-node k0s + Cilium + Booty homelab on this Linux host
+sudo bootyctl up
+
+# 2. Bootstrap Day-0 GitOps (Gitea, Argo CD, Envoy Gateway, cert-manager, Renovate, Kured, Descheduler, Spegel, CoreDNS, AdGuard)
+bootyctl platform bootstrap --watch       # or: bootyctl platform status --watch
+
+# 3. Install apps from the curated catalog, Artifact Hub, or any Helm repo
+bootyctl app catalog
+bootyctl app install jellyfin --expose
+bootyctl app search immich
+
+# 4. Route alerts (Discord, Slack, ntfy, Pushover, Email, Webhook)
+bootyctl alert add --type discord --name homelab --webhook "https://discord.com/api/webhooks/..."
+bootyctl alert test
+
+# 5. Optional: configure backups (Velero), DNS rewrites (CoreDNS/AdGuard), or addons
+export BOOTY_BACKUP_ACCESS_KEY=... BOOTY_BACKUP_SECRET_KEY=...   # kept out of shell history
+bootyctl platform backups --enable --provider s3 --bucket homelab-backups --endpoint https://s3.example.com
+bootyctl platform dns --rewrite nas.home.lan=192.168.50.5   # replaces the rewrite list
+bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset   # democratic-csi ZFS PVs (docs/zfs.md)
+bootyctl platform addons
+bootyctl zfs list pools; bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank   # ZFS API/UI (/ui/zfs, docs/zfs.md)
+
+# 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes
+bootyctl fleet promote --endpoint 192.168.50.10 --yes
+bootyctl fleet token
+# On another Linux host:
+sudo bootyctl join http://192.168.50.10:8080 --token <enrollment-token>
+```
+
+For full end-to-end verification, run `make test-e2e` (isolated binary E2E suite) or `hack/e2e-cluster.sh` (live `kind` cluster smoke test).
 
 ### Container
 
@@ -66,13 +104,24 @@ tagged commit with SLSA provenance and a keyless cosign signature. Verify a
 release with:
 
 ```
+# Signature: made by this repository's release workflow.
+cosign verify \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/tags/v' \
+  ghcr.io/jeefy/booty@<digest>
+
+# SLSA provenance: made by the slsa-github-generator reusable workflow.
 COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
-  --certificate-identity-regexp=".*" --certificate-oidc-issuer-regexp=".*" \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v' \
   --type slsaprovenance ghcr.io/jeefy/booty@<digest>
 ```
 
 The `:main` tag tracks the default branch. Release-candidate tags
 (`-rc.N`) do **not** move `:latest`. Base images are pinned by digest.
+Each semver tag also attaches cross-compiled standalone binaries
+(`booty-linux-{amd64,arm64}`, `bootyctl-linux-{amd64,arm64}`,
+`bootyctl-darwin-{amd64,arm64}`) and `SHA256SUMS.txt` to the GitHub Release.
 Notable changes between releases are listed in [CHANGELOG.md](CHANGELOG.md);
 release notes with upgrade steps live under `docs/releases/`
 ([v1.0.0](docs/releases/v1.0.0.md), [v1.1.0](docs/releases/v1.1.0.md)).
@@ -96,8 +145,10 @@ Every flag can be set on the command line or through the environment as `BOOTY_<
 | `--controlPlane` | `external` | `managed` makes Booty render the control plane itself |
 | `--clusterDistribution` | `kubeadm` | `kubeadm` or `k0s` |
 | `--autopilot` | `off` | `guard` gates upgrades, `full` adds the serial Bluefin rollout |
+| `--platform` | `off` | `solo` or `fleet` homelab platform mode (one-way `solo -> fleet`) |
 | `--proxyDHCP` | off | Answer PXE clients alongside the existing DHCP server |
 | `--secureBoot` | off | Answer UEFI HTTP Boot clients with the signed iPXE shim |
+| `--oidcIssuer` / `--auth` | none | Require OIDC login for the API and UI ([docs/auth.md](docs/auth.md)) |
 
 `--serverIP` is the address booting machines use to reach Booty. When left empty it is autodetected at startup from the default route (logged as `serverIP autodetected`). Set it explicitly whenever that address is not what clients should use -- behind a MetalLB/keepalived VIP, a NAT or a hostPort mapping the node IP is the wrong answer. `--serverHttpPort` only matters when clients reach Booty on a different port than it listens on (port mapping); it defaults to `--httpPort`, and `:80` is omitted from generated URLs.
 
@@ -112,7 +163,8 @@ Every flag can be set on the command line or through the environment as `BOOTY_<
 * [Storage](docs/storage.md) -- release layout, retention and pruning, the Storage page
 * [Power](docs/power.md) -- power tracking, Wake-on-LAN, reboot and shutdown
 * [Configuration](docs/configuration.md) -- full flag/environment reference and the config view and editor
-* [Trust model and capabilities](docs/trust-model.md) -- no authentication by design; the capabilities the server needs
+* [Authentication and roles](docs/auth.md) -- OIDC login, viewer/operator/admin, audit log, `bootyctl login`, bundled Dex
+* [Trust model and capabilities](docs/trust-model.md) -- what stays unauthenticated (boot endpoints); the capabilities the server needs
 * [Examples and development](docs/development.md) -- example configs, building, testing, CI
 
 ## Additional thoughts

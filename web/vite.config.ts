@@ -20,7 +20,8 @@ const API_ROUTES = [
   '/ignition.json',
   '/healthz',
   '/version.json',
-  '/data'
+  '/data',
+  '/auth'
 ]
 
 // https://vite.dev/config/
