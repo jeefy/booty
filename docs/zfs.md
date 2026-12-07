@@ -51,7 +51,9 @@ Desired state: `ZFSPool` create/expand; `ZFSDataset` create, properties
 and encryption (tpm2, tang-clevis, kubernetes-secret, passphrase,
 raw-keyfile). Key Secrets must live in the agent namespace. tang-clevis
 needs `keyRef.tangThumbprint` (the Tang signing key thumbprint from
-`tang-show-keys`); sealing never trusts an advertisement on first use.
+`tang-show-keys`) to seal a new key (create, rotate); sealing never trusts
+an advertisement on first use. Datasets sealed earlier keep unlocking
+without it.
 
 ## Z4: Protection
 

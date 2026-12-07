@@ -151,7 +151,7 @@ func TestDatasetCreate(t *testing.T) {
 	if err != nil || !strings.Contains(Quote(s.Argv), "keyformat=raw -o keylocation=file:///etc/zfs/raw.key") || s.Key != nil {
 		t.Fatalf("%v %v", s.Argv, err)
 	}
-	for _, e := range []zfsv1.Encryption{{Enabled: true}, {Enabled: true, KeyProvider: "vault"}, {Enabled: true, KeyProvider: "tang-clevis"}, {Enabled: true, KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "http://tang"}}, {Enabled: true, KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "httpx://tang", TangThumbprint: "AbCdEfGhIjKlMnOpQrSt"}}, {Enabled: true, KeyProvider: "passphrase", KeyRef: &zfsv1.KeyRef{SecretName: "x"}}, {Enabled: true, KeyProvider: "raw-keyfile", KeyRef: &zfsv1.KeyRef{KeyFilePath: "rel"}}} {
+	for _, e := range []zfsv1.Encryption{{Enabled: true}, {Enabled: true, KeyProvider: "vault"}, {Enabled: true, KeyProvider: "tang-clevis"}, {Enabled: true, KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "http://tang", TangThumbprint: "not a thumbprint"}}, {Enabled: true, KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "httpx://tang", TangThumbprint: "AbCdEfGhIjKlMnOpQrSt"}}, {Enabled: true, KeyProvider: "passphrase", KeyRef: &zfsv1.KeyRef{SecretName: "x"}}, {Enabled: true, KeyProvider: "raw-keyfile", KeyRef: &zfsv1.KeyRef{KeyFilePath: "rel"}}} {
 		if _, err := DatasetCreate(zfsv1.ZFSDatasetSpec{Path: "tank/x", Encryption: &e}, ""); err == nil {
 			t.Errorf("%+v must fail", e)
 		}
@@ -160,6 +160,11 @@ func TestDatasetCreate(t *testing.T) {
 
 func TestValidateEncryptionTangPinned(t *testing.T) {
 	e := zfsv1.Encryption{Enabled: true, KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "http://tang.lan", TangThumbprint: "AbCdEfGhIjKlMnOpQrSt"}}
+	if err := ValidateEncryption(e); err != nil {
+		t.Fatal(err)
+	}
+	// Existing datasets (sealed before thumbprints) still validate.
+	e.KeyRef.TangThumbprint = ""
 	if err := ValidateEncryption(e); err != nil {
 		t.Fatal(err)
 	}

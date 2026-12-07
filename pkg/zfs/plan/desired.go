@@ -29,8 +29,10 @@ func ValidateEncryption(e zfsv1.Encryption) error {
 		if r == nil || !(strings.HasPrefix(r.TangURL, "http://") || strings.HasPrefix(r.TangURL, "https://")) {
 			return fmt.Errorf("tang-clevis needs an http(s) keyRef.tangUrl")
 		}
-		if !tangThumbprint.MatchString(r.TangThumbprint) {
-			return fmt.Errorf("tang-clevis needs keyRef.tangThumbprint (the server's signing key thumbprint, from tang-show-keys)")
+		// The thumbprint is only needed to seal a new key (agent seal);
+		// datasets sealed before it existed keep unlocking without it.
+		if r.TangThumbprint != "" && !tangThumbprint.MatchString(r.TangThumbprint) {
+			return fmt.Errorf("keyRef.tangThumbprint is not a JWK thumbprint")
 		}
 	case "kubernetes-secret", "passphrase":
 		if r == nil || r.SecretName == "" || r.SecretKey == "" {

@@ -105,6 +105,9 @@ func (a *Agent) seal(ctx context.Context, key []byte, e zfsv1.Encryption) (strin
 	}
 	argv := []string{"encrypt", "tpm2", "{}"}
 	if e.KeyProvider == "tang-clevis" {
+		if e.KeyRef == nil || e.KeyRef.TangThumbprint == "" {
+			return "", fmt.Errorf("sealing a new tang-clevis key needs keyRef.tangThumbprint (the Tang signing key thumbprint, from tang-show-keys); existing keys still unlock without it")
+		}
 		// thp pins the server's signing key: clevis refuses an
 		// advertisement not signed by it (no trust on first use).
 		cfg, _ := json.Marshal(map[string]string{"url": e.KeyRef.TangURL, "thp": e.KeyRef.TangThumbprint})

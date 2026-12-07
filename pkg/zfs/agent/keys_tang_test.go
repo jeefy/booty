@@ -19,3 +19,12 @@ func TestSealTangPinsThumbprint(t *testing.T) {
 		t.Fatalf("%q %v (calls %v)", jwe, err, r.Calls)
 	}
 }
+
+func TestSealTangWithoutThumbprintRefused(t *testing.T) {
+	r := zexec.NewFakeRunner()
+	a := &Agent{Runner: r}
+	_, err := a.seal(context.Background(), []byte("k"), zfsv1.Encryption{KeyProvider: "tang-clevis", KeyRef: &zfsv1.KeyRef{TangURL: "http://tang.lan"}})
+	if err == nil || len(r.Calls) != 0 {
+		t.Fatalf("sealed without a pinned key: %v %v", err, r.Calls)
+	}
+}
