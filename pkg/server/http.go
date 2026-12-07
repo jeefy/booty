@@ -237,6 +237,9 @@ func NewHandler(o Options) http.Handler {
 	s.setPowerTracker(o.Power)
 	s.auth = o.Auth
 	s.notifyToken = o.NotifyToken
+	if o.Context != nil && s.notifyToken != "" {
+		go s.reconcileNotifyToken(5 * time.Minute)
+	}
 	if s.auth == nil {
 		s.auth, _ = auth.New(auth.Config{Mode: auth.ModeNone}, nil)
 	}
