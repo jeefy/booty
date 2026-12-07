@@ -26,7 +26,7 @@ func ValidateEncryption(e zfsv1.Encryption) error {
 	switch e.KeyProvider {
 	case "tpm2":
 	case "tang-clevis":
-		if r == nil || !(strings.HasPrefix(r.TangURL, "http://") || strings.HasPrefix(r.TangURL, "https://")) {
+		if r == nil || (!strings.HasPrefix(r.TangURL, "http://") && !strings.HasPrefix(r.TangURL, "https://")) {
 			return fmt.Errorf("tang-clevis needs an http(s) keyRef.tangUrl")
 		}
 		// The thumbprint is only needed to seal a new key (agent seal);
