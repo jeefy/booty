@@ -146,6 +146,9 @@ func (s *Service) run(k, image string, p Policy) {
 	}
 	r.State = StateDone
 	r.Vulnerabilities, r.Signature = vs, sig
+	if Pinned(vs.Digest) {
+		r.PinnedImage = vs.Digest
+	}
 	r.Decision = Evaluate(p, vs, sig)
 	slog.Info("image check finished", "image", image, "blocked", r.Decision.Blocked, "vulns", vs.Total, "signed", sig.Verified)
 }

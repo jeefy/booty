@@ -29,6 +29,9 @@ type Report struct {
 	Vulnerabilities VulnSummary     `json:"vulnerabilities"`
 	Signature       SignatureResult `json:"signature"`
 	Decision        Decision        `json:"decision"`
+	// PinnedImage is Image at the digest that was scanned and verified
+	// (repo@sha256:...); Booty rolls out this reference, not the tag.
+	PinnedImage string `json:"pinnedImage,omitempty"`
 }
 
 // Passed reports a finished, unblocked check.

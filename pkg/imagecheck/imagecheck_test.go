@@ -166,6 +166,7 @@ func TestPodManifest(t *testing.T) {
 type fakeAPI struct {
 	mu       sync.Mutex
 	created  []byte
+	pods     []string
 	deleted  bool
 	polls    int
 	exit     map[string]int
@@ -187,6 +188,7 @@ func (f *fakeAPI) do(_ context.Context, method, path string, body []byte, _ ...s
 		return reply(200, f.template)
 	case method == http.MethodPost:
 		f.created = bytes.Clone(body)
+		f.pods = append(f.pods, string(body))
 		return reply(201, "{}")
 	case method == http.MethodDelete:
 		f.deleted = true
@@ -223,12 +225,30 @@ func TestPodRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vs.Total != 4 || !sig.Verified || sig.Signer != "keyless me (me)" {
+	if vs.Total != 4 || !sig.Verified || sig.Signer != "keyless me (me)" || vs.Digest != "quay.io/x@sha256:abc" {
 		t.Errorf("vs=%+v sig=%+v", vs, sig)
 	}
-	if !api.deleted || !strings.Contains(string(api.created), "mirror/trivy:1") || !strings.Contains(string(api.created), "mirror/cosign:2") {
-		t.Errorf("pod not cleaned up or template images unused: %s", api.created)
+	// The tag is scanned first; signatures are verified on the digest the
+	// scan resolved, never on the (movable) tag.
+	if len(api.pods) != 2 || !api.deleted ||
+		!strings.Contains(api.pods[0], "mirror/trivy:1") || strings.Contains(api.pods[0], "cosign") || !strings.Contains(api.pods[0], `"quay.io/x:1"`) ||
+		!strings.Contains(api.pods[1], "mirror/cosign:2") || strings.Contains(api.pods[1], "trivy:1") || strings.Contains(api.pods[1], "quay.io/x:1") || !strings.Contains(api.pods[1], `"quay.io/x@sha256:abc"`) {
+		t.Errorf("pods: %q", api.pods)
 	}
+
+	// A digest reference is checked in one pod.
+	api.pods, api.polls = nil, 0
+	if vs, _, err := r.Run(context.Background(), "quay.io/x@sha256:def", p); err != nil || len(api.pods) != 1 || vs.Digest != "quay.io/x@sha256:def" {
+		t.Errorf("pinned: %v %d %q", err, len(api.pods), vs.Digest)
+	}
+
+	// No digest from the scan: refuse rather than verify a tag.
+	api.logs["trivy"] = strings.Replace(trivyFixture, "RepoDigests", "NoDigests", 1)
+	api.pods, api.polls = nil, 0
+	if _, _, err := r.Run(context.Background(), "quay.io/x:1", p); err == nil || !strings.Contains(err.Error(), "no digest") {
+		t.Errorf("no digest: %v", err)
+	}
+	api.logs["trivy"] = trivyFixture
 
 	api.exit["cosign-keyless"] = 1
 	api.logs["cosign-keyless"] = "Error: none matched"
@@ -334,5 +354,19 @@ func TestServiceCapsConcurrentChecks(t *testing.T) {
 	waitDone(t, s, "b", p)
 	if r := s.Start("c", p, false); r.State != StateRunning {
 		t.Fatalf("check not started once slots freed: %s", r.State)
+	}
+}
+
+func TestPin(t *testing.T) {
+	for _, c := range [][3]string{
+		{"quay.io/x:1", "quay.io/x@sha256:abc", "quay.io/x@sha256:abc"},
+		{"localhost:5000/a/b:tag", "mirror/a/b@sha256:abc", "localhost:5000/a/b@sha256:abc"},
+		{"localhost:5000/a/b", "x@sha256:abc", "localhost:5000/a/b@sha256:abc"},
+		{"quay.io/x:1", "", ""},
+		{"quay.io/x:1", "quay.io/x@md5:1", ""},
+	} {
+		if got := Pin(c[0], c[1]); got != c[2] {
+			t.Errorf("Pin(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
 	}
 }

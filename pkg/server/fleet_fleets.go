@@ -112,12 +112,12 @@ func fleetsRoute(method string, parts []string) fleetHandler {
 	case n == 3 && parts[2] == "pause" && method == http.MethodPost:
 		return fleetPause
 	case n == 3 && parts[2] == "resume" && method == http.MethodPost:
-		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-			fleetResume(c, w, r, parts[1])
+		return func(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+			fleetResume(s, c, w, r, parts[1])
 		}
 	case n == 3 && parts[2] == "rollback" && method == http.MethodPost:
-		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-			fleetRollback(c, w, r, parts[1])
+		return func(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+			fleetRollback(s, c, w, r, parts[1])
 		}
 	}
 	return nil
@@ -199,11 +199,13 @@ func fleetCreate(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Requ
 		writeJSON(w, g.stop, map[string]any{"error": g.message, "imageCheck": g.report})
 		return
 	}
+	g.apply(&f)
 	out, err := c.CreateFleet(r.Context(), f)
 	if err != nil {
 		fleetError(w, err)
 		return
 	}
+	s.auditOverride(r, g, f.Metadata.Name)
 	writeJSON(w, http.StatusCreated, fleetWriteResult{Mode: fleetModeApplied, Fleet: out, ImageCheck: g.report})
 }
 
@@ -224,31 +226,33 @@ func fleetReplace(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Req
 	writeFleetGated(s, r, c, w, *cur, f, override)
 }
 
-// writeFleetGated runs the image gate, then writeFleet. GitOps fleets
-// are never blocked (Booty does not write them): the report rides along
-// with the patch.
+// writeFleetGated runs the image gate (pinning a checked image to its
+// digest), then writes the fleet. Every write that changes the OS image
+// goes through here, rollback and resume included. GitOps fleets are
+// never blocked (Booty does not write them): the report rides along with
+// the patch.
 func writeFleetGated(s *Server, r *http.Request, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet, override string) {
 	g := s.gateImage(r, &cur, desired, override)
 	if g.stop != 0 && cur.ManagedBy() == "" {
 		writeJSON(w, g.stop, map[string]any{"error": g.message, "imageCheck": g.report})
 		return
 	}
-	writeFleetReport(r.Context(), c, w, cur, desired, g.report)
+	g.apply(&desired)
+	if writeFleetReport(r.Context(), c, w, cur, desired, g.report) == fleetModeApplied {
+		s.auditOverride(r, g, desired.Metadata.Name)
+	}
 }
 
-// writeFleet replaces cur with desired, or returns the GitOps patch.
-func writeFleet(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet) {
-	writeFleetReport(ctx, c, w, cur, desired, nil)
-}
-
-func writeFleetReport(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet, rep *imagecheck.Report) {
+// writeFleetReport replaces cur with desired, or returns the GitOps
+// patch, and returns the mode written ("" on error).
+func writeFleetReport(ctx context.Context, c *fleet.Client, w http.ResponseWriter, cur, desired fleet.Fleet, rep *imagecheck.Report) string {
 	if err := fleet.ValidateFleet(desired); err != nil {
 		fleetBadRequest(w, err)
-		return
+		return ""
 	}
 	if err := validLabels(desired.Metadata.Labels); err != nil {
 		fleetBadRequest(w, err)
-		return
+		return ""
 	}
 	if rs := cur.ManagedBy(); rs != "" {
 		g := fleetGitOpsFor(ctx, c, rs)
@@ -256,14 +260,15 @@ func writeFleetReport(ctx context.Context, c *fleet.Client, w http.ResponseWrite
 		g.Manifest = service.YAML(fleet.Manifest(desired))
 		g.Message = fmt.Sprintf("fleet %s is synced from Git by ResourceSync %s; commit this change there (Booty did not apply it)", cur.Metadata.Name, rs)
 		writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModePatch, GitOps: g, ImageCheck: rep})
-		return
+		return fleetModePatch
 	}
 	out, err := c.ReplaceFleet(ctx, desired)
 	if err != nil {
 		fleetError(w, err)
-		return
+		return ""
 	}
 	writeJSON(w, http.StatusOK, fleetWriteResult{Mode: fleetModeApplied, Fleet: out, ImageCheck: rep})
+	return fleetModeApplied
 }
 
 // fleetGitOpsFor locates the ResourceSync's repository (best effort).
@@ -291,6 +296,9 @@ type confirmBody struct {
 	TemplateVersion string `json:"templateVersion,omitempty"`
 	// SuccessThreshold is the resume threshold ("" = last batch's).
 	SuccessThreshold string `json:"successThreshold,omitempty"`
+	// ImageCheckOverride (the OS image, typed) rolls back to an image
+	// the image check now blocks; audited.
+	ImageCheckOverride string `json:"imageCheckOverride,omitempty"`
 }
 
 func readConfirm(w http.ResponseWriter, r *http.Request, name string) (confirmBody, bool) {
@@ -340,7 +348,7 @@ func fleetPause(_ *Server, _ *fleet.Client, w http.ResponseWriter, _ *http.Reque
 		"To stop new devices from updating, roll back to the previous template version or set a batch sequence before changing the template")
 }
 
-func fleetResume(c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
+func fleetResume(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
 	b, ok := readConfirm(w, r, name)
 	if !ok {
 		return
@@ -359,10 +367,10 @@ func fleetResume(c *fleet.Client, w http.ResponseWriter, r *http.Request, name s
 		fleetBadRequest(w, err)
 		return
 	}
-	writeFleet(r.Context(), c, w, d.Fleet, desired)
+	writeFleetGated(s, r, c, w, d.Fleet, desired, strings.TrimSpace(b.ImageCheckOverride))
 }
 
-func fleetRollback(c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
+func fleetRollback(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request, name string) {
 	b, ok := readConfirm(w, r, name)
 	if !ok {
 		return
@@ -387,7 +395,7 @@ func fleetRollback(c *fleet.Client, w http.ResponseWriter, r *http.Request, name
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeFleet(ctx, c, w, *cur, desired)
+	writeFleetGated(s, r, c, w, *cur, desired, strings.TrimSpace(b.ImageCheckOverride))
 }
 
 // fleetGitSources lists ResourceSyncs (with their repository) for the

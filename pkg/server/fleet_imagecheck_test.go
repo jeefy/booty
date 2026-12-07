@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/fleet/fleettest"
 	"github.com/jeefy/booty/pkg/imagecheck"
 )
 
@@ -90,5 +93,97 @@ func TestDeviceHealth(t *testing.T) {
 	w = fleetDo(s, "GET", "/api/fleet/devices/dev1/health", "")
 	if !strings.Contains(w.Body.String(), "telemetry is off") {
 		t.Errorf("off: %s", w.Body)
+	}
+}
+
+// tagScanner pins every image to a fixed digest and blocks "*:bad" tags.
+type tagScanner struct{}
+
+func (tagScanner) Run(_ context.Context, image string, _ imagecheck.Policy) (imagecheck.VulnSummary, imagecheck.SignatureResult, error) {
+	vs := imagecheck.VulnSummary{Counts: map[string]int{}, Digest: imagecheck.Pin(image, "x@sha256:0123abcd")}
+	if strings.HasSuffix(image, ":bad") {
+		vs.Counts["CRITICAL"], vs.Total = 1, 1
+	}
+	return vs, imagecheck.SignatureResult{}, nil
+}
+
+func gatedServer(t *testing.T) (*Server, *fleettest.Server, *auth.AuditLog) {
+	t.Helper()
+	s, fk := fleetTestServer(t)
+	s.imageCheckPolicyOverride = &imagecheck.Policy{}
+	s.imageChecks = &imagecheck.Service{Scanner: tagScanner{}}
+	audit := auth.NewAuditLog("", 0)
+	a, err := auth.New(auth.Config{Mode: auth.ModeNone}, audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.auth = a
+	return s, fk, audit
+}
+
+func overrides(l *auth.AuditLog) int {
+	n := 0
+	for _, e := range l.Entries(auth.AuditQuery{}) {
+		if e.Event == "imagecheck.override" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestFleetImageGatePinsDigest(t *testing.T) {
+	s, fk, _ := gatedServer(t)
+	body := `{"fleet":{"metadata":{"name":"bf"},"spec":{"template":{"spec":{"os":{"image":"quay.io/os:good"}}}}}}`
+	_ = fleetDo(s, "POST", "/api/fleet/fleets", body)
+	waitImageCheck(t, s, "quay.io/os:good")
+	if w := fleetDo(s, "POST", "/api/fleet/fleets", body); w.Code != 201 {
+		t.Fatalf("create %d %s", w.Code, w.Body)
+	}
+	if got := fk.Fleets["bf"].Spec.Template.OSImage(); got != "quay.io/os@sha256:0123abcd" {
+		t.Fatalf("rolled out %q, want the checked digest", got)
+	}
+}
+
+func TestFleetRollbackIsGated(t *testing.T) {
+	s, fk, audit := gatedServer(t)
+	f := fleet.Fleet{APIVersion: "v1beta1", Kind: "Fleet"}
+	f.Metadata.Name = "bf"
+	f.Spec.Selector = &fleet.LabelSelector{MatchLabels: map[string]string{"os": "bf"}}
+	f.Spec.Template.Spec = map[string]any{"os": map[string]any{"image": "quay.io/os:bad"}}
+	fk.PutFleet(f) // v1: an image the check now blocks
+	f.Metadata.Generation = 2
+	f.Metadata.Annotations = nil
+	f.Spec.Template.Spec = map[string]any{"os": map[string]any{"image": "quay.io/os@sha256:feed"}}
+	fk.PutFleet(f) // v2: current
+
+	rb := `{"confirm":"bf","templateVersion":"v1"}`
+	_ = fleetDo(s, "POST", "/api/fleet/fleets/bf/rollback", rb)
+	waitImageCheck(t, s, "quay.io/os:bad")
+	if w := fleetDo(s, "POST", "/api/fleet/fleets/bf/rollback", rb); w.Code != 409 || !strings.Contains(w.Body.String(), "image blocked") {
+		t.Fatalf("blocked rollback %d %s", w.Code, w.Body)
+	}
+	if overrides(audit) != 0 {
+		t.Fatal("override audited without one")
+	}
+	over := `{"confirm":"bf","templateVersion":"v1","imageCheckOverride":"quay.io/os:bad"}`
+	if w := fleetDo(s, "POST", "/api/fleet/fleets/bf/rollback", over); w.Code != 200 {
+		t.Fatalf("override rollback %d %s", w.Code, w.Body)
+	}
+	if overrides(audit) != 1 {
+		t.Fatalf("override audits: %d", overrides(audit))
+	}
+}
+
+func TestFleetOverrideAuditedOnlyAfterWrite(t *testing.T) {
+	s, fk, audit := gatedServer(t)
+	fk.AddFleet("bf", nil) // the create below conflicts
+	body := `{"fleet":{"metadata":{"name":"bf"},"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"spec":{"os":{"image":"quay.io/os:bad"}}}}},"imageCheckOverride":"quay.io/os:bad"}`
+	_ = fleetDo(s, "POST", "/api/fleet/fleets", body)
+	waitImageCheck(t, s, "quay.io/os:bad")
+	if w := fleetDo(s, "POST", "/api/fleet/fleets", body); w.Code < 400 {
+		t.Fatalf("create over existing fleet: %d %s", w.Code, w.Body)
+	}
+	if n := overrides(audit); n != 0 {
+		t.Fatalf("failed write audited as override: %d", n)
 	}
 }

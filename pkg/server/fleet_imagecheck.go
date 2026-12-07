@@ -111,11 +111,34 @@ type imageGate struct {
 	// stop is the HTTP status to refuse with (0 = proceed).
 	stop    int
 	message string
+	// image is the OS image to write: the digest the check scanned and
+	// verified ("" = leave the desired image as is).
+	image string
+	// overridden: the user typed the image to roll out a blocked one;
+	// audit once the write succeeded (auditOverride).
+	overridden bool
+}
+
+// apply writes the gate's pinned image into f.
+func (g imageGate) apply(f *fleet.Fleet) {
+	if g.image != "" {
+		f.Spec.Template.SetOSImage(g.image)
+	}
+}
+
+// auditOverride records an accepted override after the write it allowed
+// succeeded.
+func (s *Server) auditOverride(r *http.Request, g imageGate, fleetName string) {
+	if g.overridden && g.report != nil {
+		s.auditImageOverride(r, fleetName, *g.report)
+	}
 }
 
 // gateImage checks desired's OS image when it differs from cur's.
-// override is the typed confirmation (must equal the image).
-func (s *Server) gateImage(r *http.Request, cur *fleet.Fleet, desired fleet.Fleet, override string) imageGate {
+// override is the typed confirmation (must equal the image). A passing
+// check pins the image to the digest it scanned (gate.image), so a tag
+// moved after the check never reaches the devices.
+func (s *Server) gateImage(_ *http.Request, cur *fleet.Fleet, desired fleet.Fleet, override string) imageGate {
 	img := desired.Spec.Template.OSImage()
 	if img == "" || (cur != nil && cur.Spec.Template.OSImage() == img) {
 		return imageGate{}
@@ -125,14 +148,15 @@ func (s *Server) gateImage(r *http.Request, cur *fleet.Fleet, desired fleet.Flee
 		return imageGate{}
 	}
 	rep := s.imageCheckService().Start(img, p, false)
-	g := imageGate{report: &rep}
+	g := imageGate{report: &rep, image: rep.PinnedImage}
 	switch {
 	case rep.State == imagecheck.StateRunning:
 		g.stop, g.message = http.StatusConflict, "image check running for "+img+"; retry when it finishes"
-	case rep.Passed():
-		return g
 	case override == img:
-		s.auditImageOverride(r, desired.Metadata.Name, rep)
+		g.overridden = true
+	case rep.Passed() && rep.PinnedImage == "":
+		g.stop, g.message = http.StatusConflict, "image check did not resolve a digest for "+img+"; type the image as imageCheckOverride to roll out the tag anyway"
+	case rep.Passed():
 		return g
 	case rep.State == imagecheck.StateError:
 		g.stop, g.message = http.StatusConflict, "image check failed ("+rep.Error+"); type the image as imageCheckOverride to roll out anyway"

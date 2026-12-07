@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -149,8 +150,15 @@ func signers(p Policy) []signer {
 	return out
 }
 
-// PodManifest is the scan pod. Exported for tests and the docs.
+// PodManifest is the scan pod with the Trivy and every Cosign container.
+// Exported for tests and the docs.
 func PodManifest(name, namespace, image, trivyServer string, p Policy, im Images) ([]byte, error) {
+	return podManifest(name, namespace, image, trivyServer, p, im, true, true)
+}
+
+// podManifest renders the scan pod with the Trivy container (scan) and/or
+// the Cosign containers (verify).
+func podManifest(name, namespace, image, trivyServer string, p Policy, im Images, scan, verify bool) ([]byte, error) {
 	env := func(kv map[string]string) []map[string]any {
 		keys := make([]string, 0, len(kv))
 		for k := range kv {
@@ -173,13 +181,19 @@ func PodManifest(name, namespace, image, trivyServer string, p Policy, im Images
 		trivyArgs = append(trivyArgs, "--ignore-unfixed")
 	}
 	trivyArgs = append(trivyArgs, image)
-	containers := []map[string]any{{
-		"name": "trivy", "image": im.Trivy, "args": trivyArgs,
-		"env":          env(map[string]string{"TRIVY_CACHE_DIR": "/tmp/trivy", "HOME": "/tmp"}),
-		"volumeMounts": mounts, "securityContext": sc,
-		"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "256Mi"}, "limits": map[string]any{"memory": "2Gi"}},
-	}}
+	var containers []map[string]any
+	if scan {
+		containers = append(containers, map[string]any{
+			"name": "trivy", "image": im.Trivy, "args": trivyArgs,
+			"env":          env(map[string]string{"TRIVY_CACHE_DIR": "/tmp/trivy", "HOME": "/tmp"}),
+			"volumeMounts": mounts, "securityContext": sc,
+			"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "256Mi"}, "limits": map[string]any{"memory": "2Gi"}},
+		})
+	}
 	for _, s := range signers(p) {
+		if !verify {
+			break
+		}
 		e := map[string]string{"HOME": "/tmp"}
 		for k, v := range s.env {
 			e[k] = v
@@ -228,8 +242,11 @@ type podStatus struct {
 	} `json:"status"`
 }
 
-// Run creates the scan pod, waits for every container, reads the logs
-// and deletes the pod.
+// Run checks image. A tag is first resolved by the Trivy scan (its
+// RepoDigests), then the signatures are verified on that digest, so the
+// scan, the signature check and the rollout (Report.PinnedImage) all name
+// the same image even if the tag moves. A digest reference is checked in
+// one pod. VulnSummary.Digest is the pinned reference.
 func (r *PodRunner) Run(ctx context.Context, image string, p Policy) (VulnSummary, SignatureResult, error) {
 	var vs VulnSummary
 	sig := SignatureResult{Checked: p.VerifiesSignatures()}
@@ -240,77 +257,36 @@ func (r *PodRunner) Run(ctx context.Context, image string, p Policy) (VulnSummar
 	if timeout == 0 {
 		timeout = 15 * time.Minute
 	}
-	poll := r.Poll
-	if poll == 0 {
-		poll = 3 * time.Second
-	}
-	server := r.TrivyServer
-	if server == "" {
-		server = TrivyServerURL
-	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	im := r.images(ctx)
+	sign := len(signers(p)) > 0
 
-	suffix := make([]byte, 4)
-	_, _ = rand.Read(suffix)
-	name := "booty-imagecheck-" + hex.EncodeToString(suffix)
-	ns := r.ns()
-	manifest, err := PodManifest(name, ns, image, server, p, r.images(ctx))
+	pinned := image
+	logs, exit, err := r.runPod(ctx, image, p, im, true, sign && Pinned(image))
 	if err != nil {
 		return vs, sig, err
 	}
-	base := "/api/v1/namespaces/" + url.PathEscape(ns) + "/pods"
-	if err := r.send(ctx, http.MethodPost, base, manifest); err != nil {
-		return vs, sig, fmt.Errorf("creating scan pod: %w", err)
-	}
-	defer func() {
-		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer dcancel()
-		_ = r.send(dctx, http.MethodDelete, base+"/"+name, nil)
-	}()
-
-	want := 1 + len(signers(p))
-	exit := map[string]int{}
-	for {
-		var st podStatus
-		if err := r.get(ctx, base+"/"+name, &st); err != nil {
-			return vs, sig, err
-		}
-		for _, c := range st.Status.ContainerStatuses {
-			if t := c.State.Terminated; t != nil {
-				exit[c.Name] = t.ExitCode
-			}
-			if w := c.State.Waiting; w != nil && (strings.Contains(w.Reason, "ImagePull") || w.Reason == "ErrImageNeverPull" || w.Reason == "InvalidImageName") {
-				return vs, sig, fmt.Errorf("scan pod: %s %s: %s", c.Name, w.Reason, w.Message)
-			}
-		}
-		if len(exit) >= want {
-			break
-		}
-		if st.Status.Phase == "Failed" && len(st.Status.ContainerStatuses) == 0 {
-			return vs, sig, fmt.Errorf("scan pod failed: %s %s", st.Status.Reason, st.Status.Message)
-		}
-		select {
-		case <-ctx.Done():
-			return vs, sig, fmt.Errorf("scan pod: %w", ctx.Err())
-		case <-time.After(poll):
-		}
-	}
-	logs := func(c string) []byte {
-		var b []byte
-		_ = r.get(ctx, base+"/"+name+"/log?container="+url.QueryEscape(c), &b)
-		return b
-	}
-	tl := logs("trivy")
 	if exit["trivy"] != 0 {
-		return vs, sig, fmt.Errorf("trivy exited %d: %s", exit["trivy"], tail(tl))
+		return vs, sig, fmt.Errorf("trivy exited %d: %s", exit["trivy"], tail(logs["trivy"]))
 	}
-	if vs, err = ParseTrivy(tl); err != nil {
+	if vs, err = ParseTrivy(logs["trivy"]); err != nil {
 		return vs, sig, err
 	}
+	if !Pinned(image) {
+		if pinned = Pin(image, vs.Digest); pinned == "" {
+			return vs, sig, fmt.Errorf("trivy reported no digest for %s; cannot pin the image", image)
+		}
+		if sign {
+			if logs, exit, err = r.runPod(ctx, pinned, p, im, false, true); err != nil {
+				return vs, sig, err
+			}
+		}
+	}
+	vs.Digest = pinned
 	var details []string
 	for _, s := range signers(p) {
-		ok, subject, detail := ParseCosign(logs(s.container), exit[s.container])
+		ok, subject, detail := ParseCosign(logs[s.container], exit[s.container])
 		if ok {
 			sig.Verified, sig.Signer, sig.Detail = true, s.label, ""
 			if subject != "" {
@@ -324,4 +300,104 @@ func (r *PodRunner) Run(ctx context.Context, image string, p Policy) (VulnSummar
 		sig.Detail = strings.Join(details, "; ")
 	}
 	return vs, sig, nil
+}
+
+// runPod runs one scan pod (Trivy and/or Cosign containers) to completion
+// and returns every container's log and exit code.
+func (r *PodRunner) runPod(ctx context.Context, image string, p Policy, im Images, scan, verify bool) (map[string][]byte, map[string]int, error) {
+	poll := r.Poll
+	if poll == 0 {
+		poll = 3 * time.Second
+	}
+	server := r.TrivyServer
+	if server == "" {
+		server = TrivyServerURL
+	}
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix)
+	name := "booty-imagecheck-" + hex.EncodeToString(suffix)
+	ns := r.ns()
+	manifest, err := podManifest(name, ns, image, server, p, im, scan, verify)
+	if err != nil {
+		return nil, nil, err
+	}
+	var want []string
+	if scan {
+		want = append(want, "trivy")
+	}
+	if verify {
+		for _, s := range signers(p) {
+			want = append(want, s.container)
+		}
+	}
+	base := "/api/v1/namespaces/" + url.PathEscape(ns) + "/pods"
+	if err := r.send(ctx, http.MethodPost, base, manifest); err != nil {
+		return nil, nil, fmt.Errorf("creating scan pod: %w", err)
+	}
+	defer func() {
+		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer dcancel()
+		_ = r.send(dctx, http.MethodDelete, base+"/"+name, nil)
+	}()
+
+	exit := map[string]int{}
+	for {
+		var st podStatus
+		if err := r.get(ctx, base+"/"+name, &st); err != nil {
+			return nil, nil, err
+		}
+		for _, c := range st.Status.ContainerStatuses {
+			if !slices.Contains(want, c.Name) {
+				continue
+			}
+			if t := c.State.Terminated; t != nil {
+				exit[c.Name] = t.ExitCode
+			}
+			if w := c.State.Waiting; w != nil && (strings.Contains(w.Reason, "ImagePull") || w.Reason == "ErrImageNeverPull" || w.Reason == "InvalidImageName") {
+				return nil, nil, fmt.Errorf("scan pod: %s %s: %s", c.Name, w.Reason, w.Message)
+			}
+		}
+		if len(exit) >= len(want) {
+			break
+		}
+		if st.Status.Phase == "Failed" && len(st.Status.ContainerStatuses) == 0 {
+			return nil, nil, fmt.Errorf("scan pod failed: %s %s", st.Status.Reason, st.Status.Message)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, fmt.Errorf("scan pod: %w", ctx.Err())
+		case <-time.After(poll):
+		}
+	}
+	logs := map[string][]byte{}
+	for _, c := range want {
+		var b []byte
+		_ = r.get(ctx, base+"/"+name+"/log?container="+url.QueryEscape(c), &b)
+		logs[c] = b
+	}
+	return logs, exit, nil
+}
+
+// Pinned reports whether image is a digest reference.
+func Pinned(image string) bool { return strings.Contains(image, "@sha256:") }
+
+// Repository is image without its tag or digest.
+func Repository(image string) string {
+	if i := strings.Index(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	if c := strings.LastIndex(image, ":"); c > strings.LastIndex(image, "/") {
+		image = image[:c]
+	}
+	return image
+}
+
+// Pin returns image's repository at the digest of digestRef
+// ("repo@sha256:..."), or "" without a sha256 digest.
+func Pin(image, digestRef string) string {
+	_, d, ok := strings.Cut(digestRef, "@")
+	if !ok || !strings.HasPrefix(d, "sha256:") || len(d) <= len("sha256:") {
+		return ""
+	}
+	return Repository(image) + "@" + d
 }
