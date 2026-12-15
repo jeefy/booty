@@ -12,7 +12,7 @@ RUN npm run build
 ### Stage Two: build the Go binary (web/dist is embedded via //go:embed)
 # Pinned to go1.26.10 to match the toolchain directive in go.mod (earlier
 # 1.26 patch releases carry stdlib vulnerabilities reported by govulncheck).
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build-go
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build-go
 
 ARG TARGETARCH
 ARG BOOTY_VERSION=dev
