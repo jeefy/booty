@@ -798,12 +798,30 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	beforePRGateDiscord := len(receivedHooks["/discord"])
 	hookMu.Unlock()
 
+	// /alerts/notify needs the shared token Booty writes on first start; an
+	// unauthenticated sender must be turned away (pr-gate swallows the 401,
+	// so without the token the Discord assertion below can only pass by luck).
+	unauthNotify, err := http.Post(bp.base+"/alerts/notify", "application/json",
+		strings.NewReader(`{"name":"E2EUnauthenticated","state":"firing"}`))
+	if err != nil {
+		t.Fatalf("POST /alerts/notify without token: %v", err)
+	}
+	_ = unauthNotify.Body.Close()
+	if unauthNotify.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /alerts/notify without token: got HTTP %d, want 401", unauthNotify.StatusCode)
+	}
+	notifyToken, err := os.ReadFile(filepath.Join(dataDir, "auth", "notify.token"))
+	if err != nil {
+		t.Fatalf("reading Booty notify token: %v", err)
+	}
+
 	prGateCmd := exec.Command(bootyBin, "pr-gate",
 		"--gitea-url", giteaSrv.srv.URL,
 		"--gitea-token", "e2e-gitea-token-1",
 		"--repo", "homelab/homelab",
 		"--notify-url", bp.base+"/alerts/notify",
 	)
+	prGateCmd.Env = append(os.Environ(), "BOOTY_NOTIFY_TOKEN="+strings.TrimSpace(string(notifyToken)))
 	if out, err := prGateCmd.CombinedOutput(); err != nil {
 		t.Fatalf("booty pr-gate failed: %v\n%s", err, string(out))
 	}
@@ -817,7 +835,7 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	afterPRGateDiscord := len(receivedHooks["/discord"])
 	hookMu.Unlock()
 	if afterPRGateDiscord <= beforePRGateDiscord {
-		t.Fatalf("expected pr-gate to trigger Discord alert via Booty /alerts/notify for major PR #2")
+		t.Fatalf("expected pr-gate to trigger Discord alert via Booty /alerts/notify for stalled PR #2")
 	}
 
 	// 6. One-way Solo -> Fleet ratchet & enrollment flow.
