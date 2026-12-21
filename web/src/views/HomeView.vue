@@ -506,8 +506,7 @@ onUnmounted(() => {
             :key="entry.name"
             :data-testid="`sync-error-${entry.name}`"
           >
-            <span class="mono">{{ entry.name }}</span
-            >: {{ entry.error }}
+            <span class="mono">{{ entry.name }}</span>: {{ entry.error }}
             <span v-if="entry.at" class="text-body-secondary" :title="formatAbsolute(entry.at)">
               ({{ formatRelative(entry.at) }})</span
             >
@@ -742,8 +741,7 @@ onUnmounted(() => {
                   </div>
                   <div class="small text-secondary mb-2">
                     Split-horizon CoreDNS + AdGuard Home (replicas:
-                    <span class="mono">{{ platform.state.addons.dns.adguardReplicas || 1 }}</span
-                    >)
+                    <span class="mono">{{ platform.state.addons.dns.adguardReplicas || 1 }}</span>)
                   </div>
                   <button
                     data-requires="operator"
@@ -1492,8 +1490,8 @@ onUnmounted(() => {
       <div class="section-title">Flatcar version pin</div>
       <div class="panel p-3 pin-panel fade-in">
         <p v-if="pin.pinned" class="mb-3">
-          Pinned to <strong class="mono">{{ pin.version }}</strong
-          >. Booty stays on this version instead of tracking the latest channel release.
+          Pinned to <strong class="mono">{{ pin.version }}</strong>. Booty stays on this version
+          instead of tracking the latest channel release.
         </p>
         <p v-else class="mb-3 text-secondary">
           No version pinned. Booty tracks the latest release on the configured channel.

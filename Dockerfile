@@ -2,7 +2,7 @@
 # Pinned by digest (docker buildx imagetools inspect node:26-alpine). The tag
 # is kept for readability; bump by resolving the new tag's digest. The major
 # must match web/.nvmrc.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS build-web
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build-web
 WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci
@@ -10,9 +10,12 @@ COPY web/ .
 RUN npm run build
 
 ### Stage Two: build the Go binary (web/dist is embedded via //go:embed)
-# Pinned to go1.26.10 to match the toolchain directive in go.mod (earlier
-# 1.26 patch releases carry stdlib vulnerabilities reported by govulncheck).
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build-go
+# The golang version must equal the `go` directive in go.mod, which CI's
+# actions/setup-go reads, so the shipped binary is built by the toolchain the
+# tests ran on; the CI test job fails if they differ. Bump both together
+# (earlier patch releases carry stdlib vulnerabilities reported by
+# govulncheck).
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build-go
 
 ARG TARGETARCH
 ARG BOOTY_VERSION=dev

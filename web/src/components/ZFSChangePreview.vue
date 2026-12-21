@@ -48,8 +48,7 @@ const canConfirm = computed(
         class="alert alert-danger py-1 small"
         data-test="zfs-block"
       >
-        <strong>{{ f.code }}</strong
-        >: {{ f.message }}
+        <strong>{{ f.code }}</strong>: {{ f.message }}
       </div>
       <div
         v-for="f in warns"
@@ -57,15 +56,12 @@ const canConfirm = computed(
         class="alert alert-warning py-1 small"
         data-test="zfs-warn"
       >
-        <strong>{{ f.code }}</strong
-        >: {{ f.message }}
+        <strong>{{ f.code }}</strong>: {{ f.message }}
       </div>
       <div v-if="preview.gitops" class="alert alert-info small">
-        GitOps-managed by <strong>{{ preview.gitops.instance }}</strong
-        >.
+        GitOps-managed by <strong>{{ preview.gitops.instance }}</strong>.
         <span v-if="preview.gitops.committable"
-          >Booty commits <code>{{ preview.gitops.path }}</code
-          >; Argo CD syncs it.</span
+          >Booty commits <code>{{ preview.gitops.path }}</code>; Argo CD syncs it.</span
         >
         <span v-else>Booty will not change it; commit this patch to its source:</span>
         <pre class="mb-0 mt-1" data-test="zfs-patch">{{ preview.gitops.patch }}</pre>
