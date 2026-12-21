@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Build
+
+- **Builds require Go >= 1.27.5** (was 1.26.10). The container image is
+  built with `golang:1.27.5-alpine` (#107) and the `go` directive in
+  `go.mod` now matches it, so CI tests the toolchain that ships. go1.26.10
+  is affected by net/http vulnerabilities GO-2026-6859, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052.
+
 ## [1.1.0] - 2026-10-29
 
 The headline is soak/cooldown pacing for the autopilot (#80): canaries still

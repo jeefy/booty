@@ -56,12 +56,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        # go-version-file reads the `go` directive in go.mod
-        # (pinned to go1.26.10 to clear stdlib vulns found by govulncheck).
+        # go-version-file reads the `go` directive in go.mod, which must
+        # match the golang image in the Dockerfile (checked below).
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Check the Dockerfile builds with the tested Go
+        # The tests run on the go.mod version; the image is built by the
+        # Dockerfile's golang image. Fail when they drift (e.g. a Dependabot
+        # golang bump that leaves go.mod alone) so the release binary is
+        # always built by the toolchain CI tested.
+        run: |
+          mod=$(go list -m -f '{{.GoVersion}}')
+          img=$(sed -nE 's|^FROM .*/golang:([0-9][0-9.]*)-alpine.*|\1|p' Dockerfile)
+          if [ -z "$img" ] || [ "$mod" != "$img" ]; then
+            echo "::error file=Dockerfile::golang image ${img:-not found} does not match the go.mod go directive ${mod}; bump both together"
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
