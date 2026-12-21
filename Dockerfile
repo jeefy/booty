@@ -2,7 +2,7 @@
 # Pinned by digest (docker buildx imagetools inspect node:26-alpine). The tag
 # is kept for readability; bump by resolving the new tag's digest. The major
 # must match web/.nvmrc.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS build-web
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build-web
 WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci
