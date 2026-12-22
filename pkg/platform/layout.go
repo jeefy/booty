@@ -26,8 +26,8 @@ var (
 	// UsrLocal serves hosts with a writable /usr/local: Ubuntu, Debian,
 	// Fedora, RHEL, and Fedora CoreOS through its /var/usrlocal symlink.
 	UsrLocal = Layout{Name: "usr-local", BinDir: "/usr/local/bin", HealthScript: "/usr/local/lib/booty/node-health.sh"}
-	// VarLib serves image-based hosts whose /usr is read-only, such as
-	// Bluefin Server and Flatcar. Both directories sit inside
+	// VarLib serves image-based hosts whose /usr/local is read-only,
+	// such as Bluefin Server and Flatcar. Both directories sit inside
 	// DefaultDataDir, and config.DeniedDataPathFor keeps them off /data/
 	// and TFTP.
 	VarLib = Layout{Name: "var-lib", BinDir: "/var/lib/booty/bin", HealthScript: "/var/lib/booty/libexec/node-health.sh"}

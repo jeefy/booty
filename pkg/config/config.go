@@ -383,7 +383,7 @@ const AuthDir = "auth"
 // over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
 // temp files and the registry, cluster (CA keys), platform (tokens) and auth
 // (session signing key) trees, plus the bin and libexec trees `bootyctl up`
-// and `join` install into on hosts with a read-only /usr.
+// and `join` install into on hosts with a read-only /usr/local.
 func DeniedDataPath(p string) bool {
 	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
 }

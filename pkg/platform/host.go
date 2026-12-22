@@ -250,7 +250,7 @@ WantedBy=timers.target
 // RenderJoinScript renders a convenience shell script served at
 // GET /fleet/join.sh (active in fleet mode only) so fresh Linux boxes can join
 // with a one-liner. Besides PATH it looks in VarLib's bin directory, where
-// hosts with a read-only /usr keep bootyctl.
+// hosts with a read-only /usr/local keep bootyctl.
 func RenderJoinScript(bootyURL string) string {
 	bootyURL = strings.TrimRight(bootyURL, "/")
 	return fmt.Sprintf(`#!/usr/bin/env bash
@@ -273,7 +273,7 @@ if [[ -z "$TOKEN" ]]; then
   exit 1
 fi
 
-# Hosts with a read-only /usr (Bluefin Server, Flatcar) keep bootyctl here.
+# Hosts with a read-only /usr/local (Bluefin Server, Flatcar) keep bootyctl here.
 PATH="${PATH}:%[2]s"
 
 if ! command -v bootyctl >/dev/null 2>&1; then

@@ -13,7 +13,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Server and Flatcar, `bootyctl up` and `bootyctl join` install k0s and the
   node-health script there, and `bootyctl up` expects the `booty` binary
   there. Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the
-  writable `/var/usrlocal`, keep `/usr/local/bin`.
+  writable `/var/usrlocal`, keep the `/usr/local` paths.
 
 ### Build
 
