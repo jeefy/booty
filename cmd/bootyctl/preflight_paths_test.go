@@ -115,6 +115,7 @@ func TestCheckWritableSymlinks(t *testing.T) {
 		bin+"/", // the same directory after filepath.Clean: reported once
 		dangling,
 		loopBin,
+		linked, // the symlink itself resolves to a directory: no error
 		filepath.Join(linked, "bin"),
 		filepath.Join(linked, "lib", "booty"),
 	)

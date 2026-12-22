@@ -35,7 +35,7 @@ func TestMountReadOnlyStatfsError(t *testing.T) {
 func TestOnReadOnlyFSOnReadOnlyMount(t *testing.T) {
 	mnt := readOnlyMountPoint(t)
 	if mnt == "" {
-		t.Skip("no read-only mount visible in /proc/self/mountinfo; the positive case needs one")
+		t.Skip("no read-only mount visible in /proc/self/mountinfo (or statx lacks STATX_MNT_ID); the positive case needs one")
 	}
 	t.Logf("checking the read-only mount at %s", mnt)
 	if !mountReadOnly(mnt) {
@@ -50,7 +50,8 @@ func TestOnReadOnlyFSOnReadOnlyMount(t *testing.T) {
 // readOnlyMountPoint returns the mount point of a directory mount whose
 // per-mount options include ro, or "" when there is none. It skips mounts
 // another mount hides by checking that statx on the mount point reports
-// the same mount ID.
+// the same mount ID. AT_NO_AUTOMOUNT keeps the scan from triggering an
+// automount.
 func readOnlyMountPoint(t *testing.T) string {
 	t.Helper()
 	data, err := os.ReadFile("/proc/self/mountinfo")
@@ -70,7 +71,7 @@ func readOnlyMountPoint(t *testing.T) string {
 			continue
 		}
 		var st unix.Statx_t
-		if err := unix.Statx(unix.AT_FDCWD, f[4], 0, unix.STATX_TYPE|unix.STATX_MNT_ID, &st); err != nil {
+		if err := unix.Statx(unix.AT_FDCWD, f[4], unix.AT_NO_AUTOMOUNT, unix.STATX_TYPE|unix.STATX_MNT_ID, &st); err != nil {
 			continue
 		}
 		if st.Mask&unix.STATX_MNT_ID == 0 || st.Mnt_id != id || st.Mode&unix.S_IFMT != unix.S_IFDIR {

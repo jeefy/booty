@@ -202,7 +202,7 @@ func TestRenderJoinScriptLooksInVarLibBin(t *testing.T) {
 		}
 	})
 
-	t.Run("names /var/lib/booty/bin when bootyctl is missing", func(t *testing.T) {
+	t.Run("names /var/lib/booty/bin and hints a join.sh re-run when bootyctl is missing", func(t *testing.T) {
 		if _, err := os.Stat("/var/lib/booty/bin/bootyctl"); err == nil {
 			t.Skip("this host has /var/lib/booty/bin/bootyctl")
 		}
