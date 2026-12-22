@@ -126,9 +126,9 @@ var (
 
 // Help text for the binary path flags, naming both layouts' defaults.
 var (
-	k0sBinUsage = fmt.Sprintf("Destination for the k0s binary (default %s, or %s when /usr is read-only)",
+	k0sBinUsage = fmt.Sprintf("Destination for the k0s binary (default %s, or %s when /usr/local is read-only)",
 		platform.UsrLocal.K0sBin(), platform.VarLib.K0sBin())
-	bootyBinUsage = fmt.Sprintf("Path to the booty server binary (default %s, or %s when /usr is read-only)",
+	bootyBinUsage = fmt.Sprintf("Path to the booty server binary (default %s, or %s when /usr/local is read-only)",
 		platform.UsrLocal.BootyBin(), platform.VarLib.BootyBin())
 )
 
