@@ -1,0 +1,87 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/cni"
+	"github.com/jeefy/booty/pkg/platform"
+)
+
+// systemdUnitDir is where up and join write their systemd units.
+const systemdUnitDir = "/etc/systemd/system"
+
+// upDestinations lists the directories `bootyctl up` writes into.
+func upDestinations(k0sBin, dataDir, cniName string) []string {
+	dirs := []string{
+		filepath.Dir(k0sBin),
+		k0s.ConfigDir,
+		k0s.PKIDir,
+		k0s.ManifestsDir,
+		filepath.Dir(platform.DefaultEnvFile),
+		systemdUnitDir,
+		dataDir,
+	}
+	if k0s.Custom(cniName) {
+		dirs = append(dirs, filepath.Dir(cni.ScriptPath))
+	}
+	return dirs
+}
+
+// joinDestinations lists the directories `bootyctl join` writes into.
+func joinDestinations(k0sBin string, l platform.Layout) []string {
+	return []string{
+		filepath.Dir(k0sBin),
+		k0s.ConfigDir,
+		systemdUnitDir,
+		filepath.Dir(l.HealthScript),
+	}
+}
+
+// checkWritable returns one error per directory that root could not create
+// files in. The directory's nearest existing ancestor must be a directory
+// that access(2) reports writable. It changes nothing on the host, so it
+// is safe to run before join spends its enrollment token. Directories are
+// compared after filepath.Clean and reported once, in input order.
+func checkWritable(dirs ...string) []string {
+	var errs []string
+	seen := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		dir := filepath.Clean(d)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		anc := platform.NearestExisting(dir)
+		if fi, err := os.Stat(anc); err == nil && !fi.IsDir() {
+			errs = append(errs, fmt.Sprintf("cannot create %s: %s is not a directory", dir, anc))
+			continue
+		}
+		if err := probeWritableDir(anc); err != nil {
+			errs = append(errs, fmt.Sprintf("cannot write %s: %s: %v", dir, anc, err))
+		}
+	}
+	return errs
+}
+
+// execLabelErrors returns one error per binary whose cleaned path is under
+// /var/lib while the SELinux enforce file at enforcePath reads 1. SELinux
+// labels /var/lib var_lib_t, and systemd cannot execute such a file. A
+// missing or unreadable enforce file means SELinux is not enforcing.
+func execLabelErrors(enforcePath string, bins ...string) []string {
+	data, err := os.ReadFile(enforcePath)
+	if err != nil || strings.TrimSpace(string(data)) != "1" {
+		return nil
+	}
+	var errs []string
+	for _, b := range bins {
+		p := filepath.Clean(b)
+		if strings.HasPrefix(p, "/var/lib/") {
+			errs = append(errs, fmt.Sprintf("%s is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass --k0s-bin/--booty-bin with a bin_t path such as /usr/local/bin.", p))
+		}
+	}
+	return errs
+}
