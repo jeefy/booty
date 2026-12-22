@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,6 +53,60 @@ func TestDetectLayout(t *testing.T) {
 			}
 			if tc.readOnly == nil && !slices.Equal(asked, []string{"/usr/local/bin", "/usr/local/lib/booty"}) {
 				t.Errorf("detectLayout probed %q, want both /usr/local/bin and /usr/local/lib/booty", asked)
+			}
+		})
+	}
+}
+
+// stubReadOnlyMount swaps readOnlyMount, until t ends, for a stub that
+// answers ro for every path. It returns the paths the stub was asked about.
+func stubReadOnlyMount(t *testing.T, ro bool) *[]string {
+	t.Helper()
+	orig := readOnlyMount
+	t.Cleanup(func() { readOnlyMount = orig })
+	var asked []string
+	readOnlyMount = func(path string) bool {
+		asked = append(asked, path)
+		return ro
+	}
+	return &asked
+}
+
+func TestOnReadOnlyFSChecksNearestExisting(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing", "child")
+	for _, ro := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ro=%t", ro), func(t *testing.T) {
+			asked := stubReadOnlyMount(t, ro)
+			if got := OnReadOnlyFS(missing); got != ro {
+				t.Errorf("OnReadOnlyFS(%s) = %t, want the mount check's %t", missing, got, ro)
+			}
+			if !slices.Equal(*asked, []string{dir}) {
+				t.Errorf("OnReadOnlyFS(%s) checked mounts of %q, want only its nearest existing ancestor %s", missing, *asked, dir)
+			}
+		})
+	}
+}
+
+func TestDetectLayoutChecksMounts(t *testing.T) {
+	for _, tc := range []struct {
+		ro   bool
+		want Layout
+	}{
+		{true, VarLib},
+		{false, UsrLocal},
+	} {
+		t.Run(fmt.Sprintf("ro=%t", tc.ro), func(t *testing.T) {
+			asked := stubReadOnlyMount(t, tc.ro)
+			if got := DetectLayout(); got != tc.want {
+				t.Errorf("DetectLayout() = %+v, want %+v", got, tc.want)
+			}
+			if len(*asked) == 0 {
+				t.Error("DetectLayout() never checked a mount")
+			}
+			want := []string{NearestExisting(UsrLocal.BinDir), NearestExisting(filepath.Dir(UsrLocal.HealthScript))}
+			if !tc.ro && !slices.Equal(*asked, want) {
+				t.Errorf("DetectLayout() checked mounts of %q, want %q", *asked, want)
 			}
 		})
 	}

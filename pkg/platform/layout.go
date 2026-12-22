@@ -45,10 +45,13 @@ func detectLayout(readOnly func(dir string) bool) Layout {
 	return UsrLocal
 }
 
+// readOnlyMount is the mount check OnReadOnlyFS uses. Tests swap it.
+var readOnlyMount = mountReadOnly
+
 // OnReadOnlyFS reports whether dir, or else its nearest existing ancestor,
 // is on a filesystem mounted read-only. It reports false when the mount
 // cannot be inspected.
-func OnReadOnlyFS(dir string) bool { return mountReadOnly(NearestExisting(dir)) }
+func OnReadOnlyFS(dir string) bool { return readOnlyMount(NearestExisting(dir)) }
 
 // NearestExisting returns dir when it exists, else its closest ancestor
 // that does. os.Stat follows symlinks, so a symlinked component counts as
