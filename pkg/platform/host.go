@@ -9,17 +9,15 @@ import (
 	"github.com/jeefy/booty/pkg/config"
 )
 
-// Paths used on OS-agnostic Linux hosts bootstrapped with `bootyctl up` / `bootyctl join`.
+// Paths used on OS-agnostic Linux hosts bootstrapped with `bootyctl up` /
+// `bootyctl join`. Binary and node-health script paths depend on the host;
+// see Layout.
 const (
-	DefaultK0sBin      = "/usr/local/bin/k0s"
-	DefaultBootyBin    = "/usr/local/bin/booty"
-	DefaultBootyctlBin = "/usr/local/bin/bootyctl"
-	DefaultDataDir     = "/var/lib/booty"
-	DefaultEnvFile     = "/etc/booty/booty.env"
-	BootyServiceUnit   = "booty.service"
-	NodeHealthUnit     = "booty-node-health.service"
-	NodeHealthTimer    = "booty-node-health.timer"
-	NodeHealthScript   = "/usr/local/lib/booty/node-health.sh"
+	DefaultDataDir   = "/var/lib/booty"
+	DefaultEnvFile   = "/etc/booty/booty.env"
+	BootyServiceUnit = "booty.service"
+	NodeHealthUnit   = "booty-node-health.service"
+	NodeHealthTimer  = "booty-node-health.timer"
 
 	// LocalPathProvisionerVersion is pinned for deterministic day-0 storage.
 	LocalPathProvisionerVersion = "v0.0.35"
@@ -34,7 +32,7 @@ const (
 // fleet requires zero cluster rebuild.
 func SoloControllerUnit(k0sBin string) string {
 	if k0sBin == "" {
-		k0sBin = DefaultK0sBin
+		k0sBin = UsrLocal.K0sBin()
 	}
 	return fmt.Sprintf(`[Unit]
 Description=k0s Kubernetes Controller (Booty Homelab)
@@ -63,7 +61,7 @@ WantedBy=multi-user.target
 // joined via `bootyctl join`.
 func WorkerUnit(k0sBin string) string {
 	if k0sBin == "" {
-		k0sBin = DefaultK0sBin
+		k0sBin = UsrLocal.K0sBin()
 	}
 	return fmt.Sprintf(`[Unit]
 Description=k0s Kubernetes Worker (Booty Fleet)
@@ -143,7 +141,7 @@ func RenderBootyEnv(cfg BootyServiceConfig) string {
 // RenderBootyService renders /etc/systemd/system/booty.service.
 func RenderBootyService(bootyBin, envFile string) string {
 	if bootyBin == "" {
-		bootyBin = DefaultBootyBin
+		bootyBin = UsrLocal.BootyBin()
 	}
 	if envFile == "" {
 		envFile = DefaultEnvFile
@@ -212,7 +210,7 @@ curl -fsS --max-time 10 -X POST \
 // periodic host health reporting on OS-agnostic Linux workers.
 func RenderNodeHealthUnits(scriptPath string) (service, timer string) {
 	if scriptPath == "" {
-		scriptPath = NodeHealthScript
+		scriptPath = UsrLocal.HealthScript
 	}
 	service = fmt.Sprintf(`[Unit]
 Description=Report host health to Booty
@@ -239,13 +237,14 @@ WantedBy=timers.target
 
 // RenderJoinScript renders a convenience shell script served at
 // GET /fleet/join.sh (active in fleet mode only) so fresh Linux boxes can join
-// with a one-liner.
+// with a one-liner. Besides PATH it looks in VarLib's bin directory, where
+// hosts with a read-only /usr keep bootyctl.
 func RenderJoinScript(bootyURL string) string {
 	bootyURL = strings.TrimRight(bootyURL, "/")
 	return fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 
-BOOTY_URL=%s
+BOOTY_URL=%[1]s
 TOKEN=""
 HOSTNAME_ARG=""
 
@@ -262,8 +261,11 @@ if [[ -z "$TOKEN" ]]; then
   exit 1
 fi
 
+# Hosts with a read-only /usr (Bluefin Server, Flatcar) keep bootyctl here.
+PATH="${PATH}:%[2]s"
+
 if ! command -v bootyctl >/dev/null 2>&1; then
-  echo "bootyctl not found in PATH; install bootyctl first and re-run:" >&2
+  echo "bootyctl not found in PATH or %[2]s; install bootyctl first and re-run:" >&2
   echo "  sudo bootyctl join ${BOOTY_URL} --token ${TOKEN}" >&2
   exit 1
 fi
@@ -273,7 +275,7 @@ if [[ -n "$HOSTNAME_ARG" ]]; then
   args+=(--hostname "${HOSTNAME_ARG}")
 fi
 exec bootyctl "${args[@]}"
-`, shellSingleQuote(bootyURL))
+`, shellSingleQuote(bootyURL), VarLib.BinDir)
 }
 
 // LocalPathManifest returns the pinned rancher/local-path-provisioner manifest
