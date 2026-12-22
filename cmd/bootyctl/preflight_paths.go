@@ -43,9 +43,12 @@ func joinDestinations(k0sBin string, l platform.Layout) []string {
 
 // checkWritable returns one error per directory that root could not create
 // files in. The directory's nearest existing ancestor must be a directory
-// that access(2) reports writable. It changes nothing on the host, so it
-// is safe to run before join spends its enrollment token. Directories are
-// compared after filepath.Clean and reported once, in input order.
+// that access(2) reports writable, and the entry just below that ancestor
+// must not be a symlink that fails to resolve (dangling or looping), since
+// os.MkdirAll cannot create through one. It changes nothing on the host,
+// so it is safe to run before join spends its enrollment token.
+// Directories are compared after filepath.Clean and reported once, in
+// input order.
 func checkWritable(dirs ...string) []string {
 	var errs []string
 	seen := make(map[string]bool, len(dirs))
@@ -60,11 +63,35 @@ func checkWritable(dirs ...string) []string {
 			errs = append(errs, fmt.Sprintf("cannot create %s: %s is not a directory", dir, anc))
 			continue
 		}
+		if link := unresolvedSymlink(anc, dir); link != "" {
+			errs = append(errs, fmt.Sprintf("cannot create %s: %s is a symlink that does not resolve to a directory", dir, link))
+			continue
+		}
 		if err := probeWritableDir(anc); err != nil {
 			errs = append(errs, fmt.Sprintf("cannot write %s: %s: %v", dir, anc, err))
 		}
 	}
 	return errs
+}
+
+// unresolvedSymlink returns the path of the entry just below anc on the way
+// to dir when that entry is a symlink, or "" otherwise. anc is dir's
+// nearest existing ancestor, so os.Stat already failed on the entry; a
+// symlink there is dangling or loops.
+func unresolvedSymlink(anc, dir string) string {
+	if anc == dir {
+		return ""
+	}
+	rel, err := filepath.Rel(anc, dir)
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	entry := filepath.Join(anc, first)
+	if fi, err := os.Lstat(entry); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return entry
+	}
+	return ""
 }
 
 // execLabelErrors returns one error per binary whose cleaned path is under

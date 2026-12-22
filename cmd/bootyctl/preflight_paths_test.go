@@ -83,3 +83,57 @@ func TestExecLabelErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckWritableSymlinks(t *testing.T) {
+	root := t.TempDir()
+	symlink := func(target, link string) {
+		t.Helper()
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// /var/lib/booty pointing at storage that is not mounted.
+	dangling := filepath.Join(root, "dangling")
+	symlink(filepath.Join(root, "unmounted", "booty"), dangling)
+	loop := filepath.Join(root, "loop")
+	symlink("loop", loop)
+	// Fedora CoreOS's /usr/local -> ../var/usrlocal.
+	if err := os.Mkdir(filepath.Join(root, "usrlocal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(root, "linked")
+	symlink("usrlocal", linked)
+
+	msg := func(dir, link string) string {
+		return "cannot create " + dir + ": " + link + " is a symlink that does not resolve to a directory"
+	}
+	bin, libexec := filepath.Join(dangling, "bin"), filepath.Join(dangling, "libexec")
+	loopBin := filepath.Join(loop, "bin")
+	got := checkWritable(
+		bin,
+		libexec,
+		bin+"/", // the same directory after filepath.Clean: reported once
+		dangling,
+		loopBin,
+		filepath.Join(linked, "bin"),
+		filepath.Join(linked, "lib", "booty"),
+	)
+	want := []string{
+		msg(bin, dangling),
+		msg(libexec, dangling),
+		msg(dangling, dangling),
+		msg(loopBin, loop),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("checkWritable =\n%q\nwant\n%q", got, want)
+	}
+	for _, p := range []string{
+		filepath.Join(root, "unmounted"),
+		filepath.Join(root, "usrlocal", "bin"),
+		filepath.Join(root, "usrlocal", "lib"),
+	} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("checkWritable created %s (stat err %v)", p, err)
+		}
+	}
+}
