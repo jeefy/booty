@@ -29,6 +29,11 @@ func TestCheckWritable(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("checkWritable =\n%q\nwant\n%q", got, want)
 	}
+	// root is writable, so this is where a create-and-check probe would
+	// succeed and leave something behind.
+	if _, err := os.Stat(filepath.Join(root, "missing")); !os.IsNotExist(err) {
+		t.Errorf("checkWritable created %s (stat err %v)", filepath.Join(root, "missing"), err)
+	}
 	if got := checkWritable(); len(got) != 0 {
 		t.Errorf("checkWritable() = %q, want none", got)
 	}
