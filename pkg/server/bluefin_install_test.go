@@ -1,0 +1,130 @@
+package server
+
+import (
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	v3_6 "github.com/coreos/ignition/v2/config/v3_6"
+	ign36 "github.com/coreos/ignition/v2/config/v3_6/types"
+	"github.com/jeefy/booty/pkg/config"
+	"github.com/spf13/viper"
+)
+
+// installedNode decodes the Ignition config the live system keeps for
+// systemd-sysinstall to store as the installed disk's ignition.config
+// credential: its inline files by path and its units by name.
+func installedNode(t *testing.T, files map[string]bluefinNodeFile) (ign36.Config, map[string]string, map[string]ign36.Unit) {
+	t.Helper()
+	f, ok := files["/etc/booty/installed.ign"]
+	if !ok {
+		t.Fatalf("the live config carries no /etc/booty/installed.ign: %v", files)
+	}
+	if f.mode != 0o600 || !f.overwrite || f.remote {
+		t.Fatalf("/etc/booty/installed.ign is an inline 0600 file: %+v", f)
+	}
+	cfg, rpt, err := v3_6.Parse([]byte(f.contents))
+	if err != nil || rpt.IsFatal() {
+		t.Fatalf("Ignition 3.6 rejects the installed config: %v %s\n%s", err, rpt.String(), f.contents)
+	}
+	inline := map[string]string{}
+	for _, file := range cfg.Storage.Files {
+		if file.Contents.Source == nil {
+			t.Fatalf("%s has no contents", file.Path)
+		}
+		inline[file.Path] = decodeDataURL(t, *file.Contents.Source)
+	}
+	units := map[string]ign36.Unit{}
+	for _, u := range cfg.Systemd.Units {
+		units[u.Name] = u
+	}
+	return cfg, inline, units
+}
+
+func TestBluefinInstallCarriesNodeConfig(t *testing.T) {
+	srv, dir := newTestServer(t)
+	installBluefinFixture(t, dir)
+	viper.Set(config.SSHAuthorizedKeys, []string{"ssh-ed25519 AAAA... dogfood"})
+	register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda","extensions":["zfs","k0s"]}`)
+
+	live, files, units := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+	inst := units[bluefinInstallUnit]
+	if inst.Contents == nil {
+		t.Fatalf("install unit: %+v", inst)
+	}
+	if !strings.Contains(*inst.Contents, " --load-credential=ignition.config:/etc/booty/installed.ign /dev/vda\n") {
+		t.Fatalf("systemd-sysinstall stores the installed config as the ignition.config credential:\n%s", *inst.Contents)
+	}
+
+	cfg, inline, iunits := installedNode(t, files)
+	sudoers := files[bluefinSudoersFile]
+	if inline["/etc/hostname"] != "srv1\n" || sudoers.contents == "" || inline[bluefinSudoersFile] != sudoers.contents || len(inline) != 2 {
+		t.Fatalf("the installed disk keeps the hostname and core's sudoers drop-in as the live system has it, and gets no other file: %v", inline)
+	}
+	for _, f := range cfg.Storage.Files {
+		if f.Path == bluefinSudoersFile && (f.Mode == nil || *f.Mode != sudoers.mode) {
+			t.Fatalf("%s keeps the live mode %#o: %+v", f.Path, sudoers.mode, f)
+		}
+	}
+	if len(cfg.Passwd.Users) != 2 {
+		t.Fatalf("exactly two users, root and core: %+v", cfg.Passwd.Users)
+	}
+	root := cfg.Passwd.Users[0]
+	if root.Name != "root" || len(root.SSHAuthorizedKeys) != 1 || root.SSHAuthorizedKeys[0] != "ssh-ed25519 AAAA... dogfood" {
+		t.Fatalf("root keys: %+v", root)
+	}
+	if root.PasswordHash == nil || *root.PasswordHash != "*" {
+		t.Fatalf("root carries passwordHash \"*\": the image ships it locked, which a PAM-less sshd refuses even for keys: %+v", root)
+	}
+	var liveCore ign36.PasswdUser
+	for _, u := range live.Passwd.Users {
+		if u.Name == "core" {
+			liveCore = u
+		}
+	}
+	if len(liveCore.SSHAuthorizedKeys) != 1 || !reflect.DeepEqual(cfg.Passwd.Users[1], liveCore) {
+		t.Fatalf("the installed disk keeps core exactly as the live system has it (groups, shell, keys), because the SSH actuator logs in as core: %+v, live %+v", cfg.Passwd.Users[1], liveCore)
+	}
+	if u, ok := iunits["sshd.service"]; !ok || u.Enabled == nil || !*u.Enabled || u.Contents != nil {
+		t.Fatalf("the installed disk enables the image's sshd.service: %v", iunits)
+	}
+
+	zfs := "zfs_" + bluefinTestVersion + ".raw"
+	u, ok := iunits["booty-sysext-zfs.service"]
+	if !ok || u.Enabled == nil || !*u.Enabled || u.Contents == nil {
+		t.Fatalf("zfs sysext unit: %+v", u)
+	}
+	source := "http://192.168.1.10:8080/data/bluefin/" + bluefinTestVersion + "/" + zfs
+	for _, want := range []string{
+		"Wants=network-online.target\n",
+		"After=network-online.target\n",
+		"ConditionPathExists=!/var/lib/extensions/" + zfs + "\n",
+		"Type=oneshot\n",
+		"ExecStart=/usr/bin/curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /var/lib/extensions/." + zfs + ".booty " + source + "\n",
+		"ExecStart=/bin/bash -c 'echo \"" + sha256Hex("ZFS-"+bluefinTestVersion) + "  /var/lib/extensions/." + zfs + ".booty\" | /usr/bin/sha256sum -c -'\n",
+		"ExecStart=/usr/bin/mv -f /var/lib/extensions/." + zfs + ".booty /var/lib/extensions/" + zfs + "\n",
+		"ExecStart=/usr/bin/systemd-sysext refresh\n",
+		"WantedBy=multi-user.target\n",
+	} {
+		if !strings.Contains(*u.Contents, want) {
+			t.Errorf("zfs sysext unit missing %q:\n%s", want, *u.Contents)
+		}
+	}
+	if r := do(t, http.MethodGet, strings.Replace(source, "http://192.168.1.10:8080", srv.URL, 1), ""); r.status != 200 || sha256Hex(r.body) != sha256Hex("ZFS-"+bluefinTestVersion) {
+		t.Fatalf("the source serves the bytes the unit checks: %+v", r)
+	}
+	if len(iunits) != 2 {
+		t.Fatalf("sshd and the zfs unit only: k0s and Booty's own units stay on the live system: %v", iunits)
+	}
+
+	viper.Set(config.Builtin, "none")
+	register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
+	_, files, units = bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+	if _, ok := files["/etc/booty/installed.ign"]; ok {
+		t.Fatalf("nothing to carry, no installed config: %v", files)
+	}
+	if inst := units[bluefinInstallUnit]; inst.Contents == nil || strings.Contains(*inst.Contents, "--load-credential") {
+		t.Fatalf("nothing to carry, no credential: %+v", inst)
+	}
+}

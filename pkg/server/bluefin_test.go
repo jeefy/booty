@@ -613,7 +613,7 @@ func TestBluefinNodeIgnitionInstall(t *testing.T) {
 		"After=network-online.target run-bluefin-boot.mount\n",
 		"Requires=run-bluefin-boot.mount\n",
 		"Type=oneshot\n",
-		"ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes --definitions=/run/bluefin/boot/bluefin/repart.d --kernel=/run/bluefin/boot/EFI/Linux/bluefin-server-" + bluefinTestVersion + ".efi /dev/nvme0n1\n",
+		"ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes --definitions=/run/bluefin/boot/bluefin/repart.d --kernel=/run/bluefin/boot/EFI/Linux/bluefin-server-" + bluefinTestVersion + ".efi --load-credential=ignition.config:/etc/booty/installed.ign /dev/nvme0n1\n",
 		"WantedBy=multi-user.target\n",
 	} {
 		if !strings.Contains(*u.Contents, want) {

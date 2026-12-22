@@ -52,6 +52,14 @@ const (
 	bluefinUpdateCheckScript  = "/etc/booty/update-check"
 	bluefinHealthReportScript = "/etc/booty/health-report"
 
+	// bluefinInstalledConfig holds, on the live system, the Ignition config
+	// of the installed disk: booty-install.service hands it to
+	// systemd-sysinstall as the ignition.config system credential.
+	bluefinInstalledConfig = "/etc/booty/installed.ign"
+	// bluefinInstalledExtensionsDir keeps an installed node's sysexts on its
+	// persistent /var, where systemd-sysupdate's transfers put them too.
+	bluefinInstalledExtensionsDir = "/var/lib/extensions"
+
 	// bluefinSSHUser is the login the sshkeys builtin provisions on a
 	// Bluefin node, the same name Flatcar and CoreOS use, so the SSH
 	// actuator and operators treat every OS alike. The image ships root
@@ -303,8 +311,8 @@ func (s *Server) recordBluefinNetboot(r *http.Request, mac string, host *hardwar
 // so doInstall is cleared and the host marked installed; an earlier one
 // means the install failed and it is served again. It returns the host as
 // it should be answered. 'booted' behaves the same for Bluefin: the
-// installed disk runs no Booty Ignition, so it never POSTs /booted, and
-// waiting for it would reinstall on every boot.
+// installed disk runs no booty-booted.service, so it never POSTs /booted,
+// and waiting for it would reinstall on every boot.
 func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardware.Host {
 	if !host.DoInstall || viper.GetString(config.DoInstallClearOn) == config.ClearOnIgnition {
 		return host
@@ -441,8 +449,10 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 	if features[ign.FeatureHostname] && host.Hostname != "" {
 		cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile("/etc/hostname", host.Hostname+"\n", 0o644))
 	}
+	var keys []string
 	if features[ign.FeatureSSHKeys] {
-		keys, err := ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), viper.GetStringSlice(config.SSHAuthorizedKeys))
+		var err error
+		keys, err = ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), viper.GetStringSlice(config.SSHAuthorizedKeys))
 		if err != nil {
 			slog.Warn("Could not read SSH authorized keys file", "file", viper.GetString(config.SSHAuthorizedKeysFl), "error", err)
 		}
@@ -461,7 +471,8 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 	if mint {
 		release, haveRelease = bluefinBootedRelease(host)
 	}
-	if exts := s.bluefinExtensions(host); len(exts) > 0 {
+	exts := s.bluefinExtensions(host)
+	if len(exts) > 0 {
 		if !haveRelease {
 			slog.Warn("No Bluefin release cached; serving the node config without its extensions", "mac", mac, "extensions", exts)
 		} else {
@@ -487,7 +498,16 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 		case !haveRelease:
 			slog.Warn("doInstall set but no Bluefin release cached", "mac", mac)
 		default:
-			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(bluefinInstallUnit, bluefinInstallUnitContents(release.Version, host.InstallDisk)))
+			installed := bluefinInstalledNode(mac, host, release, exts, features[ign.FeatureHostname], keys)
+			carry := !bluefinNodeEmpty(installed)
+			if carry {
+				body, err := json.Marshal(installed)
+				if err != nil {
+					return cfg, err
+				}
+				cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile(bluefinInstalledConfig, string(body), 0o600))
+			}
+			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(bluefinInstallUnit, bluefinInstallUnitContents(release.Version, host.InstallDisk, carry)))
 		}
 	}
 
@@ -626,17 +646,95 @@ func addBluefinExtensions(cfg *ign36.Config, mac string, release versions.Bluefi
 			slog.Warn("Bluefin release has no such sysext; skipping it", "mac", mac, "extension", name, "version", release.Version)
 			continue
 		}
-		source := "http://" + config.ServerHostPort() + "/data/" + path.Join(config.BluefinDir, release.Version, sysext.File)
-		switch name {
-		case hardware.ExtensionK0s:
+		source := bluefinSysextURL(release.Version, sysext)
+		if name == hardware.ExtensionK0s {
 			cfg.Storage.Files = append(cfg.Storage.Files, bluefinRemoteFile(bluefinK0sSysext, source, sysext.Sha256))
 			cfg.Systemd.Units = append(cfg.Systemd.Units, ign36.Unit{Name: bluefinK0sFirstBoot, Enabled: boolPtr(true)})
-		case hardware.ExtensionNvidiaContainerToolkit:
-			cfg.Storage.Files = append(cfg.Storage.Files, bluefinRemoteFile(filepath.Join(bluefinExtensionsDir, name+".raw"), source, sysext.Sha256))
-		default:
-			cfg.Storage.Files = append(cfg.Storage.Files, bluefinRemoteFile(filepath.Join(bluefinExtensionsDir, sysext.File), source, sysext.Sha256))
+			continue
+		}
+		cfg.Storage.Files = append(cfg.Storage.Files, bluefinRemoteFile(filepath.Join(bluefinExtensionsDir, bluefinSysextFile(name, sysext)), source, sysext.Sha256))
+	}
+}
+
+// bluefinSysextURL is where Booty serves a sysext of a cached release.
+func bluefinSysextURL(version string, sysext versions.BluefinSysext) string {
+	return "http://" + config.ServerHostPort() + "/data/" + path.Join(config.BluefinDir, version, sysext.File)
+}
+
+// bluefinSysextFile is the name a sysext is merged under: its versioned
+// release file name, except nvidia-container-toolkit, which keeps its
+// stable name.
+func bluefinSysextFile(name string, sysext versions.BluefinSysext) string {
+	if name == hardware.ExtensionNvidiaContainerToolkit {
+		return name + ".raw"
+	}
+	return sysext.File
+}
+
+// bluefinInstalledNode is the Ignition config the installed disk applies.
+// systemd-sysinstall stores it next to the installed UKI as the
+// ignition.config system credential (sealed to the TPM when there is one,
+// else with the null key); the disk initrd's bluefin-ignition-credentials
+// imports it and Ignition applies it on every boot. It carries what the
+// node must keep: the hostname, root's SSH keys with sshd enabled (the
+// image ships root locked, so root gets passwordHash "*", like core on the
+// live system), core exactly as the live system has it, because the SSH
+// actuator logs in as core (pkg/autopilot/actuator/ssh.go), and per
+// extension a unit that fetches the sysext from Booty once, checked by
+// sha256. Booty's own units and k0s stay on the live system.
+func bluefinInstalledNode(mac string, host *hardware.Host, release versions.BluefinManifest, exts []string, hostname bool, keys []string) ign36.Config {
+	var cfg ign36.Config
+	cfg.Ignition.Version = ign36.MaxVersion.String()
+	if hostname && host.Hostname != "" {
+		cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile("/etc/hostname", host.Hostname+"\n", 0o644))
+	}
+	if len(keys) > 0 {
+		root := ign36.PasswdUser{Name: "root", PasswordHash: strPtr(bluefinNoPassword)}
+		for _, k := range keys {
+			root.SSHAuthorizedKeys = append(root.SSHAuthorizedKeys, ign36.SSHAuthorizedKey(k))
+		}
+		cfg.Passwd.Users = append(cfg.Passwd.Users, root)
+		addBluefinCoreUser(&cfg, keys)
+		cfg.Systemd.Units = append(cfg.Systemd.Units, ign36.Unit{Name: "sshd.service", Enabled: boolPtr(true)})
+	}
+	for _, name := range exts {
+		sysext, ok := release.Sysexts[name]
+		switch {
+		case name == hardware.ExtensionK0s:
+			slog.Warn("The installed disk does not carry the k0s sysext; it runs on the netbooted node only", "mac", mac)
+		case ok:
+			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit("booty-sysext-"+name+".service", bluefinSysextUnitContents(name, release.Version, sysext)))
 		}
 	}
+	return cfg
+}
+
+// bluefinSysextUnitContents fetches a sysext from Booty onto an installed
+// node, checks its sha256 before putting it in place, and merges it. It
+// runs until the sysext is there, retrying on failure.
+func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext) string {
+	file := bluefinSysextFile(name, sysext)
+	target := path.Join(bluefinInstalledExtensionsDir, file)
+	partial := path.Join(bluefinInstalledExtensionsDir, "."+file+".booty")
+	return `[Unit]
+Description=Booty: fetch the ` + name + ` sysext
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!` + target + `
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=30s
+ExecStart=/usr/bin/mkdir -p ` + bluefinInstalledExtensionsDir + `
+ExecStart=/usr/bin/curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o ` + partial + ` ` + bluefinSysextURL(version, sysext) + `
+ExecStart=/bin/bash -c 'echo "` + sysext.Sha256 + `  ` + partial + `" | /usr/bin/sha256sum -c -'
+ExecStart=/usr/bin/mv -f ` + partial + ` ` + target + `
+ExecStart=/usr/bin/systemd-sysext refresh
+
+[Install]
+WantedBy=multi-user.target
+`
 }
 
 func addK0sNode(cfg *ign36.Config, node *k0s.Node) {
@@ -657,9 +755,14 @@ func addK0sNode(cfg *ign36.Config, node *k0s.Node) {
 
 // bluefinInstallUnitContents installs the running DDI to disk with
 // systemd-sysinstall and reboots into it; the disk UKI comes from the ESP
-// of the DDI the node booted.
-func bluefinInstallUnitContents(version, disk string) string {
+// of the DDI the node booted. carry stores bluefinInstalledConfig with it
+// as the ignition.config credential.
+func bluefinInstallUnitContents(version, disk string, carry bool) string {
 	kernel := fmt.Sprintf("%s/EFI/Linux/bluefin-server-%s.efi", bluefinESP, version)
+	credential := ""
+	if carry {
+		credential = " --load-credential=ignition.config:" + bluefinInstalledConfig
+	}
 	return `[Unit]
 Description=Booty: install Bluefin Server ` + version + ` to ` + disk + `
 Wants=network-online.target
@@ -668,7 +771,7 @@ Requires=` + bluefinESPMount + `
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes --definitions=` + bluefinESP + `/bluefin/repart.d --kernel=` + kernel + ` ` + disk + `
+ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes --definitions=` + bluefinESP + `/bluefin/repart.d --kernel=` + kernel + credential + ` ` + disk + `
 
 [Install]
 WantedBy=multi-user.target

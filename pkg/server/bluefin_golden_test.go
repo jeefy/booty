@@ -47,7 +47,10 @@ func addKubeadmSysextToFixture(t *testing.T, dir string) {
 // were dumped from c9f5fef, before Bluefin kubeadm workers existed, and
 // refreshed for autopilot P1, which adds booty-booted.service,
 // booty-update.service/.timer and booty-health.service with their
-// /etc/booty scripts to every node config.
+// /etc/booty scripts to every node config, and when installs started
+// carrying the node's config to disk, which gives the installing host
+// /etc/booty/installed.ign and the ignition.config credential on its
+// systemd-sysinstall command line.
 func TestBluefinNodeWithoutKubeadmJoinIsByteIdentical(t *testing.T) {
 	srv, dir := newTestServer(t)
 	installBluefinFixture(t, dir)
