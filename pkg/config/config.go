@@ -382,7 +382,8 @@ const AuthDir = "auth"
 // DeniedDataPath reports whether a DataDir-relative path must never be served
 // over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
 // temp files and the registry, cluster (CA keys), platform (tokens) and auth
-// (session signing key) trees.
+// (session signing key) trees, plus the bin and libexec trees `bootyctl up`
+// and `join` install into on hosts with a read-only /usr.
 func DeniedDataPath(p string) bool {
 	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
 }
@@ -401,7 +402,9 @@ func DeniedDataPathFor(p, hardwareMap string) bool {
 	case strings.HasSuffix(rel, ".tmp"):
 		return true
 	}
-	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir} {
+	// bin and libexec hold the binaries and node-health script of
+	// pkg/platform's VarLib install layout under the default data dir.
+	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec"} {
 		if rel == dir || strings.HasPrefix(rel, dir+"/") {
 			return true
 		}
