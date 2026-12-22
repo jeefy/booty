@@ -717,9 +717,10 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 // image skips bluefin-sysext-activate.service, which starts the units a
 // sysext ships (zfs.target and its module load). After the merge the unit
 // therefore reloads and starts it again, the sequence of Bluefin's own
-// bluefin-sysext-fetch. RemainAfterExit keeps activate's re-request of
-// multi-user.target from running the unit a second time, and it is ordered
-// after the module loaders because a refresh briefly unmerges /usr.
+// bluefin-sysext-fetch. Like the image's own boot oneshots it stays active
+// once done (RemainAfterExit), so activate's re-request of multi-user.target
+// finds it active instead of starting it again. It is ordered after the
+// module loaders because a refresh briefly unmerges /usr.
 func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext) string {
 	file := bluefinSysextFile(name, sysext)
 	target := path.Join(bluefinInstalledExtensionsDir, file)
