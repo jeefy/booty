@@ -697,13 +697,16 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 		addBluefinCoreUser(&cfg, keys)
 		cfg.Systemd.Units = append(cfg.Systemd.Units, ign36.Unit{Name: "sshd.service", Enabled: boolPtr(true)})
 	}
+	var fetchers []string
 	for _, name := range exts {
 		sysext, ok := release.Sysexts[name]
 		switch {
 		case name == hardware.ExtensionK0s:
 			slog.Warn("The installed disk does not carry the k0s sysext; it runs on the netbooted node only", "mac", mac)
 		case ok:
-			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit("booty-sysext-"+name+".service", bluefinSysextUnitContents(name, release.Version, sysext)))
+			unit := "booty-sysext-" + name + ".service"
+			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(unit, bluefinSysextUnitContents(name, release.Version, sysext, fetchers)))
+			fetchers = append(fetchers, unit)
 		}
 	}
 	return cfg
@@ -721,16 +724,38 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 // once done (RemainAfterExit), so activate's re-request of multi-user.target
 // finds it active instead of starting it again. It is ordered after the
 // module loaders because a refresh briefly unmerges /usr.
-func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext) string {
+//
+// earlier names the fetch units emitted before this one. The unit is
+// ordered after them and after bluefin-sysext-activate.service, so the
+// units run one at a time in name order. In parallel, one unit's activate
+// would queue its sysext's module load while another is still downloading.
+// The other's After= on the module loaders does not hold it then, because
+// ordering only gates when a job starts, so its refresh can unmerge /usr
+// while the load reads it, and the load fails. At boot all the units' jobs
+// are queued together. Each waits for the unit before it, which queues
+// activate's job as its last step; activate queues the module loads
+// (through multi-user.target) before it finishes, so the next unit waits
+// for them as well before it downloads.
+//
+// A unit whose attempt fails does not hold the later ones back: they start
+// while it waits to retry. Its retry then runs alongside them, so its
+// refresh can still fail a later sysext's module load; those modules load
+// on the next boot, which merges the sysext at boot.
+func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext, earlier []string) string {
 	file := bluefinSysextFile(name, sysext)
 	target := path.Join(bluefinInstalledExtensionsDir, file)
 	partial := path.Join(bluefinInstalledExtensionsDir, "."+file+".booty")
+	after := ""
+	if len(earlier) > 0 {
+		after = "After=" + strings.Join(earlier, " ") + "\n"
+	}
 	return `[Unit]
 Description=Booty: fetch the ` + name + ` sysext
 Wants=network-online.target
 After=network-online.target
 After=systemd-sysext.service zfs-load-module.service nvidia-load.service
-ConditionPathExists=!` + target + `
+After=bluefin-sysext-activate.service
+` + after + `ConditionPathExists=!` + target + `
 
 [Service]
 Type=oneshot

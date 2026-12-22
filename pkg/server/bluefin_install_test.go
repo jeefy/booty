@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,5 +141,105 @@ func TestBluefinInstallCarriesNodeConfig(t *testing.T) {
 	}
 	if inst := units[bluefinInstallUnit]; inst.Contents == nil || strings.Contains(*inst.Contents, "--load-credential") {
 		t.Fatalf("nothing to carry, no credential: %+v", inst)
+	}
+}
+
+// unitAfterLines are the After= lines of a unit, in order.
+func unitAfterLines(contents string) []string {
+	var after []string
+	for line := range strings.SplitSeq(contents, "\n") {
+		if strings.HasPrefix(line, "After=") {
+			after = append(after, line)
+		}
+	}
+	return after
+}
+
+// TestBluefinInstallFetchesSysextsOneAtATime checks that the installed
+// disk's sysext units run one at a time in name order: each comes after
+// bluefin-sysext-activate.service and after every earlier carried unit, so
+// no refresh unmerges /usr while an earlier sysext's module load reads it.
+// k0s and a name the release lacks are never carried, so never named.
+func TestBluefinInstallFetchesSysextsOneAtATime(t *testing.T) {
+	base := []string{
+		"After=network-online.target",
+		"After=systemd-sysext.service zfs-load-module.service nvidia-load.service",
+		"After=bluefin-sysext-activate.service",
+	}
+	for _, tc := range []struct {
+		name   string
+		nvidia bool
+		exts   string
+		want   [][2]string // unit, the After= line naming the earlier units ("" for none)
+	}{
+		{
+			name: "one carried extension",
+			exts: `["zfs","k0s"]`,
+			want: [][2]string{{"booty-sysext-zfs.service", ""}},
+		},
+		{
+			name: "two carried extensions",
+			exts: `["zfs","kubestellar","k0s"]`,
+			want: [][2]string{
+				{"booty-sysext-kubestellar.service", ""},
+				{"booty-sysext-zfs.service", "After=booty-sysext-kubestellar.service"},
+			},
+		},
+		{
+			name: "a name the release lacks is skipped",
+			exts: `["zfs","kubestellar","k0s","nvidia-container-toolkit"]`,
+			want: [][2]string{
+				{"booty-sysext-kubestellar.service", ""},
+				{"booty-sysext-zfs.service", "After=booty-sysext-kubestellar.service"},
+			},
+		},
+		{
+			name:   "four carried extensions",
+			nvidia: true,
+			exts:   `["zfs","kubestellar","k0s","nvidia-open-595","nvidia-container-toolkit"]`,
+			want: [][2]string{
+				{"booty-sysext-kubestellar.service", ""},
+				{"booty-sysext-nvidia-container-toolkit.service", "After=booty-sysext-kubestellar.service"},
+				{"booty-sysext-nvidia-open-595.service", "After=booty-sysext-kubestellar.service booty-sysext-nvidia-container-toolkit.service"},
+				{"booty-sysext-zfs.service", "After=booty-sysext-kubestellar.service booty-sysext-nvidia-container-toolkit.service booty-sysext-nvidia-open-595.service"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			if tc.nvidia {
+				addNvidiaSysexts(t, dir, bluefinTestVersion)
+			}
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda","extensions":`+tc.exts+`}`)
+
+			_, files, _ := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+			cfg, _, _ := installedNode(t, files)
+			var got []ign36.Unit
+			for _, u := range cfg.Systemd.Units {
+				if strings.HasPrefix(u.Name, "booty-sysext-") {
+					got = append(got, u)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("want the units %v in that order, got %+v", tc.want, got)
+			}
+			for i, w := range tc.want {
+				u := got[i]
+				if u.Name != w[0] || u.Contents == nil {
+					t.Fatalf("unit %d: want %s, got %+v", i, w[0], u)
+				}
+				want := slices.Clone(base)
+				if w[1] != "" {
+					want = append(want, w[1])
+				}
+				if after := unitAfterLines(*u.Contents); !slices.Equal(after, want) {
+					t.Errorf("%s: After= lines\n got %q\nwant %q\n%s", u.Name, after, want, *u.Contents)
+				}
+				if strings.Contains(*u.Contents, "booty-sysext-k0s") {
+					t.Errorf("%s names k0s, which is never carried:\n%s", u.Name, *u.Contents)
+				}
+			}
+		})
 	}
 }
