@@ -185,10 +185,16 @@ jobs:
           # merge a staged directory onto them, tar can.
           sudo tar -C "$RUNNER_TEMP/zfs-stage" -cf - . | sudo tar -C / --keep-directory-symlink -xf -
           sudo ldconfig
+          # The staged 90-zfs.rules makes /dev/zfs 0666. udevd rereads its
+          # rules only every few seconds, so load them before the module, and
+          # wait for the device node: a 0600 /dev/zfs fails the unprivileged
+          # `zfs version` below ("must be run as root").
+          sudo udevadm control --reload-rules
           sudo modprobe -r zfs spl 2>/dev/null || true
           dir=$(find /lib/modules/"$(uname -r)"/extra -name spl.ko -printf '%h' -quit)
           sudo insmod "$dir/spl.ko"
           sudo insmod "$(find /lib/modules/"$(uname -r)"/extra -name zfs.ko -print -quit)"
+          sudo udevadm settle
           echo /usr/local/sbin >> "$GITHUB_PATH"
           export PATH=/usr/local/sbin:$PATH
           zfs version
