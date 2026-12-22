@@ -131,7 +131,18 @@ func newUpCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			report := runPreflight(dataDir)
+			report := preflightHost(dataDir)
+			layout := hostLayout()
+			if k0sBin == "" {
+				k0sBin = layout.K0sBin()
+			}
+			if bootyBin == "" {
+				bootyBin = layout.BootyBin()
+			}
+			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, k0sBin, bootyBin)...)
+			if report.IsRoot {
+				report.Errors = append(report.Errors, checkDestinations(upDestinations(k0sBin, dataDir, cniName)...)...)
+			}
 			if endpoint == "" {
 				endpoint = report.PrimaryIP
 			}
@@ -141,6 +152,7 @@ func newUpCmd() *cobra.Command {
 
 			_, _ = fmt.Fprintf(out, "Preflight: os=%s (%s) arch=%s ip=%s mac=%s free=%dGiB\n",
 				report.OS, nonEmpty(report.OSPretty, "linux"), report.Arch, nonEmpty(endpoint, "unknown"), nonEmpty(report.PrimaryMA, "unknown"), report.FreeGB)
+			_, _ = fmt.Fprintln(out, layoutLine(layout))
 			for _, w := range report.Warnings {
 				_, _ = fmt.Fprintf(out, "  WARN: %s\n", w)
 			}
@@ -354,8 +366,8 @@ func newUpCmd() *cobra.Command {
 	cmd.Flags().IntVar(&httpPort, "http-port", 8080, "HTTP port for booty.service")
 	cmd.Flags().StringVar(&cniName, "cni", cni.Cilium, "CNI plugin (cilium, calico, flannel, none)")
 	cmd.Flags().StringVar(&k0sVersion, "k0s-version", k0s.DefaultVersion, "Pinned k0s version to install")
-	cmd.Flags().StringVar(&bootyBin, "booty-bin", platform.UsrLocal.BootyBin(), "Path to the booty server binary")
-	cmd.Flags().StringVar(&k0sBin, "k0s-bin", platform.UsrLocal.K0sBin(), "Destination path for the k0s binary")
+	cmd.Flags().StringVar(&bootyBin, "booty-bin", "", bootyBinUsage)
+	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
 	cmd.Flags().StringVar(&monitoring, "monitoring", string(platform.MonitoringLite), "Monitoring profile: 'lite' (default) or 'prometheus'")
 	cmd.Flags().StringVar(&exposure, "exposure", string(platform.ExposureSimple), "Exposure mode: 'simple' (default) or 'custom'")
 	cmd.Flags().StringVar(&domain, "domain", "", "Custom domain when --exposure=custom")
@@ -386,7 +398,11 @@ func newJoinCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			report := runPreflight("/")
+			report := preflightHost("/")
+			layout := hostLayout()
+			if k0sBin == "" {
+				k0sBin = layout.K0sBin()
+			}
 			if hostname == "" {
 				hostname = report.Hostname
 			}
@@ -397,6 +413,13 @@ func newJoinCmd() *cobra.Command {
 				return errors.New("could not detect primary MAC address; pass --mac explicitly")
 			}
 
+			// Refuse a host that cannot take the install before enrolling:
+			// enrolling spends the single-use token.
+			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, k0sBin)...)
+			if report.IsRoot {
+				report.Errors = append(report.Errors, checkDestinations(joinDestinations(k0sBin, layout)...)...)
+			}
+			_, _ = fmt.Fprintln(out, layoutLine(layout))
 			if !skipPreflight && !dryRun && len(report.Errors) > 0 {
 				for _, e := range report.Errors {
 					_, _ = fmt.Fprintf(out, "  FAIL: %s\n", e)
@@ -425,7 +448,7 @@ func newJoinCmd() *cobra.Command {
 
 			workerUnit := platform.WorkerUnit(k0sBin)
 			healthScript := platform.RenderNodeHealthScript(enrolled.BootyURL, enrolled.MAC, enrolled.Hostname)
-			healthSvc, healthTimer := platform.RenderNodeHealthUnits(platform.UsrLocal.HealthScript)
+			healthSvc, healthTimer := platform.RenderNodeHealthUnits(layout.HealthScript)
 
 			_, _ = fmt.Fprintf(out, "Downloading k0s %s from %s...\n", enrolled.K0sVersion, enrolled.K0sURL)
 			// Resolve the checksum independently over HTTPS (pinned or the
@@ -455,7 +478,7 @@ func newJoinCmd() *cobra.Command {
 			if err := writeFileMode(filepath.Join("/etc/systemd/system", k0s.WorkerUnit), []byte(workerUnit), 0o644); err != nil {
 				return err
 			}
-			if err := writeFileMode(platform.UsrLocal.HealthScript, []byte(healthScript), 0o755); err != nil {
+			if err := writeFileMode(layout.HealthScript, []byte(healthScript), 0o755); err != nil {
 				return err
 			}
 			if err := writeFileMode(filepath.Join("/etc/systemd/system", platform.NodeHealthUnit), []byte(healthSvc), 0o644); err != nil {
@@ -484,7 +507,7 @@ func newJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&enrollToken, "token", "", "Fleet enrollment token (required)")
 	cmd.Flags().StringVar(&hostname, "hostname", "", "Hostname to register (defaults to local hostname)")
 	cmd.Flags().StringVar(&macAddr, "mac", "", "MAC address to register (defaults to primary NIC MAC)")
-	cmd.Flags().StringVar(&k0sBin, "k0s-bin", platform.UsrLocal.K0sBin(), "Destination path for the k0s binary")
+	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print join plan without enrolling or modifying the host")
 	cmd.Flags().BoolVar(&trustBootySum, "trust-booty-checksum", false, "When the published k0s checksum is unreachable (air-gapped), trust the one Booty supplies over plain HTTP")

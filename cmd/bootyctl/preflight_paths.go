@@ -85,3 +85,30 @@ func execLabelErrors(enforcePath string, bins ...string) []string {
 	}
 	return errs
 }
+
+// selinuxEnforceFile reads "1" while SELinux is enforcing.
+const selinuxEnforceFile = "/sys/fs/selinux/enforce"
+
+// Host probes behind up and join. Tests swap them.
+var (
+	preflightHost      = runPreflight
+	checkDestinations  = checkWritable
+	hostLayout         = platform.DetectLayout
+	selinuxEnforcePath = selinuxEnforceFile
+)
+
+// Help text for the binary path flags, naming both layouts' defaults.
+var (
+	k0sBinUsage = fmt.Sprintf("Destination for the k0s binary (default %s, or %s when /usr is read-only)",
+		platform.UsrLocal.K0sBin(), platform.VarLib.K0sBin())
+	bootyBinUsage = fmt.Sprintf("Path to the booty server binary (default %s, or %s when /usr is read-only)",
+		platform.UsrLocal.BootyBin(), platform.VarLib.BootyBin())
+)
+
+// layoutLine reports the install layout up and join picked.
+func layoutLine(l platform.Layout) string {
+	if l == platform.VarLib {
+		return fmt.Sprintf("Install layout: %s (%s; /usr is read-only)", l.Name, l.BinDir)
+	}
+	return fmt.Sprintf("Install layout: %s (%s)", l.Name, l.BinDir)
+}
