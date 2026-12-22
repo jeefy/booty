@@ -738,9 +738,12 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 // for them as well before it downloads.
 //
 // A unit whose attempt fails does not hold the later ones back: they start
-// while it waits to retry. Its retry then runs alongside them, so its
-// refresh can still fail a later sysext's module load; those modules load
-// on the next boot, which merges the sysext at boot.
+// while it waits to retry. Its retry then runs alongside them, so the race
+// is back in both directions: its refresh can fail a later sysext's module
+// load, and once the retry succeeds, its activate queues its own module
+// load, which a later unit already downloading does not wait for (ordering
+// again), so that unit's refresh can fail it. Those modules load on the
+// next boot, which merges the sysexts at boot.
 func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext, earlier []string) string {
 	file := bluefinSysextFile(name, sysext)
 	target := path.Join(bluefinInstalledExtensionsDir, file)
