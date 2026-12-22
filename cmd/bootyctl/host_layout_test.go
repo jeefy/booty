@@ -107,8 +107,13 @@ func TestJoinRefusesVarLibK0sUnderSELinux(t *testing.T) {
 	if err == nil {
 		t.Fatalf("join passed preflight with k0s under /var/lib and SELinux enforcing:\n%s", out)
 	}
-	if !strings.Contains(out, "FAIL: /var/lib/booty/bin/k0s is under /var/lib, which SELinux labels var_lib_t") {
-		t.Errorf("join output lacks the SELinux FAIL line:\n%s", out)
+	want := "FAIL: /var/lib/booty/bin/k0s is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass --k0s-bin with a bin_t path such as /usr/local/bin/k0s.\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("join output lacks %q:\n%s", want, out)
+	}
+	// join has no --booty-bin flag, so it must not tell the user to pass one.
+	if strings.Contains(out, "--booty-bin") {
+		t.Errorf("join output names --booty-bin, which join does not have:\n%s", out)
 	}
 	if n := enrolls.Load(); n != 0 {
 		t.Errorf("enroll calls = %d, want 0", n)
@@ -201,9 +206,10 @@ func TestUpChecksDestinationsAndSELinux(t *testing.T) {
 	if err == nil {
 		t.Fatalf("up passed preflight:\n%s", out)
 	}
+	const selinux = " is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass "
 	for _, want := range []string{
-		"FAIL: /var/lib/booty/bin/k0s is under /var/lib",
-		"FAIL: /var/lib/booty/bin/booty is under /var/lib",
+		"FAIL: /var/lib/booty/bin/k0s" + selinux + "--k0s-bin with a bin_t path such as /usr/local/bin/k0s.\n",
+		"FAIL: /var/lib/booty/bin/booty" + selinux + "--booty-bin with a bin_t path such as /usr/local/bin/booty.\n",
 		"FAIL: cannot write /etc/k0s: /etc: read-only file system",
 	} {
 		if !strings.Contains(out, want) {

@@ -94,20 +94,26 @@ func unresolvedSymlink(anc, dir string) string {
 	return ""
 }
 
+// binFlag is a binary's path and the flag that sets it.
+type binFlag struct{ flag, path string }
+
 // execLabelErrors returns one error per binary whose cleaned path is under
 // /var/lib while the SELinux enforce file at enforcePath reads 1. SELinux
-// labels /var/lib var_lib_t, and systemd cannot execute such a file. A
-// missing or unreadable enforce file means SELinux is not enforcing.
-func execLabelErrors(enforcePath string, bins ...string) []string {
+// labels /var/lib var_lib_t, and systemd cannot execute such a file. Each
+// error names the flag that sets that binary and suggests the same file
+// name in the usr-local layout's bin directory, /usr/local/bin. A missing
+// or unreadable enforce file means SELinux is not enforcing.
+func execLabelErrors(enforcePath string, bins ...binFlag) []string {
 	data, err := os.ReadFile(enforcePath)
 	if err != nil || strings.TrimSpace(string(data)) != "1" {
 		return nil
 	}
 	var errs []string
 	for _, b := range bins {
-		p := filepath.Clean(b)
+		p := filepath.Clean(b.path)
 		if strings.HasPrefix(p, "/var/lib/") {
-			errs = append(errs, fmt.Sprintf("%s is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass --k0s-bin/--booty-bin with a bin_t path such as /usr/local/bin.", p))
+			example := filepath.Join(platform.UsrLocal.BinDir, filepath.Base(p))
+			errs = append(errs, fmt.Sprintf("%s is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass %s with a bin_t path such as %s.", p, b.flag, example))
 		}
 	}
 	return errs

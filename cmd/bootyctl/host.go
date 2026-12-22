@@ -139,7 +139,7 @@ func newUpCmd() *cobra.Command {
 			if bootyBin == "" {
 				bootyBin = layout.BootyBin()
 			}
-			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, k0sBin, bootyBin)...)
+			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, binFlag{"--k0s-bin", k0sBin}, binFlag{"--booty-bin", bootyBin})...)
 			if report.IsRoot {
 				report.Errors = append(report.Errors, checkDestinations(upDestinations(k0sBin, dataDir, cniName)...)...)
 			}
@@ -415,7 +415,7 @@ func newJoinCmd() *cobra.Command {
 
 			// Refuse a host that cannot take the install before enrolling:
 			// enrolling spends the single-use token.
-			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, k0sBin)...)
+			report.Errors = append(report.Errors, execLabelErrors(selinuxEnforcePath, binFlag{"--k0s-bin", k0sBin})...)
 			if report.IsRoot {
 				report.Errors = append(report.Errors, checkDestinations(joinDestinations(k0sBin, layout)...)...)
 			}

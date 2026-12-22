@@ -50,16 +50,19 @@ func TestJoinDestinations(t *testing.T) {
 }
 
 func TestExecLabelErrors(t *testing.T) {
-	msg := func(p string) string {
-		return p + " is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass --k0s-bin/--booty-bin with a bin_t path such as /usr/local/bin."
+	msg := func(p, flag, example string) string {
+		return p + " is under /var/lib, which SELinux labels var_lib_t; systemd cannot execute it while SELinux is enforcing. Pass " + flag + " with a bin_t path such as " + example + "."
 	}
-	bins := []string{
-		"/var/lib/booty/bin/k0s",
-		"/usr/local/bin/booty",
-		"/var/libexec/k0s",              // not under /var/lib/
-		"/var/lib/booty/x/../bin/booty", // cleaned before the check
+	bins := []binFlag{
+		{"--k0s-bin", "/var/lib/booty/bin/k0s"},
+		{"--booty-bin", "/usr/local/bin/booty"},
+		{"--k0s-bin", "/var/libexec/k0s"},                // not under /var/lib/
+		{"--booty-bin", "/var/lib/booty/x/../bin/booty"}, // cleaned before the check
 	}
-	enforcing := []string{msg("/var/lib/booty/bin/k0s"), msg("/var/lib/booty/bin/booty")}
+	enforcing := []string{
+		msg("/var/lib/booty/bin/k0s", "--k0s-bin", "/usr/local/bin/k0s"),
+		msg("/var/lib/booty/bin/booty", "--booty-bin", "/usr/local/bin/booty"),
+	}
 	for _, tc := range []struct {
 		name    string
 		content string // "" leaves the enforce file missing
