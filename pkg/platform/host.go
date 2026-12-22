@@ -171,6 +171,8 @@ func shellSingleQuote(s string) string {
 
 // RenderNodeHealthScript renders the lightweight host-health reporter run on
 // joined Linux workers every 5 minutes (POSTs to Booty's /health endpoint).
+// It needs only bash, uname, systemctl and curl: image-based hosts such as
+// Bluefin Server ship no awk.
 func RenderNodeHealthScript(bootyURL, mac, hostname string) string {
 	bootyURL = strings.TrimRight(bootyURL, "/")
 	return fmt.Sprintf(`#!/usr/bin/env bash
@@ -181,14 +183,22 @@ MAC=%s
 HOSTNAME_VAL=%s
 
 KERNEL="$(uname -r)"
-FAILED_UNITS="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd, - || true)"
+
+# Failed unit names, first field of each line, with bash builtins only. The
+# if form matters: under set -e a [[ ]] && ... body ending on a blank line
+# would make the loop return 1 and abort the script.
+units=()
+while read -r unit _; do
+  if [[ -n "$unit" ]]; then
+    units+=("$unit")
+  fi
+done < <(systemctl --failed --no-legend --plain 2>/dev/null || true)
 
 # Build minimal JSON array of failed units without requiring jq.
 units_json="[]"
-if [[ -n "$FAILED_UNITS" ]]; then
-  IFS=',' read -r -a arr <<< "$FAILED_UNITS"
+if (( ${#units[@]} > 0 )); then
   parts=()
-  for u in "${arr[@]}"; do
+  for u in "${units[@]}"; do
     esc="${u//\\/\\\\}"
     esc="${esc//\"/\\\"}"
     parts+=("\"$esc\"")
@@ -207,7 +217,9 @@ curl -fsS --max-time 10 -X POST \
 }
 
 // RenderNodeHealthUnits renders the systemd service and timer units for
-// periodic host health reporting on OS-agnostic Linux workers.
+// periodic host health reporting on OS-agnostic Linux workers. The service
+// runs the script through /bin/bash, so the script needs neither its exec
+// bit nor an executable SELinux label on any layout.
 func RenderNodeHealthUnits(scriptPath string) (service, timer string) {
 	if scriptPath == "" {
 		scriptPath = UsrLocal.HealthScript
@@ -219,7 +231,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%s
+ExecStart=/bin/bash %s
 `, scriptPath)
 	timer = `[Unit]
 Description=Periodic Booty host health report
