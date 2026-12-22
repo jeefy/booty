@@ -735,15 +735,25 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 // are queued together. Each waits for the unit before it, which queues
 // activate's job as its last step; activate queues the module loads
 // (through multi-user.target) before it finishes, so the next unit waits
-// for them as well before it downloads.
+// for them as well before it downloads. Each unit names every earlier one,
+// not just the one before it, because ordering does not pass through a
+// unit that has no queued job: a retry of an earlier unit that is queued
+// while this one still waits holds this one back too.
 //
 // A unit whose attempt fails does not hold the later ones back: they start
 // while it waits to retry. Its retry then runs alongside them, so the race
 // is back in both directions: its refresh can fail a later sysext's module
 // load, and once the retry succeeds, its activate queues its own module
 // load, which a later unit already downloading does not wait for (ordering
-// again), so that unit's refresh can fail it. Those modules load on the
-// next boot, which merges the sysexts at boot.
+// again), so that unit's refresh can fail it. The activate that the
+// refreshing unit starts next can run a failed load again; at the latest
+// it runs on the next boot, which merges the sysexts at boot.
+//
+// Only the module loaders are waited for, as in bluefin-sysext-fetch. A
+// sysext's other units that read /usr are not: nvidia-ldconfig.service
+// (After=systemd-sysext.service only, RemainAfterExit) can still meet the
+// next unit's refresh and leave the linker cache without the NVIDIA
+// libraries until the next boot.
 func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext, earlier []string) string {
 	file := bluefinSysextFile(name, sysext)
 	target := path.Join(bluefinInstalledExtensionsDir, file)
