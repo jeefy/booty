@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -204,11 +206,30 @@ func TestRenderJoinScriptLooksInVarLibBin(t *testing.T) {
 		if _, err := os.Stat("/var/lib/booty/bin/bootyctl"); err == nil {
 			t.Skip("this host has /var/lib/booty/bin/bootyctl")
 		}
-		cmd := exec.Command(bash, scriptPath, "--token", "tok")
-		cmd.Env = []string{"PATH=" + t.TempDir()}
-		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "bootyctl not found in PATH or /var/lib/booty/bin") {
-			t.Errorf("join.sh without bootyctl: err=%v\n%s", err, out)
+		// The hint re-runs join.sh rather than "sudo bootyctl join": on a
+		// read-only-/usr host bootyctl sits in /var/lib/booty/bin, which is
+		// not on sudo's PATH, while join.sh looks there itself.
+		const hint = "bootyctl not found in PATH or /var/lib/booty/bin; install bootyctl first and re-run:\n" +
+			"  curl -fsSL http://192.168.50.10:8080/fleet/join.sh | sudo bash -s -- --token tok"
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--token", "tok"}, hint + "\n"},
+			{[]string{"--token", "tok", "--hostname", "node2"}, hint + " --hostname node2\n"},
+		} {
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(bash, append([]string{scriptPath}, tc.args...)...)
+			cmd.Env = []string{"PATH=" + t.TempDir()}
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+				t.Errorf("join.sh %q: err=%v, want exit status 1", tc.args, err)
+			}
+			if stdout.Len() != 0 || stderr.String() != tc.want {
+				t.Errorf("join.sh %q:\nstdout = %q\nstderr = %q\nwant stderr %q", tc.args, stdout.String(), stderr.String(), tc.want)
+			}
 		}
 	})
 }

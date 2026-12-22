@@ -277,8 +277,13 @@ fi
 PATH="${PATH}:%[2]s"
 
 if ! command -v bootyctl >/dev/null 2>&1; then
+  # Re-run join.sh, not "sudo bootyctl join": %[2]s is not on sudo's PATH.
+  hint="curl -fsSL ${BOOTY_URL}/fleet/join.sh | sudo bash -s -- --token ${TOKEN}"
+  if [[ -n "$HOSTNAME_ARG" ]]; then
+    hint+=" --hostname ${HOSTNAME_ARG}"
+  fi
   echo "bootyctl not found in PATH or %[2]s; install bootyctl first and re-run:" >&2
-  echo "  sudo bootyctl join ${BOOTY_URL} --token ${TOKEN}" >&2
+  echo "  ${hint}" >&2
   exit 1
 fi
 
