@@ -99,17 +99,31 @@ func TestBluefinInstallCarriesNodeConfig(t *testing.T) {
 	for _, want := range []string{
 		"Wants=network-online.target\n",
 		"After=network-online.target\n",
+		"After=systemd-sysext.service zfs-load-module.service nvidia-load.service\n",
 		"ConditionPathExists=!/var/lib/extensions/" + zfs + "\n",
 		"Type=oneshot\n",
+		"RemainAfterExit=yes\n",
 		"ExecStart=/usr/bin/curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /var/lib/extensions/." + zfs + ".booty " + source + "\n",
 		"ExecStart=/bin/bash -c 'echo \"" + sha256Hex("ZFS-"+bluefinTestVersion) + "  /var/lib/extensions/." + zfs + ".booty\" | /usr/bin/sha256sum -c -'\n",
 		"ExecStart=/usr/bin/mv -f /var/lib/extensions/." + zfs + ".booty /var/lib/extensions/" + zfs + "\n",
 		"ExecStart=/usr/bin/systemd-sysext refresh\n",
+		"ExecStart=/usr/bin/systemctl daemon-reload\n",
+		"ExecStart=/usr/bin/systemctl start --no-block bluefin-sysext-activate.service\n",
 		"WantedBy=multi-user.target\n",
 	} {
 		if !strings.Contains(*u.Contents, want) {
 			t.Errorf("zfs sysext unit missing %q:\n%s", want, *u.Contents)
 		}
+	}
+	unit := *u.Contents
+	refresh := strings.Index(unit, "ExecStart=/usr/bin/systemd-sysext refresh\n")
+	reload := strings.Index(unit, "ExecStart=/usr/bin/systemctl daemon-reload\n")
+	activate := strings.Index(unit, "ExecStart=/usr/bin/systemctl start --no-block bluefin-sysext-activate.service\n")
+	if refresh < 0 || reload < refresh || activate < reload || strings.LastIndex(unit, "ExecStart=") != activate {
+		t.Errorf("on the first boot bluefin-sysext-activate was skipped before the merge, so the unit refreshes, reloads, then starts it again as its last step:\n%s", unit)
+	}
+	if strings.Contains(unit, "modprobe") || strings.Contains(unit, "start --no-block multi-user.target") {
+		t.Errorf("on the first boot bluefin-sysext-activate was skipped before the merge; the unit starts it again, never modprobe (zfs loads only through bluefin-sysext-modules) nor a re-request of multi-user.target:\n%s", unit)
 	}
 	if r := do(t, http.MethodGet, strings.Replace(source, "http://192.168.1.10:8080", srv.URL, 1), ""); r.status != 200 || sha256Hex(r.body) != sha256Hex("ZFS-"+bluefinTestVersion) {
 		t.Fatalf("the source serves the bytes the unit checks: %+v", r)

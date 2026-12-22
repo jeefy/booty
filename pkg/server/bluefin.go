@@ -712,6 +712,14 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 // bluefinSysextUnitContents fetches a sysext from Booty onto an installed
 // node, checks its sha256 before putting it in place, and merges it. It
 // runs until the sysext is there, retrying on failure.
+//
+// On the installed disk's first boot nothing is merged at boot, so the
+// image skips bluefin-sysext-activate.service, which starts the units a
+// sysext ships (zfs.target and its module load). After the merge the unit
+// therefore reloads and starts it again, the sequence of Bluefin's own
+// bluefin-sysext-fetch. RemainAfterExit keeps activate's re-request of
+// multi-user.target from running the unit a second time, and it is ordered
+// after the module loaders because a refresh briefly unmerges /usr.
 func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSysext) string {
 	file := bluefinSysextFile(name, sysext)
 	target := path.Join(bluefinInstalledExtensionsDir, file)
@@ -720,10 +728,12 @@ func bluefinSysextUnitContents(name, version string, sysext versions.BluefinSyse
 Description=Booty: fetch the ` + name + ` sysext
 Wants=network-online.target
 After=network-online.target
+After=systemd-sysext.service zfs-load-module.service nvidia-load.service
 ConditionPathExists=!` + target + `
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 Restart=on-failure
 RestartSec=30s
 ExecStart=/usr/bin/mkdir -p ` + bluefinInstalledExtensionsDir + `
@@ -731,6 +741,8 @@ ExecStart=/usr/bin/curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o ` 
 ExecStart=/bin/bash -c 'echo "` + sysext.Sha256 + `  ` + partial + `" | /usr/bin/sha256sum -c -'
 ExecStart=/usr/bin/mv -f ` + partial + ` ` + target + `
 ExecStart=/usr/bin/systemd-sysext refresh
+ExecStart=/usr/bin/systemctl daemon-reload
+ExecStart=/usr/bin/systemctl start --no-block bluefin-sysext-activate.service
 
 [Install]
 WantedBy=multi-user.target
