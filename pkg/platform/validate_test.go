@@ -74,3 +74,35 @@ func yamlDecode(b []byte) (map[string]any, error) {
 	err := yaml.Unmarshal(b, &out)
 	return out, err
 }
+
+// Only metallb ignores differences (E2). Every other Application applies its
+// desired state as-is, so the shared renderers must not carry these options.
+func TestOnlyMetalLBIgnoresDifferences(t *testing.T) {
+	st := fleetState()
+	st.Networking.MetalLBPool = "10.0.0.200-10.0.0.210"
+	st.Monitoring = MonitoringPrometheus
+	st.GiteaDB = GiteaDBPostgres
+	st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled = true, true
+	st.Addons.Backups.Enabled = true
+	st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", DefaultClass: StorageDefaultDataset, Zvol: true}
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["argocd-apps/metallb.yaml"]; !ok {
+		t.Fatal("metallb Application not rendered")
+	}
+	n := 0
+	for p, b := range files {
+		if !strings.HasPrefix(p, "argocd-apps/") || p == "argocd-apps/metallb.yaml" {
+			continue
+		}
+		n++
+		if strings.Contains(string(b), "ignoreDifferences") || strings.Contains(string(b), "RespectIgnoreDifferences") {
+			t.Errorf("%s ignores differences", p)
+		}
+	}
+	if n < 20 {
+		t.Fatalf("checked only %d other Applications, want at least 20", n)
+	}
+}

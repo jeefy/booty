@@ -2,8 +2,11 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
 	"gopkg.in/yaml.v3"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,4 +249,133 @@ func TestRenovateTracksArgoCDInstallVersion(t *testing.T) {
 		return
 	}
 	t.Fatal("renovate.json has no customManagers entry for argoproj/argo-cd")
+}
+
+// argoAppSpec is the part of a rendered Application that the E2 tests read.
+type argoAppSpec struct {
+	Spec struct {
+		SyncPolicy struct {
+			Automated struct {
+				Prune    bool `yaml:"prune"`
+				SelfHeal bool `yaml:"selfHeal"`
+			} `yaml:"automated"`
+			SyncOptions []string `yaml:"syncOptions"`
+		} `yaml:"syncPolicy"`
+		IgnoreDifferences []ignoreDifference `yaml:"ignoreDifferences"`
+	} `yaml:"spec"`
+}
+
+type ignoreDifference struct {
+	Group                 string   `yaml:"group"`
+	Kind                  string   `yaml:"kind"`
+	Name                  string   `yaml:"name"`
+	Namespace             string   `yaml:"namespace"`
+	JSONPointers          []string `yaml:"jsonPointers"`
+	JQPathExpressions     []string `yaml:"jqPathExpressions"`
+	ManagedFieldsManagers []string `yaml:"managedFieldsManagers"`
+}
+
+func renderMetalLBFiles(t *testing.T) (map[string][]byte, argoAppSpec) {
+	t.Helper()
+	st := DefaultState(ModeSolo, "10.0.0.1")
+	st.Networking.MetalLBPool = "10.0.0.200-10.0.0.210"
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app argoAppSpec
+	if err := yaml.Unmarshal(files["argocd-apps/metallb.yaml"], &app); err != nil {
+		t.Fatalf("metallb Application invalid YAML: %v", err)
+	}
+	return files, app
+}
+
+// E2: MetalLB's controller replaces the chart's placeholder CA in the bgppeers
+// CRD. Argo CD must neither report that field as drift nor apply the
+// placeholder again on a later sync.
+func TestMetalLBAppIgnoresInjectedCABundle(t *testing.T) {
+	_, app := renderMetalLBFiles(t)
+	wantOpts := []string{"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true"}
+	if got := app.Spec.SyncPolicy.SyncOptions; !slices.Equal(got, wantOpts) {
+		t.Errorf("metallb syncOptions = %v, want %v", got, wantOpts)
+	}
+	if a := app.Spec.SyncPolicy.Automated; !a.Prune || !a.SelfHeal {
+		t.Errorf("metallb automated = %+v, want prune and selfHeal", a)
+	}
+	want := []ignoreDifference{{
+		Group:        "apiextensions.k8s.io",
+		Kind:         "CustomResourceDefinition",
+		Name:         "bgppeers.metallb.io",
+		JSONPointers: []string{"/spec/conversion/webhook/clientConfig/caBundle"},
+	}}
+	if got := app.Spec.IgnoreDifferences; !reflect.DeepEqual(got, want) {
+		t.Errorf("metallb ignoreDifferences = %+v, want %+v", got, want)
+	}
+}
+
+// TestMetalLBChartCABundlesAreIgnored renders the pinned chart and checks that
+// every ignored pointer still exists in it, and that every chart object
+// carrying a caBundle is covered by an ignoreDifferences entry.
+func TestMetalLBChartCABundlesAreIgnored(t *testing.T) {
+	files, app := renderMetalLBFiles(t)
+	// Argo CD uses the Application name as the release name, and it renders
+	// the chart with --include-crds.
+	docs := helmTemplate(t, "metallb", "metallb-system", "metallb", "https://metallb.github.io/metallb", MetalLBChartVersion, string(files["metallb/values.yaml"]), "--include-crds")
+	covered := map[string]bool{}
+	for _, ig := range app.Spec.IgnoreDifferences {
+		obj := findObject(docs, ig.Kind, ig.Name)
+		if obj == nil {
+			t.Errorf("chart %s renders no %s %s", MetalLBChartVersion, ig.Kind, ig.Name)
+			continue
+		}
+		covered[ig.Kind+"/"+ig.Name] = true
+		for _, p := range ig.JSONPointers {
+			v, ok := jsonPointerGet(obj, p)
+			if s, _ := v.(string); !ok || s == "" {
+				t.Errorf("%s %s has no %s in chart %s", ig.Kind, ig.Name, p, MetalLBChartVersion)
+			}
+		}
+	}
+	for _, d := range docs {
+		md, _ := d["metadata"].(map[string]any)
+		key := fmt.Sprintf("%v/%v", d["kind"], md["name"])
+		if hasKey(d, "caBundle") && !covered[key] {
+			t.Errorf("chart object %s sets a caBundle that the metallb Application does not ignore", key)
+		}
+	}
+}
+
+// jsonPointerGet resolves an RFC 6901 pointer through nested maps only.
+func jsonPointerGet(doc any, ptr string) (any, bool) {
+	cur := doc
+	for _, tok := range strings.Split(strings.TrimPrefix(ptr, "/"), "/") {
+		tok = strings.ReplaceAll(strings.ReplaceAll(tok, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[tok]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+// hasKey reports whether key occurs at any depth of a decoded YAML document.
+func hasKey(v any, key string) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			if k == key || hasKey(c, key) {
+				return true
+			}
+		}
+	case []any:
+		for _, c := range x {
+			if hasKey(c, key) {
+				return true
+			}
+		}
+	}
+	return false
 }

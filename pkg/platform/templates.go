@@ -146,7 +146,7 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 	}
 
 	if opts.State.Networking.MetalLBPool != "" {
-		files["argocd-apps/metallb.yaml"] = []byte(renderMultiSourceWithDirApp("metallb", "metallb-system", "https://metallb.github.io/metallb", "metallb", MetalLBChartVersion, repoURL, "metallb/values.yaml", "metallb/crs", "", false))
+		files["argocd-apps/metallb.yaml"] = []byte(renderMetalLBApp(repoURL))
 		files["metallb/values.yaml"] = []byte("speaker:\n  tolerateMaster: true\n")
 		files["metallb/crs/pool.yaml"] = []byte(renderMetalLBPool(opts.State.Networking.MetalLBPool))
 	}
@@ -457,6 +457,26 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
 `, name, chartRepo, chartName, targetRevision, valuesPath, gitRepo, gitRepo, dirPath, dirBlock.String(), namespace)
+}
+
+// renderMetalLBApp renders the metallb Application. The chart ships a
+// placeholder CA in the bgppeers CRD's conversion webhook, and MetalLB's
+// controller (field manager "MetalLB") replaces it with its own CA at
+// runtime. ignoreDifferences keeps that field out of the diff, so self-heal
+// stops writing the placeholder back; RespectIgnoreDifferences makes every
+// later sync apply the live CA instead. Only the CRD's first create applies
+// the placeholder, which MetalLB then replaces.
+func renderMetalLBApp(repoURL string) string {
+	app := renderMultiSourceWithDirApp("metallb", "metallb-system", "https://metallb.github.io/metallb", "metallb", MetalLBChartVersion, repoURL, "metallb/values.yaml", "metallb/crs", "", false)
+	app = strings.Replace(app, "      - ServerSideApply=true\n",
+		"      - ServerSideApply=true\n      - RespectIgnoreDifferences=true\n", 1)
+	return app + `  ignoreDifferences:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      name: bgppeers.metallb.io
+      jsonPointers:
+        - /spec/conversion/webhook/clientConfig/caBundle
+`
 }
 
 func renderGiteaCNPGCluster(st State) string {
