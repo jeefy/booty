@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -212,5 +214,24 @@ spec:
 	}
 	if mints != minted {
 		t.Fatalf("second RunBootstrap minted new tokens: %v", tokenScopes)
+	}
+}
+
+// B14: Booty's Applications use ServerSideApply=true. Before 3.6, Argo CD's
+// default diff for those uses a compiled-in schema that lags the Kubernetes
+// release k0s installs, so every app with a Deployment stays Sync Unknown.
+// From 3.6 the default is Server-Side Diff.
+func TestArgoCDInstallVersionUsesServerSideDiff(t *testing.T) {
+	m := regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`).FindStringSubmatch(ArgoCDInstallVersion)
+	if m == nil {
+		t.Fatalf("ArgoCDInstallVersion %q is not a release tag vMAJOR.MINOR.PATCH", ArgoCDInstallVersion)
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major < 3 || major == 3 && minor < 6 {
+		t.Errorf("ArgoCDInstallVersion %s is older than v3.6.0, the first release that diffs ServerSideApply apps with Server-Side Diff by default (B14)", ArgoCDInstallVersion)
+	}
+	if want := "/" + ArgoCDInstallVersion + "/manifests/install.yaml"; !strings.Contains(DefaultArgoCDInstallURL, want) {
+		t.Errorf("DefaultArgoCDInstallURL %s does not contain %s", DefaultArgoCDInstallURL, want)
 	}
 }

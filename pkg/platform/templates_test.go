@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/json"
 	"gopkg.in/yaml.v3"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -183,4 +184,66 @@ func TestAutomationJobsReadNotifyToken(t *testing.T) {
 			t.Errorf("%s does not mount the notify token:\n%s", name, out)
 		}
 	}
+}
+
+// The in-cluster Renovate bumps Argo CD by rewriting the version in
+// argocd/kustomization.yaml. Its regex manager must still find the version
+// that ArgoCDInstallVersion renders there.
+func TestRenovateTracksArgoCDInstallVersion(t *testing.T) {
+	files, err := RenderGitOpsRepo(TemplateOptions{State: DefaultState(ModeSolo, "10.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		CustomManagers []struct {
+			CustomType         string   `json:"customType"`
+			FileMatch          []string `json:"fileMatch"`
+			MatchStrings       []string `json:"matchStrings"`
+			DepNameTemplate    string   `json:"depNameTemplate"`
+			DatasourceTemplate string   `json:"datasourceTemplate"`
+		} `json:"customManagers"`
+	}
+	if err := json.Unmarshal(files["renovate.json"], &cfg); err != nil {
+		t.Fatalf("renovate.json: %v", err)
+	}
+	const path = "argocd/kustomization.yaml"
+	for _, m := range cfg.CustomManagers {
+		if m.DepNameTemplate != "argoproj/argo-cd" {
+			continue
+		}
+		if m.CustomType != "regex" || m.DatasourceTemplate != "github-releases" {
+			t.Errorf("argo-cd manager is %s/%s, want regex/github-releases", m.CustomType, m.DatasourceTemplate)
+		}
+		matched := false
+		for _, fm := range m.FileMatch {
+			re, err := regexp.Compile(fm)
+			if err != nil {
+				t.Fatalf("fileMatch %q: %v", fm, err)
+			}
+			matched = matched || re.MatchString(path)
+		}
+		if !matched {
+			t.Errorf("fileMatch %v does not match %s", m.FileMatch, path)
+		}
+		if len(m.MatchStrings) == 0 {
+			t.Fatal("argo-cd manager has no matchStrings")
+		}
+		re, err := regexp.Compile(m.MatchStrings[0])
+		if err != nil {
+			t.Fatalf("matchStrings[0] %q: %v", m.MatchStrings[0], err)
+		}
+		i := re.SubexpIndex("currentValue")
+		if i < 0 {
+			t.Fatalf("matchStrings[0] %q has no currentValue group", m.MatchStrings[0])
+		}
+		sm := re.FindSubmatch(files[path])
+		if sm == nil {
+			t.Fatalf("matchStrings[0] %q finds nothing in %s:\n%s", m.MatchStrings[0], path, files[path])
+		}
+		if got := string(sm[i]); got != ArgoCDInstallVersion {
+			t.Errorf("Renovate reads currentValue %s from %s, want %s", got, path, ArgoCDInstallVersion)
+		}
+		return
+	}
+	t.Fatal("renovate.json has no customManagers entry for argoproj/argo-cd")
 }

@@ -33,8 +33,13 @@ const (
 	// DefaultGiteaHostURL is the loopback NodePort URL used by host-network Booty.
 	DefaultGiteaHostURL = "http://127.0.0.1:30300"
 
-	// ArgoCDInstallVersion pins the Day-0 Argo CD bootstrap manifest version.
-	ArgoCDInstallVersion = "v2.14.2"
+	// ArgoCDInstallVersion pins the Argo CD release that Day-0 installs and
+	// that the self-managed argocd/kustomization.yaml renders
+	// (core_manifests.go). It must be v3.6.0 or later: Booty's Applications
+	// use ServerSideApply=true, and 3.6 is the first release that diffs those
+	// with Server-Side Diff by default. Earlier releases default to a
+	// structured-merge diff whose compiled-in schema lags Kubernetes (B14).
+	ArgoCDInstallVersion = "v3.6.7"
 
 	// DefaultArgoCDInstallURL is the pinned upstream Argo CD install manifest applied
 	// during Day-0 bootstrap before the root Application CR is created.
