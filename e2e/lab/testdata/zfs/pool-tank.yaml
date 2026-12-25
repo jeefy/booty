@@ -1,0 +1,17 @@
+# Phase 3: node1's pool, a mirror of the first two SATA spares
+# (labenv.Node1). Devices are by-id names; Booty resolves them under
+# /dev/disk/by-id.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSPool
+metadata:
+  name: tank
+spec:
+  nodeName: node1
+  poolName: tank
+  ashift: 12
+  vdevs:
+    - class: data
+      layout: mirror
+      devices:
+        - ata-QEMU_HARDDISK_LABN1D1
+        - ata-QEMU_HARDDISK_LABN1D2

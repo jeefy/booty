@@ -1,0 +1,17 @@
+# Phase 5: a dataset.rollback ZFSJob that kubectl creates past Booty's
+# typed-confirmation check, so the agent's own check must refuse it:
+# spec.confirm must equal the dataset path, tank/data.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSJob
+metadata:
+  name: lab-p5-wrong-confirm
+  namespace: booty-zfs
+spec:
+  nodeName: node1
+  action: dataset.rollback
+  targetRef:
+    kind: ZFSDataset
+    name: tank-data
+  parameters:
+    snapshot: lab-p5-a
+  confirm: tank/wrong

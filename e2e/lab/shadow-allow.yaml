@@ -1,0 +1,37 @@
+# Intended differences between Booty v1.1.0 and the #104 build that
+# TestShadow accepts (e2e/lab/shadow_test.go, spec §6.3). Loaded strictly
+# by shadow.LoadAllow; every entry needs a reason.
+#
+# dataDir: data-dir changes only the #104 run makes to its clone, as a
+#   path.Match pattern (relative, slash-separated) and a kind (added,
+#   removed, changed). auth/ cannot be listed: shadow/no-auth-platform-off
+#   judges it (S1).
+# logs: regular expressions on the msg of WARN and ERROR records that #104
+#   logs and v1.1.0 does not log on the same data.
+# renders: JSON fields that may differ in the answer to a request path
+#   (query string ignored). Dot paths; "*" matches any key or index.
+
+dataDir:
+  - path: platform
+    kind: added
+    reason: >-
+      catalog.Open (pkg/catalog/manager.go:116) and alerts.Open
+      (pkg/alerts/manager.go:50) create the platform state dir at every
+      start, also with --platform=off. It stays empty.
+
+logs:
+  - msg: '^!!! API AUTHENTICATION IS DISABLED \(--auth=none\) !!!'
+    reason: >-
+      cmd/auth.go:36 warns at every start without OIDC. v1.1.0 has no API
+      authentication at all, so #104 with --auth=none is no weaker; it only
+      says so.
+
+renders:
+  - path: /info
+    ignoreJSON:
+      - booty.version
+      - booty.timestamp
+      - syncErrors.*.at
+    reason: >-
+      The build's own version and timestamp, and the time each blackholed
+      upstream sync failed, differ between any two runs.

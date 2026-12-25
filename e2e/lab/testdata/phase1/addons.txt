@@ -1,0 +1,8 @@
+ADDON          STATE    SUMMARY
+backups        off      provider=s3 bucket=<unset> creds=false daily="0 2 * * *" weekly="0 3 * * 0"
+kured          on       window=08:00-17:00 (UTC) period=15m safety-net=on
+descheduler    on       schedule="*/10 * * * *" pods=40%/65%
+spegel         on       ports=30020/30021 registries=4
+storage        off      parent=<unset> snapshots=<unset> zvol=off default=none reclaim=Delete
+coredns        on       upstreams=1.1.1.1,9.9.9.9
+adguard        on       replicas=2 ip=10.77.0.201 rewrites=0

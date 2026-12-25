@@ -1,0 +1,134 @@
+{
+  "state": {
+    "mode": "solo",
+    "clusterName": "homelab",
+    "controlPlaneEndpoint": "10.77.0.11",
+    "networking": {
+      "exposure": "custom",
+      "domain": "lab.booty.test",
+      "metallbPool": "10.77.0.200-10.77.0.220",
+      "tls": "local-ca"
+    },
+    "monitoring": "prometheus",
+    "giteaDB": "sqlite",
+    "addons": {
+      "initialized": true,
+      "backups": {
+        "enabled": false,
+        "provider": "s3",
+        "region": "us-east-1",
+        "dailySchedule": "0 2 * * *",
+        "weeklySchedule": "0 3 * * 0",
+        "dailyTTL": "168h0m0s",
+        "weeklyTTL": "336h0m0s",
+        "includedNamespaces": [
+          "argocd",
+          "gitea",
+          "monitoring",
+          "velero",
+          "adguard",
+          "default"
+        ]
+      },
+      "kured": {
+        "enabled": true,
+        "period": "15m",
+        "timeZone": "UTC",
+        "startTime": "08:00",
+        "endTime": "17:00",
+        "rebootDays": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
+        ],
+        "uncordonSafetyNet": true
+      },
+      "descheduler": {
+        "enabled": true,
+        "schedule": "*/10 * * * *",
+        "lowNodePodThreshold": 40,
+        "targetPodThreshold": 65
+      },
+      "spegel": {
+        "enabled": true,
+        "mirroredRegistries": [
+          "https://docker.io",
+          "https://ghcr.io",
+          "https://quay.io",
+          "https://registry.k8s.io"
+        ],
+        "hostPort": 30020,
+        "nodePort": 30021
+      },
+      "dns": {
+        "corednsEnabled": true,
+        "adguardEnabled": true,
+        "adguardReplicas": 2,
+        "adguardIP": "10.77.0.201",
+        "adguardSecondaryIP": "10.77.0.202",
+        "upstreams": [
+          "1.1.1.1",
+          "9.9.9.9"
+        ]
+      },
+      "storage": {
+        "enabled": false,
+        "zvol": false,
+        "reclaimPolicy": "Delete"
+      },
+      "dex": {
+        "enabled": false
+      },
+      "fleet": {
+        "enabled": false
+      }
+    },
+    "pxeEnabled": false,
+    "bootstrap": {
+      "phase": "ready",
+      "startedAt": "2026-12-21T10:00:00Z",
+      "completedAt": "2026-12-21T10:09:41Z",
+      "steps": [
+        {
+          "name": "cluster-ready",
+          "status": "ready",
+          "updatedAt": "2026-12-21T10:09:41Z"
+        },
+        {
+          "name": "storage",
+          "status": "ready",
+          "updatedAt": "2026-12-21T10:09:41Z"
+        },
+        {
+          "name": "gitea-bootstrap",
+          "status": "ready",
+          "updatedAt": "2026-12-21T10:09:41Z"
+        },
+        {
+          "name": "gitops-seed",
+          "status": "ready",
+          "updatedAt": "2026-12-21T10:09:41Z"
+        },
+        {
+          "name": "argocd-bootstrap",
+          "status": "ready",
+          "updatedAt": "2026-12-21T10:09:41Z"
+        }
+      ],
+      "repo": "homelab/homelab",
+      "bootyImage": "10.77.0.1:5000/booty:0123456789ab"
+    }
+  },
+  "canPromote": true,
+  "canDowngrade": false,
+  "promoteWarnings": [
+    "One-way transition: promoting from solo mode to fleet mode cannot be reversed back to solo mode."
+  ],
+  "k0sCached": false,
+  "k0sVersion": "v1.36.4+k0s.0",
+  "bootyURL": "http://10.77.0.11:8080"
+}

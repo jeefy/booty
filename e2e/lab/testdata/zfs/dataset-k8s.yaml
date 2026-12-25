@@ -1,0 +1,12 @@
+# Phase 4: the storage addon's parent dataset (--parent-dataset tank/k8s).
+# democratic-csi creates its volumes below tank/k8s/datasets and
+# tank/k8s/zvols.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSDataset
+metadata:
+  name: tank-k8s
+spec:
+  nodeName: node1
+  poolRef: tank
+  path: tank/k8s
+  type: filesystem

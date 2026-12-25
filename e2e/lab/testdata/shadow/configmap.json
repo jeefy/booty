@@ -1,0 +1,16 @@
+{
+    "apiVersion": "v1",
+    "data": {
+        "authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ1oS3xd4m9gq0Gm4bT0p5a6m1xRk8p6H4d2v0T0t5nM shadow@example\n",
+        "ignition.yaml": "variant: flatcar\nversion: 1.1.0\nstorage:\n  files:\n    - path: /etc/shadow-fixture\n      mode: 0644\n      contents:\n        inline: fixture\n",
+        "join.sh": "#!/bin/sh\nkubeadm join 192.0.2.1:6443 --token abcdef.0123456789abcdef --discovery-token-unsafe-skip-ca-verification\n"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+        "creationTimestamp": "2026-01-01T00:00:00Z",
+        "name": "booty-config",
+        "namespace": "kube-system",
+        "resourceVersion": "1",
+        "uid": "00000000-0000-0000-0000-000000000000"
+    }
+}

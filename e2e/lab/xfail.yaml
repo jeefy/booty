@@ -1,0 +1,212 @@
+# Expected failures of the lab suite, loaded by report.LoadXFail.
+#
+# Each entry is a YAML list item with these keys:
+#   id:     report ID: phase<N>/<item> for a phase item (labtest.Item),
+#           shadow/<check> for a TestShadow check (shadow.Checker)
+#   defect: defect ID (B5, A1, ...): the lab spec's Appendix A, or the
+#           Defects list in docs/lab.md
+#   reason: why the item fails while the defect is open
+#   issue:  optional link
+#
+# A listed item that fails is reported as xfail. A listed item that passes is
+# reported as unexpected-pass and fails the run: delete its entry once the
+# defect is fixed. The entries follow this header, grouped by phase.
+- id: phase1/up-join-zfs-label
+  defect: Z2
+  issue: https://github.com/jeefy/booty/issues/112
+  reason: bootyctl up and join have no --zfs flag, so nothing labels ZFS-capable nodes booty.dev/zfs=true; the lab labels them with kubectl in phase1/zfs-label
+- id: phase1/spegel-healthy
+  defect: B5
+  issue: https://github.com/jeefy/booty/issues/113
+  reason: the Spegel values use the stock containerd socket and content paths, not k0s's /run/k0s/containerd.sock, so the DaemonSet does not become ready on k0s
+- id: phase1/default-image-not-latest
+  defect: Z3
+  issue: https://github.com/jeefy/booty/issues/114
+  reason: with $BOOTY_IMAGE set, a bootstrap without --booty-image records no image and Booty renders ghcr.io/jeefy/booty:latest for the in-cluster jobs and the ZFS agent; the probe runs pkg/platform's RunBootstrap and RenderGitOpsRepo and needs both the recorded image and the render to use $BOOTY_IMAGE, so a fix only in bootyctl, the HTTP handler or RenderGitOpsRepo does not flip it
+- id: phase1/velero
+  defect: B16
+  issue: https://github.com/jeefy/booty/issues/115
+  reason: after `platform backups --enable` the item waits for the velero Application to be Synced/Healthy, and the velero node-agent DaemonSet crash-loops (unexpected directory structure for host-pods volume; it mounts /var/lib/kubelet/pods, but k0s's kubelet root is /var/lib/k0s/kubelet), so the Application stays Progressing
+- id: phase2/oidc-ca-file
+  defect: B10
+  issue: https://github.com/jeefy/booty/issues/116
+  reason: booty has no --oidcCAFile flag; the lab trusts Dex through node1's OS trust store instead
+- id: phase2/up-preserves-booty-env
+  defect: B10
+  issue: https://github.com/jeefy/booty/issues/116
+  reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
+- id: phase2/watchdog-history-notify-token
+  defect: A1
+  issue: https://github.com/jeefy/booty/issues/117
+  reason: under --auth=oidc the auth middleware treats the notify token as an OIDC bearer token and answers 401 before the handler checks it
+- id: phase2/roles-comma-separated
+  defect: A3
+  issue: https://github.com/jeefy/booty/issues/118
+  reason: BOOTY_AUTHADMINS is split on whitespace only, so a comma-separated list is one entry that matches nobody
+- id: phase2/role-none-hides-actions
+  defect: A5
+  issue: https://github.com/jeefy/booty/issues/119
+  reason: the UI hides data-requires actions only for the viewer and operator roles, so a user with role none sees them
+- id: phase2/logout
+  defect: A2
+  issue: https://github.com/jeefy/booty/issues/120
+  reason: the UI's Log out link sends GET /auth/logout, which answers 405, so the session stays
+- id: phase5/snapshots-browse
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the ZFS agent chroots into /proc/1/root without entering the host mount namespace (pkg/zfs/exec/runner.go), so zfs sees no mounts and snapshot browse answers 409 "is not mounted" (pkg/zfs/agent/browse.go:168-177)
+- id: phase5/snapshots-download
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the chrooted ZFS agent sees every dataset unmounted, so the snapshot file download answers 409 "is not mounted" (pkg/zfs/agent/browse.go:168-177)
+- id: phase5/snapshots-download-413
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the chrooted ZFS agent answers 409 "is not mounted" before it checks the file size, so an oversized download gets 409, not 413
+- id: phase5/snapshots-diff
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: zfs diff refuses the datasets the chrooted ZFS agent sees as unmounted, so the snapshot diff answers 500
+- id: phase5/ui-snapshots-browse
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the web UI's snapshot browse and diff get the agent's 409 and 500 for datasets the chrooted agent sees as unmounted
+- id: phase5/gitops-tracked
+  defect: Z8
+  issue: https://github.com/jeefy/booty/issues/126
+  reason: Booty finds a ZFS object's Argo CD owner by the label argocd.argoproj.io/instance (pkg/zfs/service/preview.go:196-206), which Argo CD v3.6.7 does not write (it tracks by the annotation argocd.argoproj.io/tracking-id), so the preview names no owner
+- id: phase5/gitops-apply-not-direct
+  defect: Z8
+  issue: https://github.com/jeefy/booty/issues/126
+  reason: Booty does not see that Argo CD manages tank-gitops (argocd.argoproj.io/instance), so bootyctl zfs apply without --gitops applies the change itself instead of committing it or returning a patch
+- id: phase5/ui-pool-vdevs
+  defect: Z9
+  issue: https://github.com/jeefy/booty/issues/127
+  reason: the pool card prints v.type, which the CRD does not have (the field is layout), so every vdev line reads stripe (web/src/views/ZFSView.vue:421)
+- id: phase5/ui-job-progress
+  defect: Z10
+  issue: https://github.com/jeefy/booty/issues/128
+  reason: the jobs table prints status.progress (web/src/views/ZFSView.vue:776), but the agent writes status.progressPct, so the progress cell stays empty
+- id: phase5/cli-job-progress
+  defect: Z10
+  issue: https://github.com/jeefy/booty/issues/128
+  reason: bootyctl zfs list jobs appends status.progress to the status (cmd/bootyctl/zfs.go:101), but the agent writes status.progressPct, so no progress shows
+- id: phase8/rollback-override
+  defect: F8
+  issue: https://github.com/jeefy/booty/issues/136
+  reason: bootyctl fleet fleets rollback has no --override-image-check, so a rollback to an image the check blocks cannot be overridden from the CLI
+- id: phase8/resume-override
+  defect: F8
+  issue: https://github.com/jeefy/booty/issues/136
+  reason: bootyctl fleet fleets resume has no --override-image-check, although the resume endpoint accepts imageCheckOverride
+- id: phase8/apply-override-check-error
+  defect: F12
+  issue: https://github.com/jeefy/booty/issues/137
+  reason: gateImage answers 409 "image check running" before it looks at imageCheckOverride (pkg/server/fleet_imagecheck.go:153), and every write restarts a check that ended in an error, so an image whose check fails cannot be overridden
+- id: shadow/no-auth-platform-off
+  defect: S1
+  issue: https://github.com/jeefy/booty/issues/138
+  reason: >-
+    #104 creates auth/notify.token at every start (cmd/main.go:524,
+    auth.LoadOrCreateKey), also with --platform=off. M0 creates it only when
+    the platform is on.
+- id: shadow/rollback-v110-denies
+  defect: S3
+  issue: https://github.com/jeefy/booty/issues/140
+  reason: >-
+    v1.1.0 serves every data-dir file over TFTP and /data/, auth/ and
+    platform/ included. The released binary never changes, so this entry
+    stays; v1.1.1 (M0b) backports the deny list and shadow/rollback-v111
+    must pass.
+- id: shadow/no-notify-token-write
+  defect: S2
+  issue: https://github.com/jeefy/booty/issues/139
+  reason: >-
+    #104 starts the notify-token Secret loop whenever a notify token exists
+    (pkg/server/http.go:240-242), also with --platform=off, and PATCHes
+    renovate/booty-notify-token through --kubeconfig. M0 gates the loop on
+    the platform mode.
+- id: phase3/list-devices
+  defect: Z13
+  issue: https://github.com/jeefy/booty/issues/121
+  reason: Bluefin Server has no smartctl, and the agent takes a disk's serial and WWN only from smartctl (pkg/zfs/agent/reconcile.go:331-333, Z4), so every ZFSBlockDevice has an empty spec.serial and the check for the LABN1D* and LABN2D1 serials fails
+- id: phase3/smart
+  defect: Z13
+  issue: https://github.com/jeefy/booty/issues/121
+  reason: Bluefin Server has no smartctl, so the agent reads no SMART data and every ZFSBlockDevice is SMARTAvailable=False/NoData with smartHealth UNKNOWN (pkg/zfs/agent/reconcile.go:388-391)
+- id: phase3/pool-mirror-apply
+  defect: Z14
+  issue: https://github.com/jeefy/booty/issues/122
+  reason: zpool status names a whole-disk vdev by its -part1 link, and the agent's desired-state check matches the pool's leaves to the spec's devices without resolving partitions to their disk (pkg/zfs/agent/desired.go:131-139; Facts records each -part1 leaf as a device of its own, pkg/zfs/agent/jobs.go:312-319), so it finds D1 and D2 missing, plans a zpool add, and the DeviceInPool guard blocks it; tank is ONLINE but stays Reconciled=False/Blocked, never InSync
+- id: phase3/datasets-mounted
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the ZFS agent runs zfs chrooted into /proc/1/root without the host mount namespace (pkg/platform/zfs.go:206, pkg/zfs/exec/runner.go:66-108), so tank and tank/data are not mounted on node1 after it creates them; the item then mounts them from the host so phases 4 and 5 run
+- id: phase3/encryption-setup
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the agent creates tank/secure with zfs chrooted into /proc/1/root without the host mount namespace (pkg/platform/zfs.go:206, pkg/zfs/exec/runner.go:66-108), so it is not mounted on node1 afterwards; the item then mounts it from the host so the marker can be written
+- id: phase3/reboot-pool-imported
+  defect: Z15
+  issue: https://github.com/jeefy/booty/issues/123
+  reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent then tries zpool create again for the pool that is not imported (pkg/zfs/agent/desired.go:113-129) instead of importing it; the item imports tank from the host so the later items run
+- id: phase3/encryption-unlock-job
+  defect: Z11
+  issue: https://github.com/jeefy/booty/issues/124
+  reason: the job's zfs mount tank/secure (pkg/zfs/plan/job.go:430-432) runs chrooted into /proc/1/root without the host mount namespace (pkg/zfs/exec/runner.go:66-108), so it fails with Invalid argument below the host's /tank mount and the job ends Failed after zfs load-key succeeded; the item mounts tank/secure from the host to read the marker
+- id: phase4/snapshot-restore
+  defect: Z16
+  issue: https://github.com/jeefy/booty/issues/125
+  reason: Booty runs democratic-csi's csi-snapshotter with --node-deployment=true (pkg/platform/storage_templates.go:157-161), which then watches only the VolumeSnapshotContents labelled snapshot.storage.kubernetes.io/managed-by=<its node>, but the snapshot-controller values (pkg/platform/storage_templates.go:65-75) leave out --enable-distributed-snapshotting, so the controller never sets that label, no sidecar calls CreateSnapshot, and the zfs-dataset VolumeSnapshot stays readyToUse=false with no error
+- id: phase4/zvol-snapshot-restore
+  defect: Z16
+  issue: https://github.com/jeefy/booty/issues/125
+  reason: as in snapshot-restore, the zfs-zvol VolumeSnapshot stays readyToUse=false with no error; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so it never labels the VolumeSnapshotContent snapshot.storage.kubernetes.io/managed-by=<node>, and the node-deployed csi-snapshotter watches only labelled contents (pkg/platform/storage_templates.go:157-161)
+- id: phase4/reclaim-delete
+  defect: Z16
+  issue: https://github.com/jeefy/booty/issues/125
+  reason: the item deletes p4-restore, the claim snapshot-restore restores from VolumeSnapshot p4-snap; that snapshot never becomes ready (the snapshot-controller runs without --enable-distributed-snapshotting, pkg/platform/storage_templates.go:65-75), so snapshot-restore never creates p4-restore and the item finds no claim
+- id: phase4/reclaim-retain
+  defect: Z16
+  issue: https://github.com/jeefy/booty/issues/125
+  reason: the item first deletes VolumeSnapshot p4-snap, and that delete never finishes; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent, nothing deletes it, p4-snap keeps its volumesnapshot-bound-protection finalizer, and the Retain check is not reached
+- id: phase4/cleanup
+  defect: Z16
+  issue: https://github.com/jeefy/booty/issues/125
+  reason: namespace lab-csi stays Terminating, because its VolumeSnapshots p4-snap and p4-zvol-snap keep their volumesnapshot-bound-protection finalizers; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so the node-deployed csi-snapshotter never sees their VolumeSnapshotContents and nothing deletes them
+- id: phase6/fleet-enable
+  defect: F13
+  issue: https://github.com/jeefy/booty/issues/129
+  reason: Booty deploys the flightctl 1.4.1 chart through Argo CD (pkg/platform/fleet.go), which runs the chart's Helm hooks on the first sync too; the pre-upgrade migration dry run (PreSync hook Job flightctl-db-migration-1-dryrun, upgradeHooks.databaseMigrationDryRun defaults to true and Booty does not set it) cannot create its pod because its ServiceAccount flightctl-db-migration and the database come from the Sync phase that waits for it, so the first sync never ends; and Secret flightctl-ca-bundle, which flightctl-api, flightctl-remote-access and flightctl-telemetry-gateway mount, is made only by the post-install hook flightctl-ca-bundle-creator, which Argo CD runs as PostSync once those Deployments are healthy. The item records F13 and gets past it (terminate, sync without hooks, make the bundle, sync with hooks)
+- id: phase6/deny-ws2
+  defect: F15
+  issue: https://github.com/jeefy/booty/issues/130
+  reason: bootyctl fleet enrollments deny (POST /api/fleet/enrollmentrequests/<name>/deny, pkg/server/fleet_api.go fleetDecide) sends Flight Control's PUT /api/v1/enrollmentrequests/<name>/approval with approved false, and Flight Control 1.4.1 acts only on approved true (internal/service/enrollmentrequest/handler.go ApproveEnrollmentRequest), so it stores nothing and answers 200 with the request's empty approval (null); bootyctl prints "denied <name>" while the request stays Pending, with no status.approval and no Denied condition, and `enrollments list --state denied` (pkg/fleet/resources.go State) never shows it
+- id: phase6/rendered-resume
+  defect: F16
+  issue: https://github.com/jeefy/booty/issues/131
+  reason: Booty calls Flight Control as its service identity (Dex client_credentials, pkg/platform/fleet.go renderDexFleetClient), whose only groups are flightctl-operator and flightctl-installer (FleetServiceRoleGroup, FleetInstallerRoleGroup), and in Flight Control 1.4.1's static authorization (internal/auth/authz/static.go) neither role grants update on devices/resume, so `bootyctl fleet devices resume` (POST /api/v1/deviceactions/resume, pkg/fleet/devices.go ResumeDevice) gets 403 Forbidden; the item's `devices rendered` drift check runs before the resume
+- id: phase6/console
+  defect: F17
+  issue: https://github.com/jeefy/booty/issues/132
+  reason: with --notty, `bootyctl fleet console` asks for tty=false, and Booty gives the console session no command (pkg/server/fleet_console.go consoleMetadata never sets Command), so the flightctl agent (1.4.1 and 1.4.2, internal/agent/device/console/session.go buildBashCommand) runs `sudo -u <user> --non-interactive` with nothing to run, which prints sudo's usage and exits 1; a scripted, non-TTY console never gets a shell, and the item's console.start audit check is not reached
+- id: phase6/decommission-ws2
+  defect: F16
+  issue: https://github.com/jeefy/booty/issues/131
+  reason: Booty calls Flight Control as its service identity (Dex client_credentials, pkg/platform/fleet.go renderDexFleetClient), whose only groups are flightctl-operator and flightctl-installer (FleetServiceRoleGroup, FleetInstallerRoleGroup), and in Flight Control 1.4.1's static authorization (internal/auth/authz/static.go) neither role grants update on devices/decommission, so `bootyctl fleet devices decommission` (PUT /api/v1/devices/<name>/decommission, pkg/fleet/devices.go DecommissionDevice) gets 403 Forbidden and ws2 stays enrolled in fleet bluefin
+- id: phase7/enable-telemetry
+  defect: B15
+  issue: https://github.com/jeefy/booty/issues/133
+  reason: after `platform fleet --telemetry` the item waits for the monitoring Application to be Synced/Healthy, and every monitoring sync fails; with no receiver enabled Booty renders AlertmanagerConfig booty-receivers with an empty `routes:` (pkg/alerts/manager.go RenderAlertmanagerConfig), which the API server rejects (spec.route.routes in body must be of type array, "null"), so monitoring stays OutOfSync. The item also records F18 (Booty's fleet-telemetry values enable the Prometheus exporter's resource_to_telemetry_conversion, pkg/platform/telemetry.go renderTelemetryValues, and chart 0.184.1's default image, collector-contrib 0.166.0, refuses it while the exporter.prometheus.DisableResourceToTelemetryConversion feature gate is on, so the collector crash-loops) and works around it by committing the gate's opt-out to fleet-telemetry/values.yaml
+- id: phase7/fleet-telemetry
+  defect: F19
+  issue: https://github.com/jeefy/booty/issues/134
+  reason: '`bootyctl fleet telemetry bluefin` fails with 400: Booty''s provider puts the collector''s certificate request (pkg/fleet/telemetry.go OTelCertRequest) in the fleet template, and Flight Control 1.4.1 lets templates reference only .metadata.name and .metadata.labels.<key> (api/core/v1beta1/validation.go), so it rejects {{.DEVICE_ID}} ("template references unsupported field: .DEVICE_ID") and the fleet gets no telemetry provider. The item also records F20 (TelemetryEndpoint sends devices to telemetry.<fleet domain>:4317, pkg/fleet/telemetry.go, but homelab-gateway serves the fleet domain''s TLS passthrough routes only on its fleet-tls listener, port 443, pkg/platform/fleet.go renderFleetGatewayListener, so the device collector gets "connect: no route to host") and gets past both with `fleets apply` of the lab''s booty-telemetry provider: Booty''s collector config on port 443, the same certificate in Flight Control''s certs.d schema, and the device CA'
+- id: phase7/otel-cert
+  defect: F19
+  issue: https://github.com/jeefy/booty/issues/134
+  reason: Booty's certificate request (pkg/fleet/telemetry.go OTelCertRequest) is not in the flightctl agent's certs.d schema either; Flight Control 1.4.1 reads name, provisioner and storage, skips drop-ins without a name (internal/agent/device/certmanager/provider/dropin.go), writes no CA with filesystem storage, and reads certs.d only at start, on SIGHUP and hourly (certmanager/manager.go defaultSyncInterval), while a rollout's default afterupdating hook (packaging/hooks.d/afterupdating/00-default.yaml) reloads the agent only for conf.d. With fleet-telemetry's lab provider the drop-in reaches ws1 but no certificate comes until the agent reloads, so the item records F19 and runs `systemctl reload flightctl-agent` on ws1
+- id: phase7/otlp-in-prometheus
+  defect: F21
+  issue: https://github.com/jeefy/booty/issues/135
+  reason: '`platform fleet --telemetry` sets the flightctl telemetry gateway''s forward to the in-cluster collector only in the flightctl values (pkg/platform/telemetry.go telemetryGatewayValues), which the chart turns into ConfigMap flightctl-telemetry-gateway-config; the gateway reads it at start and its Deployment carries no checksum of it, so the running gateway keeps the config it started with, logs no forward, and drops what devices send, and none of ws1''s OTLP series reach Prometheus. The item records F21, deletes the gateway''s pod and waits for it to log the forward before it waits for the series'

@@ -1,0 +1,15 @@
+# Phase 3: node2's replication target, a single-disk pool on its spare
+# (labenv.Node2). The preview warns NoRedundancy; that is expected.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSPool
+metadata:
+  name: backup
+spec:
+  nodeName: node2
+  poolName: backup
+  ashift: 12
+  vdevs:
+    - class: data
+      layout: stripe
+      devices:
+        - ata-QEMU_HARDDISK_LABN2D1

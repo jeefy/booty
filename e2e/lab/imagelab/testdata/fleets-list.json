@@ -1,0 +1,96 @@
+{
+  "items": [
+    {
+      "apiVersion": "flightctl.io/v1beta1",
+      "kind": "Fleet",
+      "metadata": {
+        "name": "bluefin",
+        "annotations": {
+          "fleet-controller/templateVersion": "bluefin-2"
+        },
+        "generation": 2,
+        "creationTimestamp": "2026-12-21T17:40:03Z",
+        "resourceVersion": "412"
+      },
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "fleet": "bluefin"
+          }
+        },
+        "rolloutPolicy": {
+          "deviceSelection": {
+            "strategy": "BatchSequence",
+            "sequence": [
+              {
+                "limit": 1
+              }
+            ]
+          },
+          "successThreshold": "90%"
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "fleet": "bluefin"
+            }
+          },
+          "spec": {
+            "os": {
+              "image": "10.77.0.1:5000/booty-lab/ws:lab"
+            }
+          }
+        }
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Valid",
+            "status": "True",
+            "reason": "Valid",
+            "lastTransitionTime": "2026-12-21T17:40:04Z"
+          }
+        ]
+      },
+      "osImage": "10.77.0.1:5000/booty-lab/ws:lab"
+    },
+    {
+      "apiVersion": "flightctl.io/v1beta1",
+      "kind": "Fleet",
+      "metadata": {
+        "name": "booty-lab-p8",
+        "annotations": {
+          "fleet-controller/templateVersion": "booty-lab-p8-1"
+        },
+        "generation": 1,
+        "creationTimestamp": "2026-12-21T19:06:10Z",
+        "resourceVersion": "530"
+      },
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "booty-lab-p8": "none"
+          }
+        },
+        "template": {
+          "spec": {
+            "os": {
+              "image": "ttl.sh/booty-lab-0123456789abcdef-vuln@sha256:a15790640a6690aa1730c38cf0a440e2aa44aaca9b0e8931a9f2b0d7cc90fd65"
+            }
+          }
+        }
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Valid",
+            "status": "True",
+            "reason": "Valid",
+            "lastTransitionTime": "2026-12-21T19:06:11Z"
+          }
+        ]
+      },
+      "osImage": "ttl.sh/booty-lab-0123456789abcdef-vuln@sha256:a15790640a6690aa1730c38cf0a440e2aa44aaca9b0e8931a9f2b0d7cc90fd65"
+    }
+  ]
+}
