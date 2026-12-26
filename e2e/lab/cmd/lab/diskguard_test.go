@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -283,6 +284,17 @@ func TestRunStopsTheSuiteOnSignals(t *testing.T) {
 		os.Args = []string{"lab", "test-guard"}
 		main()
 		t.Fatal("main returned instead of exiting")
+	}
+
+	// A child inherits an ignored SIGHUP, so when go test itself runs
+	// under nohup, every child here would start under nohup and the
+	// hangup case's lab would ignore its SIGHUP. Catching SIGHUP gives
+	// the children its default action again, because exec resets a
+	// caught signal and keeps an ignored one. Ignore restores nohup when
+	// the test ends.
+	if signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+		defer signal.Ignore(syscall.SIGHUP)
 	}
 
 	for _, c := range []struct {
