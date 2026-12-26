@@ -243,7 +243,6 @@ The current entries:
 | Report id | Defect | Reason |
 |---|---|---|
 | `phase1/up-join-zfs-label` | Z2 | `bootyctl up` and `join` have no `--zfs` flag, so nothing labels ZFS nodes. |
-| `phase1/spegel-healthy` | B5 | The Spegel values use the stock containerd paths, not k0s's. |
 | `phase1/default-image-not-latest` | Z3 | With `BOOTY_IMAGE` set, a bootstrap without `--booty-image` records no image, and Booty renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs and the ZFS agent. |
 | `phase1/velero` | B16 | The velero node-agent DaemonSet crash-loops, so the velero Application stays Progressing. |
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
@@ -294,7 +293,6 @@ The current entries:
 
 The defects the lab tracks, and the items they fail:
 - **Platform:**
-  - B5: the Spegel values use the stock containerd paths, not k0s's. `phase1/spegel-healthy`.
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
   - B15: the monitoring AlertmanagerConfig renders `spec.route.routes: null` when no receiver is enabled. `phase7/enable-telemetry`.
   - B16: the velero node-agent DaemonSet crash-loops on k0s. `phase1/velero`.
@@ -369,7 +367,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 19 | A scratch S3 bucket (MinIO is fine) for Velero, and a registry with one signed image and one unsigned image. | `phase0/services-healthy`<br>`phase1/velero`<br>`phase8/push-images`<br>`phase8/sign-images` | MinIO on 10.77.0.1:19000 is the Velero bucket. Phase 8 pushes and signs its images on ttl.sh. |
 | 20 | `zfs version` reports ≥ 2.3 on node1/node2 (the agent uses `-j`). *Risk: older ZFS breaks every parser.* | `phase0/node1-provision`<br>`phase0/node2-provision` | Provisioning fails unless `zfs version -j` names ZFS 2.3 or newer. |
 | 24 | `sudo bootyctl up --monitoring prometheus` on node1 (Gitea starts on sqlite). | `phase1/up`<br>`phase1/up-join-zfs-label` | Runs as root over SSH with `--monitoring prometheus --exposure custom --domain lab.booty.test`. Z2: there is no `--zfs` flag. |
-| 26 | `bootyctl platform status --watch` reaches done. Gitea is seeded and the Argo CD app-of-apps is Synced/Healthy. | `phase1/bootstrap`<br>`phase1/argo-apps-healthy`<br>`phase1/spegel-healthy`<br>`phase1/coredns-addon`<br>`phase1/envoy-vip`<br>`phase1/platform-ca` | B5 (Spegel) keeps one Application from staying Synced/Healthy. |
+| 26 | `bootyctl platform status --watch` reaches done. Gitea is seeded and the Argo CD app-of-apps is Synced/Healthy. | `phase1/bootstrap`<br>`phase1/argo-apps-healthy`<br>`phase1/spegel-healthy`<br>`phase1/coredns-addon`<br>`phase1/envoy-vip`<br>`phase1/platform-ca` |  |
 | 28 | **Gitea SQLite→Postgres** (unverified): create a test repo and user, then | `phase1/gitea-db-postgres-before-bootstrap`<br>`phase1/gitea-db-postgres-rejected` | B4: Booty has no SQLite-to-Postgres migration for Gitea, so it rejects `--gitea-db postgres` before and after bootstrap. The items check the rejection, and that the test repo and user survive it, not a migration. |
 | 31 | **Argo CD adoption**: re-run `bootyctl platform bootstrap` against the running platform. | `phase1/argo-adoption` |  |
 | 34 | **Alertmanager proxy**: `bootyctl alert ...` and the web Alerts view list active alerts and create and delete a silence through `alertmanager-operated:9093`. | `phase1/alertmanager-proxy`<br>`phase1/ui-alerts` | Only partly met: `bootyctl alert` has only `list`, `add` and `test`, so the CLI lists alerts but cannot create or delete a silence. `phase1/alertmanager-proxy` does that through Booty's API, and `phase1/ui-alerts` through the web Alerts view. |
@@ -424,6 +422,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 |---|---|
 | `phase1/k0s-var-lib` | Install-layout acceptance (B12, [install-layout spec](superpowers/specs/2026-12-22-bootyctl-install-layout-design.md) §5): `bootyctl up` runs k0s from `/var/lib/booty/bin/k0s` on Bluefin Server, with no `/usr/local` shim. |
 | `phase1/data-bin-404` | Install-layout acceptance (§5): Booty's `/data/` route answers 404 for the k0s binary it keeps under its default data dir. |
+| `phase1/spegel-mirror` | B5: neither Booty nor the lab sets containerd's `config_path` on k0s (phase 1 removes the drop-in older lab builds wrote), so a pull on node1 must reach Spegel through containerd's default `config_path`, which reads the mirror config Spegel writes to `/etc/containerd/certs.d`. |
 | `phase1/node-health-failed-units` | Install-layout acceptance (B13, §5): node2's health report, from the node-health script `bootyctl join` installs, lists a failed unit and is empty once the unit is reset. |
 | `phase2/watchdog-history-admin` | The admin side of the A1 probe: an admin can read the deploy watchdog's history route under OIDC. |
 | `phase2/watchdog-history-notify-token` | A1: the deploy watchdog calls the same route with the notify token, which must keep working under OIDC. |

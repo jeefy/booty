@@ -61,6 +61,13 @@ const (
 	TokensManifest  = ManifestsDir + "/tokens.yaml"
 	ContainerdDir   = DataDir + "/containerd"
 
+	// ContainerdSocket and ContainerdContentDir are the socket and the
+	// content store of the containerd k0s runs. Stock containerd's are
+	// /run/containerd/containerd.sock and
+	// /var/lib/containerd/io.containerd.content.v1.content.
+	ContainerdSocket     = "/run/k0s/containerd.sock"
+	ContainerdContentDir = ContainerdDir + "/io.containerd.content.v1.content"
+
 	ScriptDir          = "/opt/booty"
 	ClusterReadyScript = ScriptDir + "/cluster-ready.sh"
 

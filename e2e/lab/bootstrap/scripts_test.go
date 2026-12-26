@@ -95,6 +95,19 @@ func TestVeleroManifests(t *testing.T) {
 	}
 }
 
+func TestPullPod(t *testing.T) {
+	objs := docs(t, PullPod("lab-spegel-pull-1", "node1", platform.LocalPathHelperImage))
+	if len(objs) != 1 || objs[0]["kind"] != "Pod" {
+		t.Fatalf("PullPod = %v", objs)
+	}
+	spec := objs[0]["spec"].(map[string]any)
+	ctr := spec["containers"].([]any)[0].(map[string]any)
+	if spec["nodeName"] != "node1" || spec["restartPolicy"] != "Never" ||
+		ctr["image"] != platform.LocalPathHelperImage || ctr["imagePullPolicy"] != "Always" {
+		t.Errorf("PullPod spec = %v", spec)
+	}
+}
+
 func TestVeleroDone(t *testing.T) {
 	for _, p := range []string{"", "New", "InProgress", "Finalizing"} {
 		if done, err := VeleroDone("Backup", "b", p); done || err != nil {

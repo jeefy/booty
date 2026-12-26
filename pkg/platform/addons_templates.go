@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+
+	"github.com/jeefy/booty/pkg/cluster/k0s"
 )
 
 // Pinned addon chart versions and container images matching homelab defaults.
@@ -587,14 +589,23 @@ deschedulerPolicy:
 
 // --- Spegel (Peer-to-Peer OCI Registry Mirror) ---
 
+// DefaultSpegelHostPort and DefaultSpegelNodePort are Spegel's registry
+// ports when SpegelConfig leaves them 0. The chart's configuration init
+// container writes http://<node IP>:<port> for both as mirror targets into
+// each mirrored registry's hosts.toml on the node.
+const (
+	DefaultSpegelHostPort = 30020
+	DefaultSpegelNodePort = 30021
+)
+
 func renderSpegelValues(st State, cfg SpegelConfig) string {
 	hostPort := cfg.HostPort
 	if hostPort <= 0 {
-		hostPort = 30020
+		hostPort = DefaultSpegelHostPort
 	}
 	nodePort := cfg.NodePort
 	if nodePort <= 0 {
-		nodePort = 30021
+		nodePort = DefaultSpegelNodePort
 	}
 	registries := cfg.MirroredRegistries
 	if len(registries) == 0 {
@@ -612,13 +623,21 @@ func renderSpegelValues(st State, cfg SpegelConfig) string {
 			fmt.Fprintf(&regLines, "    - %s\n", r)
 		}
 	}
+	// The chart's hostPaths default to stock containerd's socket and
+	// content store; k0s runs its own. The registry config path stays at
+	// the chart's /etc/containerd/certs.d, which k0s's containerd reads by
+	// default (config_path /etc/containerd/certs.d:/etc/docker/certs.d).
+	containerd := ""
+	if st.onK0s() {
+		containerd = fmt.Sprintf("  containerdSock: %s\n  containerdContentPath: %s\n", k0s.ContainerdSocket, k0s.ContainerdContentDir)
+	}
 	return fmt.Sprintf(`spegel:
   mirroredRegistries:
 %s  resolveTags: true
   prependExisting: true
   mirrorResolveTimeout: 20ms
   mirrorResolveRetries: 3
-
+%s
 service:
   registry:
     hostPort: %d
@@ -633,7 +652,7 @@ resources:
     memory: 64Mi
   limits:
     memory: 128Mi
-`, regLines.String(), hostPort, nodePort, st.Monitoring == MonitoringPrometheus)
+`, regLines.String(), containerd, hostPort, nodePort, st.Monitoring == MonitoringPrometheus)
 }
 
 // --- CoreDNS + AdGuard Home ---

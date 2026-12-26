@@ -159,18 +159,25 @@ func firewallScript() string {
 
 // containerdFiles are the files that make k0s's containerd pull the #104
 // image from the lab registry and docker.io images through the lab cache
-// (spec §4.4). k0s imports /etc/k0s/containerd.d/*.toml into its containerd
-// configuration; config_path points the CRI image service at certs.d.
+// (spec §4.4). They are hosts.toml files only. k0s's containerd reads
+// /etc/containerd/certs.d through containerd's default config_path, as on
+// a user's host, so phase1/spegel-mirror tests that default (B5).
 func containerdFiles() map[string]string {
 	ca := fmt.Sprintf("  ca = %q\n", NodeCAPath)
 	return map[string]string{
-		"/etc/k0s/containerd.d/booty-lab-registry.toml": "version = 3\n\n[plugins.\"io.containerd.cri.v1.images\".registry]\n  config_path = \"/etc/containerd/certs.d\"\n",
 		"/etc/containerd/certs.d/docker.io/hosts.toml": "server = \"https://registry-1.docker.io\"\n\n" +
 			fmt.Sprintf("[host.\"https://%s\"]\n  capabilities = [\"pull\", \"resolve\"]\n", labenv.CacheAddr) + ca,
 		"/etc/containerd/certs.d/" + labenv.RegistryAddr + "/hosts.toml": fmt.Sprintf("server = \"https://%s\"\n\n", labenv.RegistryAddr) +
 			fmt.Sprintf("[host.\"https://%s\"]\n  capabilities = [\"pull\", \"resolve\", \"push\"]\n", labenv.RegistryAddr) + ca,
 	}
 }
+
+// StaleContainerdDropIn is the k0s containerd drop-in that ProvisionNode
+// wrote before B5's fix. It set config_path to /etc/containerd/certs.d
+// itself, so pulls read certs.d whatever containerd's default is. A phase 0
+// checkpoint taken before the fix still has it, so phase 1 removes it from
+// each node before k0s first starts there.
+const StaleContainerdDropIn = "/etc/k0s/containerd.d/booty-lab-registry.toml"
 
 // writeScript writes stdin to path with mode 0644, creating the parent
 // directory, and replaces path in one rename.

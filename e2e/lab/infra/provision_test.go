@@ -102,7 +102,6 @@ func TestCheckZFSVersion(t *testing.T) {
 func TestContainerdFiles(t *testing.T) {
 	ca := `  ca = "/etc/pki/ca-trust/source/anchors/booty-lab-ca.crt"` + "\n"
 	want := map[string]string{
-		"/etc/k0s/containerd.d/booty-lab-registry.toml":     "version = 3\n\n[plugins.\"io.containerd.cri.v1.images\".registry]\n  config_path = \"/etc/containerd/certs.d\"\n",
 		"/etc/containerd/certs.d/docker.io/hosts.toml":      "server = \"https://registry-1.docker.io\"\n\n[host.\"https://10.77.0.1:5001\"]\n  capabilities = [\"pull\", \"resolve\"]\n" + ca,
 		"/etc/containerd/certs.d/10.77.0.1:5000/hosts.toml": "server = \"https://10.77.0.1:5000\"\n\n[host.\"https://10.77.0.1:5000\"]\n  capabilities = [\"pull\", \"resolve\", \"push\"]\n" + ca,
 	}
@@ -113,6 +112,13 @@ func TestContainerdFiles(t *testing.T) {
 	for path, body := range want {
 		if got[path] != body {
 			t.Errorf("%s =\n%s\nwant\n%s", path, got[path], body)
+		}
+	}
+	// B5: the lab pulls with the containerd config a user's host has, so
+	// that phase1/spegel-mirror tests containerd's default config_path.
+	for path := range got {
+		if strings.HasPrefix(path, "/etc/k0s/") {
+			t.Errorf("containerdFiles writes %s: the lab must leave k0s's containerd config as `bootyctl up` writes it", path)
 		}
 	}
 }

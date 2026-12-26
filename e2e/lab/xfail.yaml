@@ -15,10 +15,6 @@
   defect: Z2
   issue: https://github.com/jeefy/booty/issues/112
   reason: bootyctl up and join have no --zfs flag, so nothing labels ZFS-capable nodes booty.dev/zfs=true; the lab labels them with kubectl in phase1/zfs-label
-- id: phase1/spegel-healthy
-  defect: B5
-  issue: https://github.com/jeefy/booty/issues/113
-  reason: the Spegel values use the stock containerd socket and content paths, not k0s's /run/k0s/containerd.sock, so the DaemonSet does not become ready on k0s
 - id: phase1/default-image-not-latest
   defect: Z3
   issue: https://github.com/jeefy/booty/issues/114

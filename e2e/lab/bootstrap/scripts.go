@@ -45,6 +45,36 @@ func ApplyScript(manifest string) string {
 	return labenv.ShellQuote(platform.VarLib.K0sBin(), "kubectl", "apply", "-f", "-") + " <<'BOOTY_LAB_EOF'\n" + manifest + "BOOTY_LAB_EOF\n"
 }
 
+// SpegelHostsFile is the mirror config Spegel writes for docker.io on each
+// node, in /etc/containerd/certs.d: the directory the chart mounts and the
+// first one containerd's default config_path names. Phase 0 writes the same
+// file first (infra.ProvisionNode points docker.io at the lab cache), and
+// Spegel, with prependExisting, puts its own hosts in front of the lab
+// cache's, so the file exists whether or not Spegel wrote to it. Only
+// Spegel's own host entry, http://<node IP>:platform.DefaultSpegelHostPort,
+// shows that it did.
+const SpegelHostsFile = "/etc/containerd/certs.d/docker.io/hosts.toml"
+
+// PullPod returns a pod in namespace default, bound to node, that pulls
+// image even when the node has it (imagePullPolicy Always), then exits.
+func PullPod(name, node, image string) string {
+	return fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: %s
+  namespace: default
+spec:
+  nodeName: %s
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: pull
+    image: %s
+    imagePullPolicy: Always
+    command: ["true"]
+`, name, node, image)
+}
+
 // VeleroTestNamespace holds the object phase 1 backs up, deletes and restores.
 const VeleroTestNamespace = "lab-velero"
 

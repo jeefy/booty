@@ -289,8 +289,8 @@ func DefaultAddonsConfig(mode Mode) AddonsConfig {
 				"https://quay.io",
 				"https://registry.k8s.io",
 			},
-			HostPort: 30020,
-			NodePort: 30021,
+			HostPort: DefaultSpegelHostPort,
+			NodePort: DefaultSpegelNodePort,
 		},
 		DNS: DNSConfig{
 			CoreDNSEnabled:  true,
@@ -774,10 +774,18 @@ func (m *Manager) SetClusterDistribution(d string) {
 // KubeletDir is the kubelet root dir on the cluster's nodes:
 // /var/lib/k0s/kubelet under k0s, /var/lib/kubelet under kubeadm.
 func (st State) KubeletDir() string {
-	if st.ClusterDistribution == DistributionKubeadm {
+	if !st.onK0s() {
 		return KubeadmKubeletDir
 	}
 	return K0sKubeletDir
+}
+
+// onK0s reports whether the cluster runs k0s: any distribution but kubeadm,
+// including empty, which is what `bootyctl up` installs. Every k0s-specific
+// render (kubelet dir, containerd paths, control-plane monitoring) uses it,
+// so they agree on an empty distribution.
+func (st State) onK0s() bool {
+	return st.ClusterDistribution != DistributionKubeadm
 }
 
 // Mode returns the current platform mode.
