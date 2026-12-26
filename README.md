@@ -47,7 +47,7 @@ docker run --rm -it \
   --network=host \
   --cap-drop ALL --cap-add NET_BIND_SERVICE --cap-add NET_RAW \
   -v $PWD/data:/data/ \
-  ghcr.io/jeefy/booty:v1.1.0 \
+  ghcr.io/jeefy/booty:v1.1.1 \
   --serverIP=192.168.1.10
 ```
 
@@ -75,7 +75,8 @@ The `:main` tag tracks the default branch. Release-candidate tags
 (`-rc.N`) do **not** move `:latest`. Base images are pinned by digest.
 Notable changes between releases are listed in [CHANGELOG.md](CHANGELOG.md);
 release notes with upgrade steps live under `docs/releases/`
-([v1.0.0](docs/releases/v1.0.0.md), [v1.1.0](docs/releases/v1.1.0.md)).
+([v1.0.0](docs/releases/v1.0.0.md), [v1.1.0](docs/releases/v1.1.0.md),
+[v1.1.1](docs/releases/v1.1.1.md)).
 
 ## Flags
 

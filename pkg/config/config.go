@@ -340,6 +340,49 @@ func IsBootFile(name string) bool {
 // version pin set via the Web UI.
 const FlatcarPinFile = "flatcar_pin.txt"
 
+// AuthDir and PlatformDir (relative to DataDir) hold the homelab platform
+// release's secrets: the session signing key, notify token and audit log,
+// and the platform state and tokens. 1.1.x never writes them, but it can be
+// rolled back onto a data dir that release used.
+const (
+	AuthDir     = "auth"
+	PlatformDir = "platform"
+)
+
+// DeniedDataPath reports whether a DataDir-relative path must never be served
+// over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
+// temp files and the registry, cluster (CA keys), platform (tokens) and auth
+// (session signing key) trees, plus the bin, libexec and local-path trees the
+// homelab platform release can keep under its data dir (k0s, the booty
+// binary, the node-health script and local-path PersistentVolumes).
+func DeniedDataPath(p string) bool {
+	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
+}
+
+// DeniedDataPathFor is DeniedDataPath with an explicit hardwareMap path, so
+// callers that snapshot config at startup (like the TFTP handler) do not read
+// global viper state during request handling.
+func DeniedDataPathFor(p, hardwareMap string) bool {
+	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
+	// DataPath joins an absolute --hardwareMap onto DataDir like a relative
+	// one, so compare the map without its leading slash.
+	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
+	switch {
+	case rel == "" || rel == ".":
+		return true
+	case rel == hwMap || rel == FlatcarPinFile:
+		return true
+	case strings.HasSuffix(rel, ".tmp"):
+		return true
+	}
+	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", "local-path"} {
+		if rel == dir || strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // DefaultIgnitionFile is the Butane template (relative to DataDir) used when
 // neither --ignitionFile nor a per-host ignitionFile is set. When it does
 // not exist Booty renders an embedded minimal template instead.

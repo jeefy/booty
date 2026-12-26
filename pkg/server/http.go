@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -271,22 +270,7 @@ func newDataHandler(dir string) http.Handler {
 }
 
 func deniedDataPath(p string) bool {
-	clean := path.Clean("/" + p)
-	rel := strings.TrimPrefix(clean, "/")
-	hwMap := filepath.ToSlash(filepath.Clean(viper.GetString(config.HardwareMap)))
-	switch {
-	case rel == "" || rel == ".":
-		return true
-	case rel == hwMap || rel == config.FlatcarPinFile:
-		return true
-	case strings.HasSuffix(rel, ".tmp"):
-		return true
-	case rel == "registry" || strings.HasPrefix(rel, "registry/"):
-		return true
-	case rel == config.ClusterDir || strings.HasPrefix(rel, config.ClusterDir+"/"):
-		return true
-	}
-	return false
+	return config.DeniedDataPath(p)
 }
 
 func (h *dataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

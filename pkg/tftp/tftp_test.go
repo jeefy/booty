@@ -102,6 +102,25 @@ func TestOpenRequestRejectsTraversal(t *testing.T) {
 	}
 }
 
+// An absolute --hardwareMap names a file under DataDir (config.DataPath), so
+// TFTP must deny it by that DataDir-relative name.
+func TestOpenRequestDeniesAbsoluteHardwareMap(t *testing.T) {
+	dir := setupDataDir(t)
+	if err := os.MkdirAll(filepath.Join(dir, "maps"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "maps", "hardware.json"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(Config{HardwareMap: "/maps/hardware.json"})
+	for _, name := range []string{"maps/hardware.json", "maps/../maps/hardware.json"} {
+		if r, err := h.open(name); err == nil {
+			readAll(t, r)
+			t.Errorf("%s must not be served over TFTP", name)
+		}
+	}
+}
+
 func TestOpenRequestServesEmbeddedBootFiles(t *testing.T) {
 	dir := setupDataDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "ipxe.efi"), []byte("STALE ON DISK"), 0o644); err != nil {
@@ -532,4 +551,29 @@ func TestBluefinBIOSFragment(t *testing.T) {
 			t.Fatalf("%s", out)
 		}
 	})
+}
+
+func TestOpenRequestDeniesPrivateTrees(t *testing.T) {
+	dir := setupDataDir(t)
+	for _, name := range []string{"auth/session.key", "cluster/pki/ca.key", "platform/gitea.token", "registry/x", "hardware.json"} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHandler(Config{})
+	for _, name := range []string{"auth/session.key", "auth/../auth/session.key", "cluster/pki/ca.key", "platform/gitea.token", "registry/x", "hardware.json"} {
+		if r, err := h.open(name); err == nil {
+			readAll(t, r)
+			t.Errorf("%s must not be served over TFTP", name)
+		}
+	}
+	if r, err := h.open("plain.txt"); err != nil {
+		t.Fatal(err)
+	} else {
+		readAll(t, r)
+	}
 }
