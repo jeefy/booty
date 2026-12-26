@@ -61,7 +61,7 @@ func runPreflight(dataDir string) preflightReport {
 		r.PrimaryMA = macForIP(ip)
 	}
 	if runtime.GOOS != "linux" {
-		r.Errors = append(r.Errors, fmt.Sprintf("unsupported OS %q: bootyctl host bootstrap requires Linux", runtime.GOOS))
+		r.Errors = append(r.Errors, fmt.Sprintf("unsupported OS %q: bootyctl up and join require Linux", runtime.GOOS))
 	}
 	if !r.IsRoot {
 		r.Errors = append(r.Errors, "must run as root (re-run with sudo)")
@@ -355,8 +355,7 @@ func newUpCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "NOTE: %s not found; install booty binary there and run `systemctl enable --now %s`\n", bootyBin, platform.BootyServiceUnit)
 			}
 
-			_, _ = fmt.Fprintf(out, "\nSolo homelab is up!\n  UI:         http://%s:%d/ui/\n  Bootstrap:  bootyctl --server http://%s:%d bootstrap\n  Kubeconfig: bootyctl --server http://%s:%d kubeconfig -o ~/.kube/config\n  Scale up:   bootyctl --server http://%s:%d fleet promote\n",
-				endpoint, httpPort, endpoint, httpPort, endpoint, httpPort, endpoint, httpPort)
+			_, _ = fmt.Fprint(out, upSummary(endpoint, httpPort))
 			return nil
 		},
 	}
@@ -375,6 +374,18 @@ func newUpCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print rendered units and configuration without modifying the host")
 	return cmd
+}
+
+// upSummary is the closing message of `bootyctl up`. Every bootyctl line in
+// it must name a real command (TestUpSummaryCommandsExist).
+func upSummary(endpoint string, port int) string {
+	server := fmt.Sprintf("http://%s:%d", endpoint, port)
+	return fmt.Sprintf("\nSolo homelab is up!\n"+
+		"  UI:         %s/ui/\n"+
+		"  Bootstrap:  bootyctl --server %s platform bootstrap --watch\n"+
+		"  Kubeconfig: bootyctl --server %s kubeconfig -o ~/.kube/config\n"+
+		"  Scale up:   bootyctl --server %s fleet promote\n",
+		server, server, server, server)
 }
 
 func newJoinCmd() *cobra.Command {

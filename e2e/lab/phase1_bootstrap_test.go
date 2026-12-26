@@ -79,6 +79,9 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if !strings.Contains(out, "Solo homelab is up!") {
 			c.Fatalf("bootyctl up did not print \"Solo homelab is up!\"; see up.log")
 		}
+		if !strings.Contains(out, "platform bootstrap --watch") {
+			c.Errorf("bootyctl up's summary does not name `platform bootstrap --watch` (B1); see up.log")
+		}
 		p1WaitNodes(c, 10*time.Minute, "", labenv.Node1.Name)
 		err = labenv.Eventually(c.Ctx(), 5*time.Minute, p1Poll, func(ctx context.Context) error {
 			return p1Get(ctx, l.HTTP(), labenv.Node1Booty+"/healthz")
