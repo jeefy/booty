@@ -294,7 +294,6 @@ The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
   - B17: the kured-uncordon CronJob runs `/bin/sh` in a kubectl image that has no shell, so every run fails. No item: `phase1/argo-adoption` leaves the cleanup of CronJob runs out of its delete check.
-  - B19: kured never reboots a node under Prometheus monitoring, because Watchdog always fires and every firing alert blocks it. No item.
   - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field, and the descheduler CronJob ends BackoffLimitExceeded. No item.
   - B21: CronJobFailedNoRecovery never fires for a CronJob that never succeeded. No item.
   - B22: Velero's file-system backup may skip the data of local-path volumes (unverified). No item yet: the fix starts with one.
@@ -341,7 +340,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14 and F20 are open but fail no item of their own, and B17, B19–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14 and F20 are open but fail no item of their own, and B17, B20–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 

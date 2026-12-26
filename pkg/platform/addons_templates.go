@@ -321,6 +321,9 @@ spec:
 
 // --- Kured (Reboot Daemon + Uncordon Safety Net) ---
 
+// kuredIgnoredAlerts are the alerts that never block a kured reboot.
+const kuredIgnoredAlerts = "^(Watchdog|InfoInhibitor|RebootRequired)$"
+
 func renderKuredManifest(st State, cfg KuredConfig) string {
 	period := nonEmptyOr(cfg.Period, "15m")
 	tz := nonEmptyOr(cfg.TimeZone, "UTC")
@@ -345,9 +348,13 @@ func renderKuredManifest(st State, cfg KuredConfig) string {
 		"--reboot-days=" + strings.Join(days, ","),
 	}
 	if st.Monitoring == MonitoringPrometheus {
+		// kured counts every firing alert as a reboot blocker except the
+		// ones --alert-filter-regexp matches. Watchdog and InfoInhibitor
+		// always fire, so they must be ignored or no node ever reboots.
+		// --alert-filter-match-only would invert the filter.
 		args = append(args,
 			"--prometheus-url="+DefaultPrometheusServiceURL,
-			"--alert-filter-match-only",
+			"--alert-filter-regexp="+kuredIgnoredAlerts,
 			"--alert-firing-only",
 		)
 	}
