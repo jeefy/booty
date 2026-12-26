@@ -10,6 +10,17 @@ The agent's `/metrics`, `/healthz` and `/readyz` are open; the snapshot
 browse endpoints require the shared token described under
 [Browse and diff](#browse-and-diff-agent-http-same-listener).
 
+## Which nodes run the agent
+
+`bootyctl up` and `bootyctl join` label their node `booty.dev/zfs=true`
+when `/sys/module/zfs` or `/dev/zfs` exists, and print the decision on a
+`ZFS:` line. `--zfs` labels the node anyway, and `--zfs=false` leaves the
+label off. kubelet applies a node's labels only when the node first
+registers, so a re-run of `up` patches the Node: it adds the label, or with
+`--zfs=false` removes it. A re-run of `join` on a node that has registered
+changes no label; use `kubectl label node <name> booty.dev/zfs=true`. A
+netbooted host with the `zfs` extension gets the label from its k0s unit.
+
 ## Z1: API and agent
 
 | Kind | Scope | Purpose |

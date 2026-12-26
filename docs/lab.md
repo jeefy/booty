@@ -242,7 +242,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase1/up-join-zfs-label` | Z2 | `bootyctl up` and `join` have no `--zfs` flag, so nothing labels ZFS nodes. |
 | `phase1/default-image-not-latest` | Z3 | With `BOOTY_IMAGE` set, a bootstrap without `--booty-image` records no image, and Booty renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs and the ZFS agent. |
 | `phase1/velero-fsb` | B22 | Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a restored local-path claim comes back empty. |
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
@@ -296,7 +295,6 @@ The defects the lab tracks, and the items they fail:
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
   - B22: Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a backup keeps no local-path claim's data. `phase1/velero-fsb`.
 - **ZFS:**
-  - Z2: no `booty.dev/zfs` label from `up` or `join`. `phase1/up-join-zfs-label`.
   - Z3: the in-cluster jobs and the agent default to `ghcr.io/jeefy/booty:latest`. `phase1/default-image-not-latest`.
   - Z4: the agent takes a disk's serial and WWN only from SMART and never backfills them. `phase3/list-devices`.
   - Z8: the Argo CD owner is looked up by a label Argo CD v3.6.7 does not write. `phase5/gitops-tracked`, `phase5/gitops-apply-not-direct`.
@@ -359,7 +357,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 18 | LAN DNS or `nip.io` resolves `*.<domain>` to the gateway IP. MetalLB pool is free. | `phase0/dns-and-pool` | dnsmasq on the lab network resolves `*.lab.booty.test` to 10.77.0.200; the MetalLB pool is 10.77.0.200-220. node1 probes every pool address, and the lab host's 10.77.0.1 as the positive control: a probe that misses the host fails the item. |
 | 19 | A scratch S3 bucket (MinIO is fine) for Velero, and a registry with one signed image and one unsigned image. | `phase0/services-healthy`<br>`phase1/velero`<br>`phase8/push-images`<br>`phase8/sign-images` | MinIO on 10.77.0.1:19000 is the Velero bucket. Phase 8 pushes and signs its images on ttl.sh. |
 | 20 | `zfs version` reports ≥ 2.3 on node1/node2 (the agent uses `-j`). *Risk: older ZFS breaks every parser.* | `phase0/node1-provision`<br>`phase0/node2-provision` | Provisioning fails unless `zfs version -j` names ZFS 2.3 or newer. |
-| 24 | `sudo bootyctl up --monitoring prometheus` on node1 (Gitea starts on sqlite). | `phase1/up`<br>`phase1/up-join-zfs-label` | Runs as root over SSH with `--monitoring prometheus --exposure custom --domain lab.booty.test`. Z2: there is no `--zfs` flag. |
+| 24 | `sudo bootyctl up --monitoring prometheus` on node1 (Gitea starts on sqlite). | `phase1/up`<br>`phase1/up-join-zfs-label` | Runs as root over SSH with `--monitoring prometheus --exposure custom --domain lab.booty.test`, and without `--zfs`: `up` finds node1's zfs module and labels node1 `booty.dev/zfs=true` (Z2). |
 | 26 | `bootyctl platform status --watch` reaches done. Gitea is seeded and the Argo CD app-of-apps is Synced/Healthy. | `phase1/bootstrap`<br>`phase1/argo-apps-healthy`<br>`phase1/spegel-healthy`<br>`phase1/coredns-addon`<br>`phase1/envoy-vip`<br>`phase1/platform-ca` |  |
 | 28 | **Gitea SQLite→Postgres** (unverified): create a test repo and user, then | `phase1/gitea-db-postgres-before-bootstrap`<br>`phase1/gitea-db-postgres-rejected` | B4: Booty has no SQLite-to-Postgres migration for Gitea, so it rejects `--gitea-db postgres` before and after bootstrap. The items check the rejection, and that the test repo and user survive it, not a migration. |
 | 31 | **Argo CD adoption**: re-run `bootyctl platform bootstrap` against the running platform. | `phase1/argo-adoption` |  |
@@ -367,7 +365,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 36 | **AdGuard**: `bootyctl platform dns --adguard --adguard-replicas 2`. | `phase1/dns-config`<br>`phase1/adguard` | AdGuard is pinned to 10.77.0.201 and 10.77.0.202 before bootstrap. `phase1/dns-config` also checks that Booty refuses the ingress VIP, 10.77.0.200, as an AdGuard IP (B7), and `phase1/envoy-vip` that MetalLB reserves it for Envoy. |
 | 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero`<br>`phase1/velero-fsb` | B22: `phase1/velero-fsb` also backs up a local-path claim, and its data does not come back. |
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: with `BOOTY_IMAGE` set, a bootstrap without `--booty-image` still renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs. |
-| 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. The lab labels both nodes `booty.dev/zfs=true` itself (Z2). |
+| 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. `join` finds node2's zfs module and labels node2 `booty.dev/zfs=true` (Z2). |
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. A3: `--authAdmins` is split on whitespace only. |
 | 47 | Browser login redirects to Dex and back. The user menu shows the expected role. | `phase2/browser-login`<br>`phase2/logout` | Playwright. A2: Log out sends GET `/auth/logout`, which answers 405. |
 | 48 | `bootyctl login` (device flow), `bootyctl whoami`, and the cache file is mode 0600. A refresh after expiry works. | `phase2/device-login`<br>`phase2/token-cache`<br>`phase2/token-refresh` |  |

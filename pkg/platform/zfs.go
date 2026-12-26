@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// ZFSNodeLabel selects the nodes booty-zfs-agent runs on. Booty sets it at
-// enroll for hosts with the zfs extension.
+// ZFSNodeLabel selects the nodes booty-zfs-agent runs on. A netbooted host
+// with the zfs extension gets it from its k0s unit, and `bootyctl up` and
+// `bootyctl join` set it on a host with ZFS (see --zfs).
 const ZFSNodeLabel = "booty.dev/zfs"
 
 // ZFSNamespace is where the agent runs.

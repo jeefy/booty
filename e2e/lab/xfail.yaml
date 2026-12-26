@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase1/up-join-zfs-label
-  defect: Z2
-  issue: https://github.com/jeefy/booty/issues/112
-  reason: bootyctl up and join have no --zfs flag, so nothing labels ZFS-capable nodes booty.dev/zfs=true; the lab labels them with kubectl in phase1/zfs-label
 - id: phase1/default-image-not-latest
   defect: Z3
   issue: https://github.com/jeefy/booty/issues/114

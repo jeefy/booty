@@ -122,12 +122,14 @@ func execLabelErrors(enforcePath string, bins ...binFlag) []string {
 // selinuxEnforceFile reads "1" while SELinux is enforcing.
 const selinuxEnforceFile = "/sys/fs/selinux/enforce"
 
-// Host probes behind up and join. Tests swap them.
+// Host probes behind up and join. Tests swap them. zfsHostRoot is the
+// root detectZFS looks under.
 var (
 	preflightHost      = runPreflight
 	checkDestinations  = checkWritable
 	hostLayout         = platform.DetectLayout
 	selinuxEnforcePath = selinuxEnforceFile
+	zfsHostRoot        = "/"
 )
 
 // Help text for the binary path flags, naming both layouts' defaults.

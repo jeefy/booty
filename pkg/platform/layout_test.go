@@ -145,8 +145,8 @@ func TestNearestExisting(t *testing.T) {
 func TestRenderersFallBackToUsrLocal(t *testing.T) {
 	health, _ := RenderNodeHealthUnits("")
 	for _, tc := range []struct{ name, got, want string }{
-		{"SoloControllerUnit", SoloControllerUnit(""), "ExecStart=/usr/local/bin/k0s controller "},
-		{"WorkerUnit", WorkerUnit(""), "ExecStart=/usr/local/bin/k0s worker "},
+		{"SoloControllerUnit", SoloControllerUnit("", nil), "ExecStart=/usr/local/bin/k0s controller "},
+		{"WorkerUnit", WorkerUnit("", nil), "ExecStart=/usr/local/bin/k0s worker "},
 		{"RenderBootyService", RenderBootyService("", ""), "ExecStart=/usr/local/bin/booty\n"},
 		{"RenderNodeHealthUnits", health, "/usr/local/lib/booty/node-health.sh\n"},
 	} {
@@ -159,8 +159,8 @@ func TestRenderersFallBackToUsrLocal(t *testing.T) {
 func TestRenderersUseVarLibPaths(t *testing.T) {
 	health, _ := RenderNodeHealthUnits(VarLib.HealthScript)
 	for _, tc := range []struct{ name, got, want string }{
-		{"SoloControllerUnit", SoloControllerUnit(VarLib.K0sBin()), "ExecStart=/var/lib/booty/bin/k0s controller "},
-		{"WorkerUnit", WorkerUnit(VarLib.K0sBin()), "ExecStart=/var/lib/booty/bin/k0s worker "},
+		{"SoloControllerUnit", SoloControllerUnit(VarLib.K0sBin(), nil), "ExecStart=/var/lib/booty/bin/k0s controller "},
+		{"WorkerUnit", WorkerUnit(VarLib.K0sBin(), nil), "ExecStart=/var/lib/booty/bin/k0s worker "},
 		{"RenderBootyService", RenderBootyService(VarLib.BootyBin(), ""), "ExecStart=/var/lib/booty/bin/booty\n"},
 		{"RenderNodeHealthUnits", health, "/var/lib/booty/libexec/node-health.sh\n"},
 	} {

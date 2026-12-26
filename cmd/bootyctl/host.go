@@ -113,6 +113,7 @@ func newUpCmd() *cobra.Command {
 		exposure      string
 		domain        string
 		metallbPool   string
+		zfs           bool
 		skipPreflight bool
 		dryRun        bool
 	)
@@ -153,6 +154,8 @@ func newUpCmd() *cobra.Command {
 			_, _ = fmt.Fprintf(out, "Preflight: os=%s (%s) arch=%s ip=%s mac=%s free=%dGiB\n",
 				report.OS, nonEmpty(report.OSPretty, "linux"), report.Arch, nonEmpty(endpoint, "unknown"), nonEmpty(report.PrimaryMA, "unknown"), report.FreeGB)
 			_, _ = fmt.Fprintln(out, layoutLine(layout))
+			zfsChoice := decideZFS(cmd.Flags().Changed("zfs"), zfs, zfsHostRoot)
+			_, _ = fmt.Fprintln(out, zfsChoice.Line)
 			for _, w := range report.Warnings {
 				_, _ = fmt.Fprintf(out, "  WARN: %s\n", w)
 			}
@@ -172,7 +175,7 @@ func newUpCmd() *cobra.Command {
 				PlatformMode:         platform.ModeSolo,
 				K0sVersion:           k0sVersion,
 			})
-			k0sUnit := platform.SoloControllerUnit(k0sBin)
+			k0sUnit := platform.SoloControllerUnit(k0sBin, zfsChoice.Labels())
 			bootyUnit := platform.RenderBootyService(bootyBin, platform.DefaultEnvFile)
 
 			if dryRun {
@@ -345,6 +348,14 @@ func newUpCmd() *cobra.Command {
 			if err := k8sClient.ApplyYAML(ctx, platform.LocalPathManifest(platform.LocalPathStorageDir), "booty"); err != nil {
 				return fmt.Errorf("applying local-path provisioner: %w", err)
 			}
+			// kubelet names the node after the lowercased hostname.
+			note, err := applyZFSLabel(ctx, k8sClient, strings.ToLower(report.Hostname), zfsChoice)
+			if err != nil {
+				return err
+			}
+			if note != "" {
+				_, _ = fmt.Fprintln(out, note)
+			}
 
 			if _, err := os.Stat(bootyBin); err == nil {
 				_, _ = fmt.Fprintln(out, "Starting booty.service...")
@@ -371,6 +382,7 @@ func newUpCmd() *cobra.Command {
 	cmd.Flags().StringVar(&exposure, "exposure", string(platform.ExposureSimple), "Exposure mode: 'simple' (default) or 'custom'")
 	cmd.Flags().StringVar(&domain, "domain", "", "Custom domain when --exposure=custom")
 	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range; its first address is the ingress VIP, kept for Envoy Gateway")
+	cmd.Flags().BoolVar(&zfs, "zfs", false, zfsUsage)
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print rendered units and configuration without modifying the host")
 	return cmd
@@ -394,6 +406,7 @@ func newJoinCmd() *cobra.Command {
 		hostname      string
 		macAddr       string
 		k0sBin        string
+		zfs           bool
 		skipPreflight bool
 		dryRun        bool
 		trustBootySum bool
@@ -431,6 +444,8 @@ func newJoinCmd() *cobra.Command {
 				report.Errors = append(report.Errors, checkDestinations(joinDestinations(k0sBin, layout)...)...)
 			}
 			_, _ = fmt.Fprintln(out, layoutLine(layout))
+			zfsChoice := decideZFS(cmd.Flags().Changed("zfs"), zfs, zfsHostRoot)
+			_, _ = fmt.Fprintln(out, zfsChoice.Line)
 			if !skipPreflight && !dryRun && len(report.Errors) > 0 {
 				for _, e := range report.Errors {
 					_, _ = fmt.Fprintf(out, "  FAIL: %s\n", e)
@@ -457,7 +472,7 @@ func newJoinCmd() *cobra.Command {
 				return err
 			}
 
-			workerUnit := platform.WorkerUnit(k0sBin)
+			workerUnit := platform.WorkerUnit(k0sBin, zfsChoice.Labels())
 			healthScript := platform.RenderNodeHealthScript(enrolled.BootyURL, enrolled.MAC, enrolled.Hostname)
 			healthSvc, healthTimer := platform.RenderNodeHealthUnits(layout.HealthScript)
 
@@ -519,6 +534,7 @@ func newJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&hostname, "hostname", "", "Hostname to register (defaults to local hostname)")
 	cmd.Flags().StringVar(&macAddr, "mac", "", "MAC address to register (defaults to primary NIC MAC)")
 	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
+	cmd.Flags().BoolVar(&zfs, "zfs", false, zfsUsage)
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print join plan without enrolling or modifying the host")
 	cmd.Flags().BoolVar(&trustBootySum, "trust-booty-checksum", false, "When the published k0s checksum is unreachable (air-gapped), trust the one Booty supplies over plain HTTP")

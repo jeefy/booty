@@ -293,11 +293,11 @@ func (n *Node) worker(o Options, p platform) error {
 		return fmt.Errorf("k0s worker: token is a %s token", join.Role)
 	}
 	n.Files = append(n.Files, File{Path: TokenPath, Mode: 0o600, Contents: o.WorkerToken + "\n"})
-	n.service(p, WorkerUnit, "k0s worker", WorkerArgs+labelFlag(o.Labels))
+	n.service(p, WorkerUnit, "k0s worker", WorkerArgs+LabelFlag(o.Labels))
 	if !p.pxe && len(o.Labels) > 0 {
 		// The sysext's worker unit takes no extra flags; a drop-in
 		// replaces its ExecStart with the same command plus --labels.
-		n.Files = append(n.Files, File{Path: BluefinWorkerDropIn, Mode: 0o644, Contents: "[Service]\nExecStart=\nExecStart=" + p.binary + " " + WorkerArgs + labelFlag(o.Labels) + "\n"})
+		n.Files = append(n.Files, File{Path: BluefinWorkerDropIn, Mode: 0o644, Contents: "[Service]\nExecStart=\nExecStart=" + p.binary + " " + WorkerArgs + LabelFlag(o.Labels) + "\n"})
 	}
 	return nil
 }
@@ -325,7 +325,7 @@ func (n *Node) controller(o Options, p platform) error {
 		File{Path: TokensManifest, Mode: 0o600, Contents: string(o.Secrets)},
 		File{Path: ClusterReadyScript, Mode: 0o755, Contents: clusterReadyScript(p.binary, o.Server)},
 	)
-	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs+labelFlag(o.Labels))
+	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs+LabelFlag(o.Labels))
 	n.Units = append(n.Units, Unit{Name: UnitClusterReady, Contents: clusterReadyUnit, WantedBy: "multi-user.target"})
 	if Custom(o.CNI) {
 		install, err := cni.Render(o.CNI, o.CNIRelease, o.PodCIDR, cni.Target{
@@ -516,8 +516,9 @@ func ResolveSHA256(ctx context.Context, client *http.Client, version, arch strin
 
 var labelRe = regexp.MustCompile(`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?=([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`)
 
-// labelFlag is the k0s --labels flag for labels ("" without any).
-func labelFlag(labels []string) string {
+// LabelFlag is the k0s --labels flag for labels ("" without any). It does
+// not check them: Render does, and the other callers pass fixed labels.
+func LabelFlag(labels []string) string {
 	if len(labels) == 0 {
 		return ""
 	}

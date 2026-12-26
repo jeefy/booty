@@ -73,7 +73,6 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if _, err := l.Node1.Run(c.Ctx(), labenv.ShellQuote("rm", "-f", infra.StaleContainerdDropIn)); err != nil {
 			c.Fatalf("remove %s on node1: %v", infra.StaleContainerdDropIn, err)
 		}
-		// No --zfs: it does not exist at HEAD (Z2).
 		up := labenv.ShellQuote(labenv.RemoteBootyctl, "up", "--endpoint", labenv.Node1.IP,
 			"--monitoring", "prometheus", "--exposure", "custom", "--domain", labenv.LabDomain,
 			"--metallb-pool", labenv.MetalLBPool)
@@ -142,7 +141,12 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	l.Item(t, "up-join-zfs-label", 2*time.Minute, func(c *labtest.C) {
+	// Z2: node1 has ZFS loaded before phase 1: phase0/node1-provision
+	// waits for it on a fresh run, and on a resume the boot units and
+	// vm.ImportPools' zpool import load it. So `bootyctl up`, run without
+	// --zfs, detects ZFS and labels node1.
+	l.Item(t, "up-join-zfs-label", 3*time.Minute, func(c *labtest.C) {
+		need(c, "up")
 		for _, sub := range []string{"up", "join"} {
 			help, err := l.Node1.Run(c.Ctx(), labenv.ShellQuote(labenv.RemoteBootyctl, sub, "--help"))
 			if err != nil {
@@ -152,6 +156,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 				c.Errorf("Z2: `bootyctl %s` has no --zfs flag, so it cannot label ZFS-capable nodes %s=true", sub, platform.ZFSNodeLabel)
 			}
 		}
+		p1WaitNodes(c, 2*time.Minute, platform.ZFSNodeLabel, labenv.Node1.Name)
 	})
 
 	// The AdGuard IPs are pinned before bootstrap renders the addons. Booty
@@ -999,12 +1004,10 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		p1HealthReport(c, unit, false)
 	})
 
-	// Z2 workaround: label both nodes with kubectl (spec §5.2 phase 1).
+	// Z2: `bootyctl join` detects ZFS on node2 as up did on node1, so both
+	// nodes carry the label the ZFS agent schedules on.
 	l.Item(t, "zfs-label", 5*time.Minute, func(c *labtest.C) {
 		need(c, "join-node2")
-		if _, err := l.Node1.Kubectl(c.Ctx(), "label", "node", labenv.Node1.Name, labenv.Node2.Name, platform.ZFSNodeLabel+"=true", "--overwrite"); err != nil {
-			c.Fatalf("%v", err)
-		}
 		p1WaitNodes(c, 2*time.Minute, platform.ZFSNodeLabel, labenv.Node1.Name, labenv.Node2.Name)
 	})
 

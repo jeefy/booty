@@ -438,3 +438,21 @@ func (c *Client) SetControlPlaneTaint(ctx context.Context, nodeName string, tain
 	}
 	return nil
 }
+
+// SetNodeLabel sets label key on nodeName to *value, or removes it when
+// value is nil, with a JSON merge patch that leaves every other label
+// alone. A missing node is ErrNotFound.
+func (c *Client) SetNodeLabel(ctx context.Context, nodeName, key string, value *string) error {
+	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]*string{key: value}}})
+	if err != nil {
+		return err
+	}
+	resp, err := c.api.Do(ctx, "PATCH", "/api/v1/nodes/"+url.PathEscape(nodeName), body, "application/merge-patch+json")
+	if err != nil {
+		return fmt.Errorf("labelling node %s: %w", nodeName, err)
+	}
+	if err := Drain(resp); err != nil {
+		return fmt.Errorf("labelling node %s: %w", nodeName, err)
+	}
+	return nil
+}

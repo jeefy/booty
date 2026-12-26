@@ -29,8 +29,9 @@ const (
 // SoloControllerUnit renders the systemd unit for a solo-mode (fleet-ready)
 // k0s controller+worker node. It deliberately runs with etcd and
 // `--enable-worker --no-taints` (never `--single`) so scaling from solo to
-// fleet requires zero cluster rebuild.
-func SoloControllerUnit(k0sBin string) string {
+// fleet requires zero cluster rebuild. labels are the node labels kubelet
+// registers the node with, such as booty.dev/zfs=true.
+func SoloControllerUnit(k0sBin string, labels []string) string {
 	if k0sBin == "" {
 		k0sBin = UsrLocal.K0sBin()
 	}
@@ -50,16 +51,17 @@ LimitNOFILE=infinity
 LimitNPROC=infinity
 TasksMax=infinity
 OOMScoreAdjust=-999
-ExecStart=%s controller -c %s --enable-worker --no-taints --disable-components=helm,autopilot
+ExecStart=%s controller -c %s --enable-worker --no-taints --disable-components=helm,autopilot%s
 
 [Install]
 WantedBy=multi-user.target
-`, k0sBin, k0s.ConfigPath)
+`, k0sBin, k0s.ConfigPath, k0s.LabelFlag(labels))
 }
 
 // WorkerUnit renders the systemd unit for an OS-agnostic Linux k0s worker
-// joined via `bootyctl join`.
-func WorkerUnit(k0sBin string) string {
+// joined via `bootyctl join`. labels are the node labels kubelet registers
+// the node with, such as booty.dev/zfs=true.
+func WorkerUnit(k0sBin string, labels []string) string {
 	if k0sBin == "" {
 		k0sBin = UsrLocal.K0sBin()
 	}
@@ -79,11 +81,11 @@ LimitNOFILE=infinity
 LimitNPROC=infinity
 TasksMax=infinity
 OOMScoreAdjust=-999
-ExecStart=%s worker --token-file %s
+ExecStart=%s worker --token-file %s%s
 
 [Install]
 WantedBy=multi-user.target
-`, k0sBin, k0s.TokenPath)
+`, k0sBin, k0s.TokenPath, k0s.LabelFlag(labels))
 }
 
 // BootyServiceConfig holds the runtime parameters rendered into /etc/booty/booty.env

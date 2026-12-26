@@ -3,6 +3,8 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,5 +150,25 @@ func TestReadyz(t *testing.T) {
 	_, client, _ := fake.New(t)
 	if err := client.Readyz(context.Background()); err != nil {
 		t.Fatalf("Readyz: %v", err)
+	}
+}
+
+func TestSetNodeLabel(t *testing.T) {
+	api, client, _ := fake.New(t)
+	ctx := context.Background()
+	v := "true"
+	if err := client.SetNodeLabel(ctx, "node1", "booty.dev/zfs", &v); err != nil {
+		t.Fatalf("set label: %v", err)
+	}
+	if err := client.SetNodeLabel(ctx, "node1", "booty.dev/zfs", nil); err != nil {
+		t.Fatalf("remove label: %v", err)
+	}
+	want := []string{`{"metadata":{"labels":{"booty.dev/zfs":"true"}}}`, `{"metadata":{"labels":{"booty.dev/zfs":null}}}`}
+	if got := api.Patches["/api/v1/nodes/node1"]; !slices.Equal(got, want) {
+		t.Errorf("patches = %q, want %q", got, want)
+	}
+	api.Fail = http.StatusNotFound
+	if err := client.SetNodeLabel(ctx, "node9", "booty.dev/zfs", &v); !k8s.IsNotFound(err) {
+		t.Errorf("label a missing node: %v, want ErrNotFound", err)
 	}
 }

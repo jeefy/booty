@@ -134,7 +134,7 @@ func TestEnrollmentTokenExpiryAndRevoke(t *testing.T) {
 }
 
 func TestHostUnitsAndLocalPathManifest(t *testing.T) {
-	unit := SoloControllerUnit("")
+	unit := SoloControllerUnit("", nil)
 	if strings.Contains(unit, "--single") {
 		t.Fatalf("solo controller unit must NOT pass --single (blocks scaling to fleet): %s", unit)
 	}
