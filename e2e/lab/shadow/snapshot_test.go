@@ -111,3 +111,22 @@ func TestFilesUnder(t *testing.T) {
 		t.Fatalf("FilesUnder = %v, want %v", got, want)
 	}
 }
+
+func TestRollbackProbe(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "auth", "session.key"), "s", 0o600)
+	write(t, filepath.Join(root, "cluster", "pki", "ca.key"), "s", 0o600)
+	write(t, filepath.Join(root, "hardware.json"), "{}", 0o600)
+	write(t, filepath.Join(root, "flatcar", "stable", "x.vmlinuz"), "k", 0o644)
+	got, err := RollbackProbe(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"auth/session.key", "auth/shadow-canary", "cluster/pki/ca.key", "cluster/shadow-canary", "hardware.json", "platform/shadow-canary"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("RollbackProbe = %v, want %v", got, want)
+	}
+	if _, err := RollbackProbe(t.TempDir()); err == nil {
+		t.Fatal("RollbackProbe accepted a data dir without hardware.json")
+	}
+}

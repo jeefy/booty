@@ -427,5 +427,5 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `shadow/no-notify-token-write` | Shadow check 3: no notify-token Secret write with `--platform=off` (S2). |
 | `shadow/memory` | Shadow check 4: peak RSS on the production data stays below 128 MiB. |
 | `shadow/rollback-v110-starts` | Shadow check 5: v1.1.0 starts on a data dir #104 has used. |
-| `shadow/rollback-v110-denies` | Shadow check 5: probes whether v1.1.0 serves the canaries under `auth/` and `platform/`. It does, and always will (S3), so the item is a permanent xfail. |
-| `shadow/rollback-v111` | Shadow check 5: v1.1.1 starts on a data dir #104 has used and serves nothing under `auth/` or `platform/`. Its pass is what meets check 5. It skips until `SHADOW_V111_IMAGE` and `SHADOW_V111_SHA256` are pinned (M0b). |
+| `shadow/rollback-v110-denies` | Shadow check 5: probes whether v1.1.0 serves the files and canaries under `auth/`, `platform/` and `cluster/`, and `hardware.json`. It does, and always will (S3), so the item is a permanent xfail. |
+| `shadow/rollback-v111` | Shadow check 5: v1.1.1 starts on a data dir #104 has used and serves nothing under `auth/`, `platform/` or `cluster/`, and not `hardware.json`. Its pass is what meets check 5. It skips until `SHADOW_V111_IMAGE` and `SHADOW_V111_SHA256` are pinned (M0b). |

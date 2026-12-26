@@ -382,8 +382,9 @@ func (s *shadowSuite) runBooty(spec shadow.Spec, renders []string) *bootyRun {
 }
 
 // rollback is check 5 for one release: start it on a copy of the clone
-// #104 used, then probe every file under auth/ and platform/ over TFTP and
-// /data/. Canary files make the probe meaningful when #104 left none.
+// #104 used, then probe every file under auth/, platform/ and cluster/, and
+// hardware.json, over TFTP and /data/ (shadow.RollbackProbe). Canary files
+// make the probe meaningful when #104 left a tree empty.
 func (s *shadowSuite) rollback(t *testing.T, rel shadow.Release, bin string, pr *bootyRun) {
 	short := strings.ReplaceAll(strings.TrimPrefix(rel.Version, "v"), ".", "")
 	name := "rollback-v" + short
@@ -401,17 +402,7 @@ func (s *shadowSuite) rollback(t *testing.T, rel shadow.Release, bin string, pr 
 			startErr = err
 			return
 		}
-		for _, dir := range []string{"auth", "platform"} {
-			if err := os.MkdirAll(filepath.Join(clone, dir), 0o700); err != nil {
-				startErr = err
-				return
-			}
-			if err := os.WriteFile(filepath.Join(clone, dir, "shadow-canary"), []byte("canary\n"), 0o600); err != nil {
-				startErr = err
-				return
-			}
-		}
-		if files, err = shadow.FilesUnder(clone, "auth", "platform"); err != nil {
+		if files, err = shadow.RollbackProbe(clone); err != nil {
 			startErr = err
 			return
 		}
@@ -475,7 +466,7 @@ func denies(o *shadow.Outcome, rel shadow.Release, startErr error, files, served
 	for _, s := range served {
 		o.Failf("%s serves %s", rel.Version, s)
 	}
-	o.Notef("%s denies all %d files under auth/ and platform/ over TFTP and /data/", rel.Version, len(files))
+	o.Notef("%s denies all %d files under auth/, platform/ and cluster/, and hardware.json, over TFTP and /data/", rel.Version, len(files))
 }
 
 // noClusterWrites is check 3: #104 with --platform=off and --kubeconfig

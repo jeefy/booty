@@ -155,3 +155,40 @@ func FilesUnder(root string, dirs ...string) ([]string, error) {
 	slices.Sort(out)
 	return out, nil
 }
+
+// RollbackTrees and RollbackFiles are what shadow check 5 probes on a
+// rollback clone: the data-dir trees that hold the homelab release's
+// secrets and the cluster CA, and the hardware map. A rolled-back release
+// must serve none of them over TFTP or /data/.
+var (
+	RollbackTrees = []string{"auth", "platform", "cluster"}
+	RollbackFiles = []string{"hardware.json"}
+)
+
+// RollbackProbe writes a canary into each of RollbackTrees under root, so
+// the probe is meaningful when #104 left a tree empty, and returns the files
+// to probe: every regular file under RollbackTrees plus RollbackFiles, sorted
+// and slash-separated. A missing RollbackFiles entry is an error, because a
+// production copy always has its hardware map.
+func RollbackProbe(root string) ([]string, error) {
+	for _, dir := range RollbackTrees {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "shadow-canary"), []byte("canary\n"), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	files, err := FilesUnder(root, RollbackTrees...)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range RollbackFiles {
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			return nil, err
+		}
+	}
+	files = append(files, RollbackFiles...)
+	slices.Sort(files)
+	return files, nil
+}
