@@ -11,7 +11,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A security patch release for 1.1.x. TFTP in v1.1.0 and earlier served every
 file in the data directory, including the cluster CA key; v1.1.1 gives TFTP
 and `/data/` one deny list and adds the private trees a later release keeps
-in the data directory. Upgrading is a tag bump. See
+in the data directory. Upgrading is a tag bump, unless your own setup uses
+files that are now denied. See
 [docs/releases/v1.1.1.md](docs/releases/v1.1.1.md), which also says when to
 rotate credentials.
 
