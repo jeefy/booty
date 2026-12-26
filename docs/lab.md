@@ -277,7 +277,7 @@ The current entries:
 | `phase6/rendered-resume` | F16 | Booty's Flight Control service identity may not resume devices, so `devices resume` gets 403. The drift check runs before it. |
 | `phase6/console` | F17 | With `--notty` Booty gives the console session no command, so the agent's `sudo` prints its usage and exits 1. |
 | `phase6/decommission-ws2` | F16 | Booty's Flight Control service identity may not decommission devices, so `devices decommission` gets 403 and ws2 stays enrolled. |
-| `phase7/enable-telemetry` | B15 | Every monitoring sync fails on the AlertmanagerConfig's `routes: null`, so the monitoring Application stays OutOfSync. The item also records F18 and commits the collector's feature-gate opt-out. |
+| `phase7/enable-telemetry` | F18 | The collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. The item records F18 and commits the gate's opt-out. |
 | `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item also records F20 and applies the lab's own telemetry provider, which sends to port 443. |
 | `phase7/otel-cert` | F19 | Booty's certificate request is not in the agent's certs.d schema either, and the agent reads certs.d only at start, on SIGHUP and hourly. The item reloads the agent. |
 | `phase7/otlp-in-prometheus` | F21 | Nothing restarts the telemetry gateway when its ConfigMap gets the forward, so it drops what devices send. The item restarts it. |
@@ -293,7 +293,6 @@ The current entries:
 The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
-  - B15: the monitoring AlertmanagerConfig renders `spec.route.routes: null` when no receiver is enabled. `phase7/enable-telemetry`.
   - B17: the kured-uncordon CronJob runs `/bin/sh` in a kubectl image that has no shell, so every run fails. No item: `phase1/argo-adoption` leaves the cleanup of CronJob runs out of its delete check.
   - B18: on k0s the critical alerts KubeSchedulerDown and KubeControllerManagerDown fire permanently. No item: no item checks for firing alerts yet.
   - B19: kured never reboots a node under Prometheus monitoring, because Watchdog always fires and every firing alert blocks it. No item.
@@ -327,7 +326,7 @@ The defects the lab tracks, and the items they fail:
   - F15: Flight Control ignores the approval `enrollments deny` sends. `phase6/deny-ws2`.
   - F16: Booty's Flight Control service identity may not resume or decommission devices. `phase6/rendered-resume`, `phase6/decommission-ws2`.
   - F17: a `--notty` console session gets no command. `phase6/console`.
-  - F18: the collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. No entry of its own: `phase7/enable-telemetry` records it, and the lab commits the gate's opt-out.
+  - F18: the collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. `phase7/enable-telemetry`, which commits the gate's opt-out.
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
   - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443. No entry of its own: `phase7/fleet-telemetry` records it, and the lab's provider sends to port 443.
   - F21: nothing restarts the telemetry gateway when its ConfigMap changes. `phase7/otlp-in-prometheus`.
@@ -343,7 +342,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14, F18 and F20 are open but fail no item of their own, and B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14 and F20 are open but fail no item of their own, and B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
@@ -406,7 +405,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` | F16: `devices resume` gets 403. |
 | 95 | `bootyctl fleet console <device> --reason test`. Expected: an interactive shell, an audit entry with user and reason, and a cross-Origin WebSocket is rejected. | `phase6/console`<br>`phase6/console-cross-origin` | F17: a `--notty` console gets no shell. |
 | 96 | **DESTRUCTIVE (ws1 only)**: `bootyctl fleet devices decommission <name> --confirm <name>`. | `phase6/decommission-ws2` | The lab decommissions ws2, not ws1: phases 7 and 8 need ws1. F16: the decommission gets 403. |
-| 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | B15: the monitoring Application stays OutOfSync. The lab works around F18, F19, F20 and F21 and notes each (see [Defects](#defects)). |
+| 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | The lab works around F18, F19, F20 and F21 and notes each (see [Defects](#defects)). |
 | 102 | `bootyctl fleet health <device>` and the web device panel show live data. | `phase7/fleet-health`<br>`phase7/web-device-panel` | Playwright. |
 | 103 | Stop ws1 or break an update. Expected: the workstation alerts (e.g. BootcUpdateFailing) fire and resolve. | `phase7/hot-textfile`<br>`phase7/hot-alert-fires`<br>`phase7/hot-alert-resolves`<br>`phase7/promtool-rules` | WorkstationHot fires and resolves live from a node_exporter textfile on ws1. promtool unit tests cover the rules whose `for` is too long to wait for, BootcUpdateFailing among them. |
 | 107 | `bootyctl platform fleet --image-checks --image-severity CRITICAL`. The Trivy server pod is Ready and its DB downloads. | `phase8/cosign-key`<br>`phase8/enable-image-checks` |  |

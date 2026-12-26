@@ -345,8 +345,11 @@ spec:
     groupWait: 30s
     groupInterval: 5m
     repeatInterval: 4h
-    routes:
 `)
+	// An empty `routes:` decodes to null, which the API server rejects.
+	if len(list) > 0 {
+		b.WriteString("    routes:\n")
+	}
 	for _, r := range list {
 		recName := "rec-" + r.ID
 		fmt.Fprintf(&b, "      - receiver: %s\n        continue: true\n", recName)

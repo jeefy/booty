@@ -187,9 +187,9 @@
   issue: https://github.com/jeefy/booty/issues/131
   reason: Booty calls Flight Control as its service identity (Dex client_credentials, pkg/platform/fleet.go renderDexFleetClient), whose only groups are flightctl-operator and flightctl-installer (FleetServiceRoleGroup, FleetInstallerRoleGroup), and in Flight Control 1.4.1's static authorization (internal/auth/authz/static.go) neither role grants update on devices/decommission, so `bootyctl fleet devices decommission` (PUT /api/v1/devices/<name>/decommission, pkg/fleet/devices.go DecommissionDevice) gets 403 Forbidden and ws2 stays enrolled in fleet bluefin
 - id: phase7/enable-telemetry
-  defect: B15
-  issue: https://github.com/jeefy/booty/issues/133
-  reason: after `platform fleet --telemetry` the item waits for the monitoring Application to be Synced/Healthy, and every monitoring sync fails; with no receiver enabled Booty renders AlertmanagerConfig booty-receivers with an empty `routes:` (pkg/alerts/manager.go RenderAlertmanagerConfig), which the API server rejects (spec.route.routes in body must be of type array, "null"), so monitoring stays OutOfSync. The item also records F18 (Booty's fleet-telemetry values enable the Prometheus exporter's resource_to_telemetry_conversion, pkg/platform/telemetry.go renderTelemetryValues, and chart 0.184.1's default image, collector-contrib 0.166.0, refuses it while the exporter.prometheus.DisableResourceToTelemetryConversion feature gate is on, so the collector crash-loops) and works around it by committing the gate's opt-out to fleet-telemetry/values.yaml
+  defect: F18
+  issue: https://github.com/jeefy/booty/issues/148
+  reason: Booty's fleet-telemetry values enable the Prometheus exporter's resource_to_telemetry_conversion (pkg/platform/telemetry.go renderTelemetryValues), and chart 0.184.1's default image, collector-contrib 0.166.0, refuses it while the exporter.prometheus.DisableResourceToTelemetryConversion feature gate is on, so the collector crash-loops; the item records F18 and works around it by committing the gate's opt-out to fleet-telemetry/values.yaml
 - id: phase7/fleet-telemetry
   defect: F19
   issue: https://github.com/jeefy/booty/issues/134
