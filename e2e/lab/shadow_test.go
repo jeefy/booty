@@ -126,11 +126,6 @@ func TestShadow(t *testing.T) {
 	for i, rel := range s.rels {
 		s.rollback(t, rel, s.relBins[i], pr)
 	}
-	if len(s.rels) == 1 {
-		s.item(t, "rollback-v111", 0, func(o *shadow.Outcome) {
-			o.Skip = fmt.Sprintf("v1.1.1 is not pinned; add %s and %s to hack/lab/versions.env once it is published (M0b)", shadow.V111ImageKey, shadow.V111SHA256Key)
-		})
-	}
 	t.Logf("report: %s", filepath.Join(s.run.Dir, "report.md"))
 }
 

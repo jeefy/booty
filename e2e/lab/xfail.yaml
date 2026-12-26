@@ -104,8 +104,8 @@
   reason: >-
     v1.1.0 serves every data-dir file over TFTP and /data/, auth/ and
     platform/ included. The released binary never changes, so this entry
-    is permanent. v1.1.1 (M0b) backports the deny list, and shadow check 5
-    is met by shadow/rollback-v111 passing once v1.1.1 is published.
+    is permanent. v1.1.1 (M0b) backports the deny list and is pinned for
+    the shadow run, so shadow/rollback-v111 meets shadow check 5.
 - id: shadow/no-notify-token-write
   defect: S2
   issue: https://github.com/jeefy/booty/issues/139

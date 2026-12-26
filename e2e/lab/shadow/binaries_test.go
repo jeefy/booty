@@ -100,12 +100,14 @@ func TestReleases(t *testing.T) {
 		img111 = "ghcr.io/jeefy/booty:v1.1.1@sha256:0000000000000000000000000000000000000000000000000000000000000001"
 	)
 	st := labenv.State{Root: "/s"}
-	rels, err := Releases(labenv.Versions{V110ImageKey: img110, V110SHA256Key: sum110})
+	sum111 := sumOf("x")
+	rels, err := Releases(labenv.Versions{V110ImageKey: img110, V110SHA256Key: sum110, V111ImageKey: img111, V111SHA256Key: sum111})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rels) != 1 || rels[0] != (Release{Version: "v1.1.0", Image: img110, SHA256: sum110}) {
-		t.Fatalf("rels = %+v", rels)
+	want := []Release{{Version: "v1.1.0", Image: img110, SHA256: sum110}, {Version: "v1.1.1", Image: img111, SHA256: sum111}}
+	if !slices.Equal(rels, want) {
+		t.Fatalf("rels = %+v, want %+v", rels, want)
 	}
 	if got := ReleaseBinary(st, rels[0]); got != "/s/shadow/bin/booty-v1.1.0" {
 		t.Fatalf("ReleaseBinary = %s", got)
@@ -114,23 +116,40 @@ func TestReleases(t *testing.T) {
 		t.Fatalf("PRBinary = %s", got)
 	}
 
-	rels, err = Releases(labenv.Versions{V110ImageKey: img110, V110SHA256Key: sum110, V111ImageKey: img111, V111SHA256Key: sumOf("x")})
-	if err != nil || len(rels) != 2 || rels[1].Version != "v1.1.1" {
-		t.Fatalf("rels = %+v, %v", rels, err)
-	}
-
 	for name, v := range map[string]labenv.Versions{
-		"no v1.1.0":        {},
-		"v1.1.0 no sum":    {V110ImageKey: img110},
-		"short sum":        {V110ImageKey: img110, V110SHA256Key: "abc"},
-		"wrong tag":        {V110ImageKey: strings.Replace(img110, ":v1.1.0@", ":v1.0.0@", 1), V110SHA256Key: sum110},
-		"unpinned":         {V110ImageKey: "ghcr.io/jeefy/booty:v1.1.0", V110SHA256Key: sum110},
+		"no v1.1.0":        {V111ImageKey: img111, V111SHA256Key: sum111},
+		"v1.1.0 no sum":    {V110ImageKey: img110, V111ImageKey: img111, V111SHA256Key: sum111},
+		"short sum":        {V110ImageKey: img110, V110SHA256Key: "abc", V111ImageKey: img111, V111SHA256Key: sum111},
+		"wrong tag":        {V110ImageKey: strings.Replace(img110, ":v1.1.0@", ":v1.0.0@", 1), V110SHA256Key: sum110, V111ImageKey: img111, V111SHA256Key: sum111},
+		"unpinned":         {V110ImageKey: "ghcr.io/jeefy/booty:v1.1.0", V110SHA256Key: sum110, V111ImageKey: img111, V111SHA256Key: sum111},
+		"v1.1.1 unpinned":  {V110ImageKey: img110, V110SHA256Key: sum110},
 		"v1.1.1 half pin":  {V110ImageKey: img110, V110SHA256Key: sum110, V111ImageKey: img111},
 		"v1.1.1 sum alone": {V110ImageKey: img110, V110SHA256Key: sum110, V111SHA256Key: sum110},
+		"v1.1.1 wrong tag": {V110ImageKey: img110, V110SHA256Key: sum110, V111ImageKey: img110, V111SHA256Key: sum111},
 	} {
 		if _, err := Releases(v); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// TestPinnedReleases checks that hack/lab/versions.env pins both released
+// binaries the shadow run starts.
+func TestPinnedReleases(t *testing.T) {
+	repo, err := labenv.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := labenv.LoadVersions(filepath.Join(repo, "hack", "lab", "versions.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rels, err := Releases(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels) != 2 {
+		t.Fatalf("versions.env pins %d releases, want v1.1.0 and v1.1.1", len(rels))
 	}
 }
 

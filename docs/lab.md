@@ -103,7 +103,7 @@ It prints the three read commands it is about to run, and runs none of them unti
 
 `du` and `rsync` run under `sudo -n` on the production host and fail if sudo would prompt. The fetch runs with your own environment, because it needs your ssh alias, ssh agent and kube context. It writes nothing on production. The copy goes to `<state>/shadow/prod-data` with mode 0700, and `<state>/shadow/fetch.json` records what was copied. `LAB_PROD_HOST` and `LAB_PROD_DATA` never reach the lab's scrubbed environment. Only the fetch record carries their values on: `fetch.json` names the fetch source, `<prod-host>:<prod-data>`, and the shadow run copies the record into its report's Notes. Never commit the copy.
 
-`hack/lab/lab shadow run` builds the branch, extracts the pinned release binaries from `hack/lab/versions.env` (`SHADOW_V110_*`, plus `SHADOW_V111_*` once v1.1.1 is published), and runs `TestShadow` with `LAB_SHADOW=1`. Each Booty runs on its own clone of the copy, with no network, no swap and a 128 MiB memory limit. The report goes to `<state>/runs/shadow-<UTC timestamp>/`, mode 0700. Its run table says Mode `shadow`, and its PR SHA is the merge base with `feat/homelab-platform`, as in a lab run. Afterwards the copy and the clones are deleted, unless `KEEP_SHADOW=1` is set. The run dir can hold production render bodies under `artifacts/`, so share only its `report.md`. Even that report carries production MAC addresses, file names and the fetch source (`<prod-host>:<prod-data>`) in its items and Notes, so mask those before you share it.
+`hack/lab/lab shadow run` builds the branch, extracts the pinned release binaries from `hack/lab/versions.env` (`SHADOW_V110_*` and `SHADOW_V111_*`, both required), and runs `TestShadow` with `LAB_SHADOW=1`. Each Booty runs on its own clone of the copy, with no network, no swap and a 128 MiB memory limit. The report goes to `<state>/runs/shadow-<UTC timestamp>/`, mode 0700. Its run table says Mode `shadow`, and its PR SHA is the merge base with `feat/homelab-platform`, as in a lab run. Afterwards the copy and the clones are deleted, unless `KEEP_SHADOW=1` is set. The run dir can hold production render bodies under `artifacts/`, so share only its `report.md`. Even that report carries production MAC addresses, file names and the fetch source (`<prod-host>:<prod-data>`) in its items and Notes, so mask those before you share it.
 
 ## State dir and safety rails
 
@@ -284,7 +284,7 @@ The current entries:
 | `phase8/resume-override` | F8 | `bootyctl fleet fleets resume` has no `--override-image-check`. |
 | `phase8/apply-override-check-error` | F12 | A 409 `image check running` comes before the override is read. |
 | `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
-| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. Shadow check 5 is met by `shadow/rollback-v111` passing once v1.1.1 is published (M0b). |
+| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
 | `shadow/no-notify-token-write` | S2 | #104 PATCHes `renovate/booty-notify-token` also with `--platform=off`. |
 
 ### Defects
@@ -428,4 +428,4 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `shadow/memory` | Shadow check 4: peak RSS on the production data stays below 128 MiB. |
 | `shadow/rollback-v110-starts` | Shadow check 5: v1.1.0 starts on a data dir #104 has used. |
 | `shadow/rollback-v110-denies` | Shadow check 5: probes whether v1.1.0 serves the files and canaries under `auth/`, `platform/` and `cluster/`, and `hardware.json`. It does, and always will (S3), so the item is a permanent xfail. |
-| `shadow/rollback-v111` | Shadow check 5: v1.1.1 starts on a data dir #104 has used and serves nothing under `auth/`, `platform/` or `cluster/`, and not `hardware.json`. Its pass is what meets check 5. It skips until `SHADOW_V111_IMAGE` and `SHADOW_V111_SHA256` are pinned (M0b). |
+| `shadow/rollback-v111` | Shadow check 5: v1.1.1 starts on a data dir #104 has used and serves nothing under `auth/`, `platform/` or `cluster/`, and not `hardware.json`. Its pass is what meets check 5. |

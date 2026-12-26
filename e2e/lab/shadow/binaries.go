@@ -18,9 +18,9 @@ import (
 	"github.com/jeefy/booty/e2e/lab/labenv"
 )
 
-// versions.env keys of the released binaries. v1.1.0 is required. v1.1.1
-// (the M0b backport) is optional until it is published; without it the
-// shadow/rollback-v111 item is skipped.
+// versions.env keys of the released binaries. Both are required: check 5
+// starts v1.1.0 (shadow/rollback-v110-*) and v1.1.1, the M0b backport of
+// the data-dir deny list (shadow/rollback-v111).
 const (
 	V110ImageKey  = "SHADOW_V110_IMAGE"
 	V110SHA256Key = "SHADOW_V110_SHA256"
@@ -43,21 +43,17 @@ var (
 	imageTagRe = regexp.MustCompile(`^[^@]+:([A-Za-z0-9_][A-Za-z0-9_.-]*)@sha256:[0-9a-f]{64}$`)
 )
 
-// Releases returns v1.1.0 and, when both its keys are set, v1.1.1.
+// Releases returns v1.1.0 and v1.1.1, both pinned in versions.env.
 func Releases(v labenv.Versions) ([]Release, error) {
 	r110, err := release(v, "v1.1.0", V110ImageKey, V110SHA256Key)
 	if err != nil {
 		return nil, err
 	}
-	rels := []Release{r110}
-	if v[V111ImageKey] == "" && v[V111SHA256Key] == "" {
-		return rels, nil
-	}
 	r111, err := release(v, "v1.1.1", V111ImageKey, V111SHA256Key)
 	if err != nil {
 		return nil, err
 	}
-	return append(rels, r111), nil
+	return []Release{r110, r111}, nil
 }
 
 func release(v labenv.Versions, version, imageKey, sumKey string) (Release, error) {
