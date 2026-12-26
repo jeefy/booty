@@ -114,6 +114,9 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 	if err := RequireLoadBalancer(cfg.Manager.State()); err != nil {
 		return err
 	}
+	if err := RequireBootstrapGiteaDB(cfg.Manager.State()); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
+	}
 	if err := ValidateRepo(cfg.Repo); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
@@ -589,6 +592,40 @@ func RequireLoadBalancer(st State) error {
 		return ErrLoadBalancerRequired
 	}
 	return nil
+}
+
+// ErrGiteaPostgresUnsupported is why giteaDB postgres is refused: day 0
+// always starts Gitea on SQLite (dayZeroGiteaState), and switching to
+// postgres would start Gitea on an empty database (B4).
+var ErrGiteaPostgresUnsupported = errors.New("giteaDB postgres is not supported yet: Booty has no SQLite-to-Postgres migration for Gitea, so switching would orphan the day-0 Gitea data")
+
+// BootstrapNotStarted reports whether phase is the phase of a platform that
+// has never been bootstrapped.
+func BootstrapNotStarted(phase string) bool {
+	return phase == "" || phase == "pending"
+}
+
+// RequireBootstrapGiteaDB refuses to bootstrap a postgres state that has
+// never been bootstrapped: Gitea would start on SQLite and Argo CD would then
+// move it to an empty Postgres (D-B4). A state that has bootstrapped already
+// may re-run; refusing it would not bring its data back.
+func RequireBootstrapGiteaDB(st State) error {
+	if st.GiteaDB != GiteaDBPostgres || !BootstrapNotStarted(st.Bootstrap.Phase) {
+		return nil
+	}
+	return fmt.Errorf("%w; run `bootyctl platform config --gitea-db sqlite` before bootstrapping", ErrGiteaPostgresUnsupported)
+}
+
+// GiteaDBStartupWarning is the warning Booty logs at startup for a state an
+// older Booty left on giteaDB postgres, or "" when there is nothing to say.
+func GiteaDBStartupWarning(st State) string {
+	if st.GiteaDB != GiteaDBPostgres {
+		return ""
+	}
+	if BootstrapNotStarted(st.Bootstrap.Phase) {
+		return "giteaDB is postgres, but Booty has no SQLite-to-Postgres migration for Gitea; bootstrap is refused until you run `bootyctl platform config --gitea-db sqlite`"
+	}
+	return fmt.Sprintf("giteaDB is postgres (bootstrap phase %q), but Booty has no SQLite-to-Postgres migration for Gitea; check that Gitea still has its repositories and users", st.Bootstrap.Phase)
 }
 
 // dayZeroGiteaState is the state Gitea is first started with: the CNPG

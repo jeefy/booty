@@ -274,7 +274,7 @@ func newPlatformConfigCmd(opts *cliOptions) *cobra.Command {
 	cmd.Flags().String("domain", "", "Custom base domain (when exposure=custom); empty clears it")
 	cmd.Flags().String("metallb-pool", "", "MetalLB IP pool CIDR or range; empty clears it")
 	cmd.Flags().String("tls", "", "TLS mode: local-ca or acme")
-	cmd.Flags().String("gitea-db", "", "Gitea database: sqlite or postgres")
+	cmd.Flags().String("gitea-db", "", "Gitea database: sqlite (postgres is refused: Booty has no SQLite-to-Postgres migration for Gitea yet)")
 	return cmd
 }
 

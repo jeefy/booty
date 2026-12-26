@@ -168,6 +168,24 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		passed["dns-config"] = true
 	})
 
+	// B4: before bootstrap Booty must refuse --gitea-db postgres as well.
+	// Day 0 always starts Gitea on SQLite, and nothing migrates it.
+	l.Item(t, "gitea-db-postgres-before-bootstrap", 2*time.Minute, func(c *labtest.C) {
+		need(c, "up")
+		_, cliErr := l.Node1.Bootyctl(c.Ctx(), "platform", "config", "--gitea-db", "postgres")
+		s := p1MustStatus(c)
+		if err := bootstrap.CheckGiteaDBRejected(cliErr, s.State.GiteaDB); err != nil {
+			if s.State.GiteaDB != platform.GiteaDBSQLite {
+				// Before bootstrap Booty allows postgres -> sqlite, so put
+				// it back and let phase1/bootstrap run on SQLite.
+				if _, rerr := l.Node1.Bootyctl(c.Ctx(), "platform", "config", "--gitea-db", "sqlite"); rerr != nil {
+					c.Logf("switch giteaDB back to sqlite: %v", rerr)
+				}
+			}
+			c.Fatalf("before bootstrap (phase %q): %v", s.State.Bootstrap.Phase, err)
+		}
+	})
+
 	l.Item(t, "bootstrap", p1BootstrapTimeout+5*time.Minute, func(c *labtest.C) {
 		need(c, "up", "dns-config")
 		if buildErr != nil {
@@ -278,10 +296,9 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	// B4: after bootstrap HEAD rejects --gitea-db postgres
-	// (pkg/server/platform.go:401-410), so this is a plain pass. Booty's
-	// pre-bootstrap acceptance, the rest of B4, has no lab item: the lab
-	// never runs `platform config --gitea-db` before bootstrap.
+	// B4: after bootstrap Booty rejects --gitea-db postgres, and the test
+	// repo and user must survive the request. The pre-bootstrap rejection
+	// is phase1/gitea-db-postgres-before-bootstrap.
 	l.Item(t, "gitea-db-postgres-rejected", 20*time.Minute, func(c *labtest.C) {
 		need(c, "bootstrap")
 		ctx := c.Ctx()

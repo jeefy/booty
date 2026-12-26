@@ -194,6 +194,10 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	if err := platform.RequireBootstrapGiteaDB(s.platformManager.State()); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	client, err := s.k8sClient()
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -402,9 +406,14 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 			if *req.GiteaDB != platform.GiteaDBSQLite && *req.GiteaDB != platform.GiteaDBPostgres {
 				return fmt.Errorf("invalid giteaDB %q", *req.GiteaDB)
 			}
-			if (*req.GiteaDB == platform.GiteaDBPostgres) != (cur.GiteaDB == platform.GiteaDBPostgres) && cur.Bootstrap.Phase != "" && cur.Bootstrap.Phase != "pending" {
-				// No data migration exists: switching would start Gitea on an
-				// empty database and orphan the GitOps repo and Booty's token.
+			if *req.GiteaDB == platform.GiteaDBPostgres && cur.GiteaDB != platform.GiteaDBPostgres {
+				// Refused in every phase (B4): day 0 starts Gitea on SQLite
+				// and nothing migrates it.
+				return fmt.Errorf("%w; keep sqlite", platform.ErrGiteaPostgresUnsupported)
+			}
+			if *req.GiteaDB != cur.GiteaDB && !platform.BootstrapNotStarted(cur.Bootstrap.Phase) {
+				// A state an older Booty left on postgres: going back would
+				// orphan whatever Gitea now holds. Before bootstrap it may.
 				return fmt.Errorf("giteaDB cannot be changed after bootstrap has started (phase %q); migrate Gitea manually", cur.Bootstrap.Phase)
 			}
 			cur.GiteaDB = *req.GiteaDB

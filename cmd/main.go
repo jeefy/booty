@@ -386,6 +386,9 @@ func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
 	platformManager.SetClusterDistribution(viper.GetString(config.ClusterDistribution))
 	if platformManager.Mode() != platform.ModeOff {
 		slog.Info("Homelab platform mode active", "mode", platformManager.Mode(), "endpoint", platformManager.State().ControlPlaneEndpoint)
+		if w := platform.GiteaDBStartupWarning(platformManager.State()); w != "" {
+			slog.Warn(w)
+		}
 	}
 	clusterManager, err := cluster.New(s.cluster)
 	if err != nil {
