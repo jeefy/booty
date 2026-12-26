@@ -364,7 +364,9 @@ func DeniedDataPath(p string) bool {
 // global viper state during request handling.
 func DeniedDataPathFor(p, hardwareMap string) bool {
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
-	hwMap := filepath.ToSlash(filepath.Clean(hardwareMap))
+	// DataPath joins an absolute --hardwareMap onto DataDir like a relative
+	// one, so compare the map without its leading slash.
+	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
 	switch {
 	case rel == "" || rel == ".":
 		return true

@@ -44,3 +44,22 @@ func TestDeniedDataPathForPrivateTrees(t *testing.T) {
 		}
 	}
 }
+
+// config.DataPath joins an absolute --hardwareMap onto DataDir like a
+// relative one, so the map must be denied by its DataDir-relative path.
+func TestDeniedDataPathForAbsoluteHardwareMap(t *testing.T) {
+	for _, tc := range []struct{ path, hardwareMap string }{
+		{"hardware.json", "/hardware.json"},
+		{"maps/hardware.json", "/maps/hardware.json"},
+		{"/maps/hardware.json", "/maps/hardware.json"},
+		{"maps/x/../hardware.json", "/maps/./hardware.json"},
+		{"maps/hardware.json", "maps/hardware.json"},
+	} {
+		if !DeniedDataPathFor(tc.path, tc.hardwareMap) {
+			t.Errorf("DeniedDataPathFor(%q, %q) = false, want true", tc.path, tc.hardwareMap)
+		}
+	}
+	if DeniedDataPathFor("maps/other.json", "/maps/hardware.json") {
+		t.Error("only the hardware map itself is denied, not its directory")
+	}
+}
