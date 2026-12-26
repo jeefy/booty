@@ -1072,7 +1072,12 @@ spec:
           annotations:
             summary: "Argo CD app {{ $labels.name }} has been OutOfSync > 30m"
         - alert: CronJobFailedNoRecovery
-          expr: kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time and (time() - kube_cronjob_status_last_schedule_time) > 300
+          # The second arm is a CronJob that has run but never succeeded:
+          # it has no last_successful_time series for the first to compare.
+          # It has no kube_cronjob_status_active guard: a failing Job stays
+          # active through its retries, past the next schedule, as the
+          # descheduler's did (B20), so the guard would hide that case.
+          expr: (kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time and (time() - kube_cronjob_status_last_schedule_time) > 300) or (kube_cronjob_status_last_schedule_time unless on(namespace, cronjob) kube_cronjob_status_last_successful_time)
           for: 15m
           labels:
             severity: warning
