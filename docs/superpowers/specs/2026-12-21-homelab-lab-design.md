@@ -66,8 +66,8 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 | Z11 | high | The ZFS agent must enter the host mount namespace (`nsenter -t 1 -m`) instead of a bare chroot into `/proc/1/root`. Then snapshot browse, download and diff work, and new datasets mount. Fix `docs/zfs.md:5` and the agent's package comment, which already claim `nsenter`. |
 | B13 | med | The node-health script lists failed units with bash builtins, not `awk`, and runs as `ExecStart=/bin/bash <script>`. Same spec as B12. |
 | S7 | med | Local-path PersistentVolumes in `/var/lib/booty/local-path` sit in the data dir that `/data/` and TFTP serve without auth. Deny them or move them. Own plan. |
-| Z13 | med | Bluefin Server has no `smartctl`, so SMART health, self-tests, the SMR guard and serial/WWN are blind there. Own plan. |
-| B5 | med | Spegel on k0s: set `containerdSock=/run/k0s/containerd.sock` and the k0s content path. Write a k0s containerd drop-in for `config_path`. |
+| Z13 | med | Bluefin Server has no `smartctl`, so SMART health, self-tests, the SMR guard and serial/WWN are blind there. Own plan, except one slice that lands in M0: a missing `smartctl` sets `SMARTAvailable=False` with reason `NotInstalled` and logs one warning. |
+| B5 | med | Spegel on k0s: set `containerdSock=/run/k0s/containerd.sock` and the k0s content path. No containerd drop-in: the containerd 2.3.4 that k0s v1.36.4 bundles already defaults `config_path` to `/etc/containerd/certs.d:/etc/docker/certs.d`, which the lab checks with `crictl info` when B5 lands. |
 | B7 | med | Pin the Envoy Service to the effective ingress IP. Reject an AdGuard IP equal to that IP. |
 | B10 | med | Add `--oidcCAFile` (system pool plus that file). `bootyctl up` must merge `booty.env` instead of clobbering it, keeping unknown keys. |
 | Z2 | med | `bootyctl up` and `join` label ZFS-capable nodes `booty.dev/zfs=true`, via `--zfs` with auto-detection. |
@@ -78,17 +78,27 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 | A2 | med | The UI logout sends a POST with the CSRF token. |
 | A3 | med | `BOOTY_AUTHADMINS`, `BOOTY_AUTHVIEWERS` and `BOOTY_OIDCSCOPES` split on commas and spaces. Booty logs the parsed role lists at startup. |
 | A6 | med | Dex connector config keeps YAML types (lists and bools are not quoted into strings). |
-| F8 | med | `bootyctl fleet fleets rollback` and `resume` gain `--override-image-check`. |
+| F8 | med | `bootyctl fleet fleets rollback` and `resume` gain `--override-image-check`. On `resume` the flag is only for parity: resume only lowers the fleet's success threshold, so no image check gates it. |
 | F12 | med | Honour `--override-image-check` before the "image check running" 409, and do not replace an errored check with a new running one forever. |
 | S1 | med | `auth/notify.token` is created only when the platform mode is not off. CHANGELOG and release notes get a rollback procedure. |
 | P4 | low | ProxyDHCP's :67 socket binds the broadcast address when relay is off. A co-located dnsmasq then keeps its unicast renewals. Document co-locating Booty with dnsmasq. |
 | Z9 | low | The ZFS UI prints each vdev's `layout`, not `type`. |
 | P6 | low | The install boot's own `/booted` must not mark a host `installed`, and the "install complete" log must not fire on every `/booted`. Pre-existing. |
-| B1, B11, Z4, Z5, A5, S2, S4, P3 | low | Several small fixes. Wrong `bootstrap` hint. Wire or drop `--enable-pxe`. Take the disk serial from by-id or sysfs when SMART is missing. Make reclaimPolicy changes safe with `Replace=true` or a rejection. Hide actions for role `none`. Gate the notify-token Secret loop on platform mode. Fix the e2e temp-dir leak. Add `--tftp=false` to disable TFTP. |
-| B2, B3, F1–F5, F10, F11, Z1, Z6, Z7, Z12, A4, A7 | docs | Rewrite `docs/verification-checklist.md` and fix `auth.md`, `fleet.md` and `zfs.md` to match the code. Details in §5.2 and Appendix A. The rewrite also fixes what the lab found. Dry-run jobs need the typed confirmation too (`zfs.md:268`, Z12). A post-bootstrap `--gitea-db postgres` is rejected, not migrated (checklist lines 28–29, B4). The destructive step decommissions ws2, not ws1 (:96, :101–103). `devices rendered` shows no drift, and `devices resume` reports 0 (:94, F3). Line 34 asks for a CLI silence, but `bootyctl alert` has only list, add and test. |
+| B1, B3, B11, Z4, Z5, A5, S2, S4, P3 | low | Several small fixes. Wrong `bootstrap` hint. Make `--watch` wait out `pending`: the server records `running` before it answers 202, and `status --watch` on `pending` exits non-zero. Wire or drop `--enable-pxe`. Take the disk serial from by-id or sysfs when SMART is missing. Make reclaimPolicy changes safe with `Replace=true` or a rejection. Hide actions for role `none`. Gate the notify-token Secret loop on platform mode. Fix the e2e temp-dir leak. Add `--tftp=false` to disable TFTP. |
+| B2, F1–F5, F10, F11, Z1, Z6, Z7, Z12, A4, A7 | docs | Rewrite `docs/verification-checklist.md` and fix `auth.md`, `fleet.md` and `zfs.md` to match the code. Details in §5.2 and Appendix A. The rewrite also fixes what the lab found. Dry-run jobs need the typed confirmation too (`zfs.md:268`, Z12). A post-bootstrap `--gitea-db postgres` is rejected, not migrated (checklist lines 28–29, B4). The destructive step decommissions ws2, not ws1 (:96, :101–103). `devices rendered` shows no drift, and `devices resume` reports 0 (:94, F3). Line 34 asks for a CLI silence, but `bootyctl alert` has only list, add and test. |
 | S3 | docs | CHANGELOG Security entry for the TFTP/data-dir deny fix already on #104. The released v1.1.0 keeps the defect, so its shadow item stays xfail (§6.3). |
 
 *Accepted when:* every row is merged on #104, the new tests fail before the fix and pass after it, CI is green, and a lab run shows each fixed defect's items passing with their xfail entries deleted. S3's item is tested against v1.1.0, which never changes, so it is the one entry that stays (§5.4).
+
+*Changes from the M0 mapping:* checking every ID against the code before the fixes changed the table above in these ways:
+- B5 needs no k0s containerd drop-in.
+- B3 moved from the docs row to a code fix, because `platform bootstrap --watch` itself returns on `pending`.
+- B4 also refuses to bootstrap a state that already says `postgres`, because the startup warning alone still loses the day-0 data.
+- B6 did not reproduce, so it moved to "Refuted or by design" (Appendix A).
+- P1 is accepted as designed. `docs/booting.md:54` documents it, so it has no row.
+- Z13's `NotInstalled` slice lands in M0. The SMART source stays in Z13's own plan.
+- F8's `resume --override-image-check` is parity only.
+- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9, F13–F22, P7, P8, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
 
 ### M0b: v1.1.1 backport
 
@@ -439,7 +449,7 @@ This goes in `docs/releases/` with the release that carries #104.
 
 ## Appendix A: defect IDs
 
-The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare.
+The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes.
 
 - **B (platform):**
   - B1: wrong `bootstrap` hint
@@ -447,7 +457,6 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - B3: `status --watch` exits on `pending`
   - B4: Gitea Postgres switch orphans the day-0 data
   - B5: Spegel paths on k0s
-  - B6: CoreDNS ownership between the addon and k0s
   - B7: AdGuard can take the Envoy VIP
   - B8: simple-exposure names point at the node, not the gateway
   - B10: no OIDC CA option, and `booty.env` is clobbered
@@ -457,6 +466,12 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - B14: Argo CD v2.14.2 cannot diff Deployments on Kubernetes 1.35+ (`.status.terminatingReplicas` is not in its schema), so Applications stay Sync Unknown (fixed on #104: Argo CD v3.6.7)
   - B15: the monitoring AlertmanagerConfig renders `spec.route.routes: null` when no receiver is enabled, which the CRD rejects; Booty commits it on the first settings change, promote or receiver change after bootstrap, and the monitoring Application stays OutOfSync from then on
   - B16: the velero node-agent DaemonSet crash-loops (unexpected directory structure for host-pods volume), so the velero Application stays Progressing
+  - B17: the kured-uncordon CronJob runs `/bin/sh` in `registry.k8s.io/kubectl:v1.32.3`, which has no shell, so every run fails
+  - B18: on k0s the critical alerts KubeSchedulerDown and KubeControllerManagerDown fire permanently
+  - B19: kured never reboots a node under Prometheus monitoring: with no `--alert-filter-regexp` every firing alert blocks it, and Watchdog always fires
+  - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field and is dropped, so velero pods are not protected, and the CronJob ends BackoffLimitExceeded for a cause not yet captured
+  - B21: CronJobFailedNoRecovery never fires for a CronJob that never succeeded
+  - B22: Velero's file-system backup may skip the data of local-path (hostPath) volumes (unverified; a lab item decides)
 - **Z (zfs):**
   - Z1: a keyfile dataset stays locked after reboot until a `dataset.unlock` job runs
   - Z2: no `booty.dev/zfs` label from `up`/`join`
@@ -471,6 +486,10 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - Z11: the agent chroots into `/proc/1/root` without the host mount namespace, so snapshot browse and download answer 409, diff answers 500, and new datasets may stay unmounted
   - Z12: the confirm guard also covers dry-run jobs, against `docs/zfs.md:268` (docs)
   - Z13: no `smartctl` on Bluefin Server: SMART, self-tests, the SMR guard and serial/WWN are blind
+  - Z14: the agent does not map a pool's `-part1` leaves back to their disks, so it plans a `zpool add` that the DeviceInPool guard blocks, and the pool stays `Blocked`
+  - Z15: nothing imports a pool at boot, and the agent plans `zpool create` on an importable pool
+  - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`, so the node-deployed csi-snapshotter never sees a VolumeSnapshotContent and no zfs-dataset or zfs-zvol VolumeSnapshot becomes ready
+  - Z17: the ZFS UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`
 - **A (auth):**
   - A1: watchdog gets 401 under OIDC
   - A2: logout sends GET
@@ -479,6 +498,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - A5: role `none` sees operator buttons
   - A6: Dex connector types
   - A7: OIDC flags missing from the docs
+  - A9: an operator can set the Dex identity fields (`addons.dex` admin email and password hash, connector, client and connector secrets) through `POST /platform/config` and so log in as an admin
 - **F (fleet):**
   - F1: checklist approves before the fleet exists
   - F2: no pause API; suspension comes from batch thresholds
@@ -490,13 +510,26 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - F10: install bundle is single-use and lives 15 min
   - F11: telemetry prerequisites on the device are undocumented
   - F12: an image-check override is ignored while the check is running or has errored, so the apply gets 409 forever
+  - F13: Argo CD runs the flightctl chart's Helm hooks on the first sync too, and the PreSync migration dry run waits for Secret `flightctl-ca-bundle`, which only a PostSync hook makes, so the first sync never ends
+  - F14: Booty leaves the flightctl chart's `db.builtin.fsGroup` empty, so PostgreSQL cannot create its data directory on a zfs-dataset volume
+  - F15: `fleet enrollments deny` sends an approval with `approved: false`, which Flight Control 1.4.1 ignores, so the request stays Pending
+  - F16: Booty's Flight Control service identity may not resume or decommission devices (403)
+  - F17: a `--notty` console session gets no command, so the agent's `sudo` prints its usage and exits 1
+  - F18: the fleet-telemetry collector crash-loops: collector-contrib 0.166.0 refuses Booty's `resource_to_telemetry_conversion` while a feature gate is on
+  - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template (400), and the request is not in the agent's certs.d schema either
+  - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443
+  - F21: nothing restarts the telemetry gateway when its ConfigMap changes, so it drops what devices send
+  - F22: `platform fleet --disable` leaves the flightctl Application stuck deleting: Booty deletes the Application and its `$values` file in one commit, and Argo CD re-renders the sources to run the chart's post-delete hook
+  - F23: a flightctl chart upgrade cannot change the migration Job, a fixed-name Sync resource with an immutable pod template, so new code may start on the old schema (unverified; follow-up)
 - **P (provisioning):**
-  - P1: `doInstallClearOn=ignition` trade-off
+  - P1: `doInstallClearOn=ignition` trade-off (accepted as designed: `docs/booting.md:54` documents it)
   - P2: install-to-disk carries nothing over (pre-existing)
   - P3: no way to disable TFTP
   - P4: ProxyDHCP next to dnsmasq on the same host
   - P5: the autopilot SSH actuator logs in as `core`, so the installed disk must keep `core` (pre-existing; fixed with P2 in M2)
   - P6: the install boot's own `/booted` marks the host installed early, and the "install complete" log fires on every `/booted` (pre-existing)
+  - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries (pre-existing)
+  - P8: `recordInstallServed` stamps a Bluefin `doInstall` host that has no install disk, so under `--doInstallClearOn=next-boot` or `booted` a netboot at least `--installMinDuration` later marks it installed, gets 404 and strands it (pre-existing)
 - **S (shadow and infra):**
   - S1: `notify.token` is created when the platform is off, which makes a rollback unsafe
   - S2: notify-token Secret loop runs when the platform is off
@@ -504,5 +537,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - S4: e2e temp-dir leak
   - S5: `live` and `zfsintegration` tags are not vetted or linted
   - S7: local-path PV data is under the served data dir
+  - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map (also in v1.1.0's `/data/`)
+  - S9: the startup `*.tmp` sweep walks the whole data dir, so it deletes `*.tmp` files inside local-path volumes
 
-Refuted or by design, so no action: B9 (a non-zero exit on a sync warning is intended), A8 (`/register` creates new MACs anonymously by design), F9 (409 during a running scan), S6 (v1.1.0's flags stay compatible with #104), C11 (ProxyDHCP does not tell PXE clients a non-standard TFTP port: DHCP has no option for one, `docs/booting.md` documents the limit, and the lab's port 16969 deliberately falls through to HTTP boot).
+Refuted or by design, so no action: B6 (k0s v1.36.4's applier skips an unchanged manifest and patches from its last-applied copy, so it does not fight Booty's coredns addon; the addon owns the Corefile in `kube-system/coredns`, turning the addon off leaves Booty's Corefile in place, and `phase1/coredns-addon` stays as a guard for k0s upgrades), B9 (a non-zero exit on a sync warning is intended), A8 (`/register` creates new MACs anonymously by design), F9 (409 during a running scan), S6 (v1.1.0's flags stay compatible with #104), C11 (ProxyDHCP does not tell PXE clients a non-standard TFTP port: DHCP has no option for one, `docs/booting.md` documents the limit, and the lab's port 16969 deliberately falls through to HTTP boot).
