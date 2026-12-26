@@ -209,9 +209,7 @@ async function load() {
     error.value = errorMessage(storageResult.reason)
   }
   autopilot.value =
-    autopilotResult.status === 'fulfilled'
-      ? autopilotResult.value
-      : normalizeAutopilotStatus(null)
+    autopilotResult.status === 'fulfilled' ? autopilotResult.value : normalizeAutopilotStatus(null)
   hostData.value =
     hostsResult.status === 'fulfilled'
       ? normalizeBootyData(hostsResult.value)
@@ -510,8 +508,9 @@ onMounted(() => {
         <EmptyState v-else title="No files" hint="The iPXE binaries appear here on first start." />
         <div class="asset-footer small text-secondary" data-testid="storage-autopilot">
           <span>
-            Autopilot state <span class="mono">{{ formatBytes(storage.autopilot.stateBytes) }}</span
-            >, reports <span class="mono">{{ formatBytes(storage.autopilot.reportsBytes) }}</span>
+            Autopilot state
+            <span class="mono">{{ formatBytes(storage.autopilot.stateBytes) }}</span>, reports
+            <span class="mono">{{ formatBytes(storage.autopilot.reportsBytes) }}</span>
           </span>
           <span v-for="e in storage.other" :key="e.name">
             {{ e.name }}/ <span class="mono">{{ formatBytes(e.bytes) }}</span>

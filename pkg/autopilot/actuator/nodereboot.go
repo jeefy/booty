@@ -34,7 +34,7 @@ func NodePowerOff(pid int, sync func(), kill func(pid int, sig syscall.Signal) e
 
 func signalInit(pid int, sync func(), kill func(pid int, sig syscall.Signal) error, sig syscall.Signal, name, meaning, msg string) error {
 	if sync == nil {
-		sync = syscall.Sync
+		sync = syncFilesystems
 	}
 	if kill == nil {
 		kill = syscall.Kill
