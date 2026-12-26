@@ -469,7 +469,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - B17: the kured-uncordon CronJob runs `/bin/sh` in `registry.k8s.io/kubectl:v1.32.3`, which has no shell, so every run fails
   - B18: on k0s the critical alerts KubeSchedulerDown and KubeControllerManagerDown fire permanently
   - B19: kured never reboots a node under Prometheus monitoring: with no `--alert-filter-regexp` every firing alert blocks it, and Watchdog always fires
-  - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field and is dropped, so velero pods are not protected, and the CronJob ends BackoffLimitExceeded for a cause not yet captured
+  - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field, and v0.37.0 decodes each plugin's args strictly (`pkg/api/v1alpha2/conversion.go:40`, `EnableStrict`), so every run of the descheduler CronJob fails (BackoffLimitExceeded)
   - B21: CronJobFailedNoRecovery never fires for a CronJob that never succeeded
   - B22: Velero's file-system backup may skip the data of local-path (hostPath) volumes (unverified; a lab item decides)
 - **Z (zfs):**

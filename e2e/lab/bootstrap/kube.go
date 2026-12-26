@@ -410,3 +410,19 @@ func DeleteEvents(data []byte, since time.Time) ([]string, error) {
 	}
 	return out, nil
 }
+
+// evictedRE matches the pod of a descheduler eviction log line, such as
+// `"Evicted pod" pod="velero/velero-6d9" reason="" strategy="..."`.
+var evictedRE = regexp.MustCompile(`"Evicted pod" pod="([^"]+)"`)
+
+// EvictedPods returns the namespace/name of every pod a descheduler log
+// says it evicted, dry-run evictions left out, in log order.
+func EvictedPods(log string) []string {
+	var out []string
+	for _, line := range strings.Split(log, "\n") {
+		if m := evictedRE.FindStringSubmatch(line); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}

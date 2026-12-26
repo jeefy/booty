@@ -474,6 +474,54 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
+	// B20: descheduler v0.37.0 decodes each plugin's args strictly, and
+	// namespaceFilter is no DefaultEvictor arg, so every run of the CronJob
+	// failed (BackoffLimitExceeded) and nothing was ever descheduled. Run
+	// the CronJob once, keep the log, and want the Job to succeed without
+	// evicting a velero pod. It runs after argo-adoption, whose delete-event
+	// check would see this Job's.
+	l.Item(t, "descheduler-runs", 10*time.Minute, func(c *labtest.C) {
+		need(c, "argo-apps-healthy")
+		ctx := c.Ctx()
+		p1WaitApps(c, 5*time.Minute, "descheduler")
+		job := fmt.Sprintf("lab-descheduler-%d", time.Now().Unix())
+		if _, err := l.Node1.Kubectl(ctx, "-n", "kube-system", "create", "job", job, "--from=cronjob/descheduler"); err != nil {
+			c.Fatalf("%v", err)
+		}
+		defer func() {
+			_, _ = l.Node1.Kubectl(context.WithoutCancel(ctx), "-n", "kube-system", "delete", "job", job, "--ignore-not-found", "--wait=false")
+		}()
+		// A failed pod is enough: the Job's six retries would only repeat it.
+		var counts string
+		err := labenv.Eventually(ctx, 5*time.Minute, p1Poll, func(ctx context.Context) error {
+			out, err := l.Node1.Kubectl(ctx, "-n", "kube-system", "get", "job", job, "-o", "jsonpath={.status.succeeded}/{.status.failed}")
+			if err != nil {
+				return err
+			}
+			counts = strings.TrimSpace(out)
+			if counts == "/" {
+				return fmt.Errorf("job %s has no finished pod yet", job)
+			}
+			return nil
+		})
+		logs, logErr := l.Node1.Kubectl(ctx, "-n", "kube-system", "logs", "job/"+job, "--tail=-1")
+		c.Artifact("descheduler.log", []byte(logs))
+		if err != nil {
+			c.Fatalf("descheduler: %v", err)
+		}
+		if logErr != nil {
+			c.Errorf("descheduler log: %v", logErr)
+		}
+		if counts != "1/" {
+			c.Fatalf("B20: descheduler Job %s failed (succeeded/failed = %s); see descheduler.log", job, counts)
+		}
+		for _, pod := range bootstrap.EvictedPods(logs) {
+			if strings.HasPrefix(pod, "velero/") {
+				c.Errorf("descheduler evicted %s; the DefaultEvictor must leave namespace velero alone", pod)
+			}
+		}
+	})
+
 	l.Item(t, "alertmanager-proxy", 20*time.Minute, func(c *labtest.C) {
 		need(c, "bootstrap")
 		p1WaitApps(c, 5*time.Minute, "monitoring")

@@ -535,6 +535,11 @@ spec:
 
 // --- Descheduler ---
 
+// renderDeschedulerValues renders the descheduler chart values. The
+// descheduler decodes each plugin's args strictly (upstream
+// pkg/api/v1alpha2/conversion.go:40, EnableStrict), so every arg must be a
+// field of the plugin's args in DeschedulerChartVersion: one unknown field
+// fails every run. DefaultEvictor's namespaceLabelSelector keeps velero's pods.
 func renderDeschedulerValues(cfg DeschedulerConfig) string {
 	schedule := nonEmptyOr(cfg.Schedule, "*/10 * * * *")
 	low := cfg.LowNodePodThreshold
@@ -563,9 +568,12 @@ deschedulerPolicy:
                 - PodsWithLocalStorage
               extraEnabled:
                 - PodsWithPVC
-            namespaceFilter:
-              exclude:
-                - velero
+            namespaceLabelSelector:
+              matchExpressions:
+                - key: kubernetes.io/metadata.name
+                  operator: NotIn
+                  values:
+                    - velero
         - name: RemoveDuplicates
         - name: RemovePodsViolatingTopologySpreadConstraint
         - name: LowNodeUtilization

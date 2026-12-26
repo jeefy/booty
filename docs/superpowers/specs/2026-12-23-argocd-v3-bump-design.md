@@ -328,7 +328,6 @@ Tests 1–2 go with the pin commit, and tests 3–5 with the metallb commit. `e2
   - Likely cause, for B16's spec to confirm: the node-agent mounts hostPath `/var/lib/kubelet/pods`, but k0s's kubelet root is `/var/lib/k0s/kubelet` (`pkg/platform/storage_templates.go:25`), and Booty's velero values set no node-agent pod path (`pkg/platform/addons_templates.go:251-252`).
 - **Noted, no ID yet.** The maintainer decides later.
   - kured-uncordon's command is `/bin/sh`, which its image lacks (`addons_templates.go:506-508`). The Job controller deletes each failed run's pod, a Job `SuccessfulDelete` every 10 min. In the diagnostic run one of those tripped `phase1/argo-adoption`'s delete check (§6.5). The lab now leaves CronJob runs' pod cleanup out of that check.
-  - The deploy-watchdog and descheduler Jobs hit BackoffLimitExceeded.
   - On Kubernetes 1.36, no BGPPeer can be created with metallb 0.14.9's CRD (`spec.myASN ... must be of type integer with format int32`). Booty configures L2 only.
 
 **Corrected on 2026-12-23.** The B16 entry now quotes the node-agent's error from the diagnostic run and its likely cause, and the kured-uncordon line says how its runs tripped `phase1/argo-adoption`.

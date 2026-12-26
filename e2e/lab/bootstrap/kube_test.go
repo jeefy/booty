@@ -273,3 +273,19 @@ func TestDeleteEvents(t *testing.T) {
 		t.Errorf("DeleteEvents =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestEvictedPods(t *testing.T) {
+	log := `I1226 10:00:01.000000       1 descheduler.go:120] "Starting descheduler"
+I1226 10:00:02.000000       1 evictions.go:603] "Evicted pod" pod="adguard/adguard-home-7c9-abcde" reason="" strategy="LowNodeUtilization" node="node1" profile="default"
+I1226 10:00:02.000000       1 evictions.go:601] "Evicted pod in dry run mode" pod="velero/velero-6d9-fghij" reason="" strategy="RemoveDuplicates" node="node1" profile="default"
+I1226 10:00:03.000000       1 evictions.go:603] "Evicted pod" pod="velero/velero-6d9-fghij" reason="" strategy="RemoveDuplicates" node="node1" profile="default"
+I1226 10:00:04.000000       1 profile.go:350] "Total number of evictions/requests" extension point="Balance" evictedPods=2 evictionRequests=0`
+	got := EvictedPods(log)
+	want := []string{"adguard/adguard-home-7c9-abcde", "velero/velero-6d9-fghij"}
+	if !slices.Equal(got, want) {
+		t.Errorf("EvictedPods = %q, want %q", got, want)
+	}
+	if got := EvictedPods("E1226 10:00:01.000000       1 server.go:100] \"failed decoding descheduler's policy config\""); got != nil {
+		t.Errorf("EvictedPods of a log without evictions = %q, want none", got)
+	}
+}
