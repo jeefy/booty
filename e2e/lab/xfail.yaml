@@ -127,9 +127,9 @@
     renovate/booty-notify-token through --kubeconfig. M0 gates the loop on
     the platform mode.
 - id: phase3/list-devices
-  defect: Z13
-  issue: https://github.com/jeefy/booty/issues/121
-  reason: Bluefin Server has no smartctl, and the agent takes a disk's serial and WWN only from smartctl (pkg/zfs/agent/reconcile.go:331-333, Z4), so every ZFSBlockDevice has an empty spec.serial and the check for the LABN1D* and LABN2D1 serials fails
+  defect: Z4
+  issue: https://github.com/jeefy/booty/issues/159
+  reason: the agent takes a disk's serial and WWN only from smartctl (pkg/zfs/agent/reconcile.go:331-333) and never backfills them, and Bluefin Server has no smartctl (Z13), so every ZFSBlockDevice has an empty spec.serial and the check for the LABN1D* and LABN2D1 serials fails
 - id: phase3/smart
   defect: Z13
   issue: https://github.com/jeefy/booty/issues/121

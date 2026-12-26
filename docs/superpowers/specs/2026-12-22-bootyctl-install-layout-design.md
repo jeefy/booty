@@ -280,5 +280,5 @@ All new tests run with `go test -race ./pkg/platform/... ./pkg/config/... ./cmd/
 
 ## 7. Related defects found on the way (not fixed here)
 
-- **Z13 (med).** Bluefin Server has no `smartctl`, so the ZFS agent's SMART health, self-tests, SMR guard and serial/WWN are blind on those nodes. The agent reports `SMARTAvailable=False` with a misleading "unsupported bridge" message. Z4 (serial from by-id or sysfs) covers part of this. The lab marks `phase3/smart` and the `list-devices` serial check xfail under Z13. The fix gets its own plan.
+- **Z13 (med).** Bluefin Server has no `smartctl`, so the ZFS agent's SMART health, self-tests, SMR guard and serial/WWN are blind on those nodes. The agent reports `SMARTAvailable=False` with a misleading "unsupported bridge" message. Z4 (serial from by-id or sysfs) covers part of this. The lab marks `phase3/smart` xfail under Z13, and the `list-devices` serial check under Z4. The fix gets its own plan.
 - **S7 (med).** `bootyctl up` keeps local-path PersistentVolumes in `/var/lib/booty/local-path`, which is inside the default data dir and is not denied. PV contents are therefore readable without authentication over `/data/` and TFTP by anyone who knows the path. The path includes a random PVC UID, which makes it hard to guess. This predates the fix. It gets a lab xfail and its own plan.

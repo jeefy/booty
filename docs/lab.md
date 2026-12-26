@@ -252,7 +252,7 @@ The current entries:
 | `phase2/roles-comma-separated` | A3 | `BOOTY_AUTHADMINS` is split on whitespace only. |
 | `phase2/role-none-hides-actions` | A5 | The UI hides actions only from the viewer and operator roles. |
 | `phase2/logout` | A2 | Log out sends GET `/auth/logout`, which answers 405. |
-| `phase3/list-devices` | Z13 | Bluefin Server has no `smartctl`, and the agent takes a disk's serial and WWN only from it (Z4), so every ZFSBlockDevice has an empty `spec.serial`. |
+| `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
 | `phase3/pool-mirror-apply` | Z14 | The agent does not map the pool's `-part1` leaves back to their disks, so it finds both disks missing and plans a `zpool add`, which the DeviceInPool guard blocks. `tank` is ONLINE but stays `Blocked`, never InSync. |
 | `phase3/datasets-mounted` | Z11 | The agent runs `zfs` without the host mount namespace, so `tank` and `tank/data` are not mounted on node1. The item mounts them from the host so phases 4 and 5 run. |
@@ -307,11 +307,12 @@ The defects the lab tracks, and the items they fail:
 - **ZFS:**
   - Z2: no `booty.dev/zfs` label from `up` or `join`. `phase1/up-join-zfs-label`.
   - Z3: the in-cluster jobs and the agent default to `ghcr.io/jeefy/booty:latest`. `phase1/default-image-not-latest`.
+  - Z4: the agent takes a disk's serial and WWN only from SMART and never backfills them. `phase3/list-devices`.
   - Z8: the Argo CD owner is looked up by a label Argo CD v3.6.7 does not write. `phase5/gitops-tracked`, `phase5/gitops-apply-not-direct`.
   - Z9: the UI prints each vdev's `type`, not its `layout`. `phase5/ui-pool-vdevs`.
   - Z10: the UI and `zfs list jobs` read `status.progress`, but the agent writes `progressPct`. `phase5/ui-job-progress`, `phase5/cli-job-progress`.
   - Z11: the agent runs `zfs` without the host mount namespace. `phase3/datasets-mounted`, `phase3/encryption-setup`, `phase3/encryption-unlock-job` and five phase 5 items.
-  - Z13: no `smartctl` on Bluefin Server. `phase3/list-devices`, `phase3/smart`.
+  - Z13: no `smartctl` on Bluefin Server. `phase3/smart`, and through Z4 `phase3/list-devices`.
   - Z14: the agent does not map a pool's `-part1` leaves back to their disks. `phase3/pool-mirror-apply`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
@@ -382,7 +383,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` | A5: the UI does not hide actions from role none. |
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |
 | 52 | `--auth=none` logs the startup warning. | `phase2/auth-none-warning` |  |
-| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Z13: Bluefin Server has no `smartctl`, so the disks have no serials. |
+| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Z4: the agent takes serials only from `smartctl`, which Bluefin Server lacks (Z13), so the disks have no serials. |
 | 57 | **DESTRUCTIVE**: `bootyctl zfs preview -f pool.yaml` (mirror of the two spare disks), then `bootyctl zfs apply -f pool.yaml --confirm tank`. | `phase3/pool-preview`<br>`phase3/pool-mirror-apply` | The mirror uses node1's spares LABN1D1 and LABN1D2. Z14: `tank` is ONLINE but stays `Blocked`. |
 | 59 | Create a dataset with `bootyctl zfs apply -f dataset.yaml --confirm tank/data`. `zfs get all tank/data` shows the requested properties. | `phase3/dataset-properties`<br>`phase3/datasets-mounted` | Z11: the agent does not enter the host mount namespace, so `tank` and `tank/data` stay unmounted. The item mounts them from the host. |
 | 60 | `bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank`. Expected: progress in `bootyctl zfs get jobs ...`, Events, and `zpool status` shows the scrub. | `phase3/scrub-job`<br>`phase5/cli-job-progress` | Z10: the CLI reads `status.progress`, the agent writes `status.progressPct`. |
