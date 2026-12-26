@@ -78,3 +78,31 @@ func TestRenderVeleroValuesKubeletDir(t *testing.T) {
 		})
 	}
 }
+
+// B18: k0s runs the scheduler, the controller-manager and etcd inside its
+// controller, with nothing kube-prometheus-stack can scrape, so
+// KubeSchedulerDown and KubeControllerManagerDown fire forever unless their
+// monitoring is off. kubeadm keeps the chart defaults.
+func TestRenderPrometheusValuesK0sControlPlane(t *testing.T) {
+	for _, tc := range []struct {
+		name, distribution string
+		off                bool
+	}{
+		{"k0s", DistributionK0s, true},
+		{"empty is k0s", "", true},
+		{"kubeadm keeps the chart defaults", DistributionKubeadm, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := renderPrometheusValues(State{ClusterDistribution: tc.distribution})
+			for _, component := range []string{"kubeScheduler", "kubeControllerManager", "kubeEtcd"} {
+				got, ok := valueAt(t, values, component, "enabled")
+				switch {
+				case tc.off && got != false:
+					t.Errorf("%s.enabled = %v, want false", component, got)
+				case !tc.off && ok:
+					t.Errorf("%s.enabled = %v, want it unset (chart default)", component, got)
+				}
+			}
+		})
+	}
+}

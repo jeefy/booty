@@ -939,7 +939,7 @@ spec:
 }
 
 func renderPrometheusValues(st State) string {
-	return fmt.Sprintf(`defaultRules:
+	values := fmt.Sprintf(`defaultRules:
   disabled:
     NodeMemoryMajorPagesFaults: true
     CPUThrottlingHigh: true
@@ -1000,6 +1000,20 @@ grafana:
     server:
       root_url: https://%s/
 `, st.ServiceHost("grafana"))
+	if st.onK0s() {
+		// k0s runs the scheduler, the controller-manager and etcd inside
+		// its controller process, with no endpoints the chart can scrape,
+		// so their ServiceMonitors find nothing and KubeSchedulerDown and
+		// KubeControllerManagerDown fire forever.
+		values += `kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+`
+	}
+	return values
 }
 
 func renderCoreClusterRules() string {

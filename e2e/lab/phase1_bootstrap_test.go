@@ -571,6 +571,45 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
+	// B18: k0s runs the scheduler and the controller-manager inside
+	// `k0s controller`, with nothing for Prometheus to scrape, so the
+	// chart's absent(up{job=...}) rules went pending at their first
+	// evaluation and fired as critical 15 minutes later. Booty turns their
+	// monitoring off on k0s. alertmanager-proxy saw Watchdog, so Prometheus
+	// is evaluating its rules: neither alert may show up, pending or
+	// firing, in Prometheus or in GET /alerts/active for two minutes.
+	l.Item(t, "control-plane-alerts", 6*time.Minute, func(c *labtest.C) {
+		need(c, "alertmanager-proxy")
+		api := bootstrap.API{Base: labenv.Node1Booty, Client: l.HTTP()}
+		down := func(name string) bool { return name == "KubeSchedulerDown" || name == "KubeControllerManagerDown" }
+		err := labenv.EventuallyStable(c.Ctx(), 5*time.Minute, p1Poll, 2*time.Minute, func(ctx context.Context) error {
+			prom, err := l.PromAlerts(ctx)
+			if err != nil {
+				return err
+			}
+			for _, a := range prom {
+				if down(a.Name) {
+					return fmt.Errorf("Prometheus has %s %s", a.State, a.Name)
+				}
+			}
+			var resp struct {
+				Alerts []alerts.Alert `json:"alerts"`
+			}
+			if err := api.Do(ctx, http.MethodGet, "/alerts/active", nil, http.StatusOK, &resp); err != nil {
+				return err
+			}
+			for _, a := range resp.Alerts {
+				if down(a.Name) {
+					return fmt.Errorf("GET /alerts/active lists %s", a.Name)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			c.Fatalf("B18: %v", err)
+		}
+	})
+
 	l.Item(t, "adguard", 30*time.Minute, func(c *labtest.C) {
 		need(c, "bootstrap")
 		ctx := c.Ctx()
