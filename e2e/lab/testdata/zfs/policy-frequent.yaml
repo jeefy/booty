@@ -1,0 +1,15 @@
+# Phase 3: a 1-minute snapshot policy on tank/data that keeps two
+# snapshots, so it both creates and prunes within a few minutes.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSSnapshotPolicy
+metadata:
+  name: lab-frequent
+  namespace: booty-zfs
+spec:
+  targetSelector:
+    nodeName: node1
+    datasetPatterns:
+      - tank/data
+  retention:
+    frequent: 2
+  frequentPeriodMinutes: 1

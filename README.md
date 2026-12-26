@@ -168,6 +168,7 @@ Every flag can be set on the command line or through the environment as `BOOTY_<
 * [Authentication and roles](docs/auth.md) -- OIDC login, viewer/operator/admin, audit log, `bootyctl login`, bundled Dex
 * [Trust model and capabilities](docs/trust-model.md) -- what stays unauthenticated (boot endpoints); the capabilities the server needs
 * [Examples and development](docs/development.md) -- example configs, building, testing, CI
+* [Homelab lab](docs/lab.md) -- the VM lab that runs the verification checklist, its report and expected failures
 
 ## Additional thoughts
 

@@ -1,0 +1,14 @@
+# Phase 5: tank-gitops (dataset-gitops.yaml) with one more label. Once Argo
+# CD manages the object, `bootyctl zfs apply` of this change without
+# --gitops must commit it or return a patch, never apply it (Z8).
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSDataset
+metadata:
+  name: tank-gitops
+  labels:
+    lab.booty.test/change: apply
+spec:
+  nodeName: node1
+  poolRef: tank
+  path: tank/gitops
+  type: filesystem

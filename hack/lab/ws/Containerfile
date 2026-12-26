@@ -1,0 +1,54 @@
+# Lab workstation image (spec §4.6). infra.BuildWorkstationImages builds
+# each tag with rootful podman:
+#
+#   podman build --target <v1|v2|v3-bad> --build-context lab=<state>/images/ws-lab \
+#     --build-arg WS_BASE_IMAGE=... --build-arg OTELCOL_IMAGE=... \
+#     --build-arg FLIGHTCTL_AGENT_VERSION=... hack/lab/ws
+#
+# The "lab" build context holds ca.crt (the lab CA) and authorized_keys (the
+# lab SSH public key). Both come from the lab state and are never committed.
+ARG WS_BASE_IMAGE
+ARG OTELCOL_IMAGE
+
+# Fedora ships no OpenTelemetry Collector package; take the contrib
+# distribution's static binary, which has the hostmetrics and prometheus
+# receivers and the resourcedetection processor that Booty's
+# /etc/otelcol/config.yaml uses (pkg/fleet/telemetry.go).
+FROM ${OTELCOL_IMAGE} AS otelcol
+
+FROM ${WS_BASE_IMAGE} AS v1
+ARG FLIGHTCTL_AGENT_VERSION
+RUN curl -fsSLo /etc/yum.repos.d/flightctl.repo https://rpm.flightctl.io/flightctl-fedora.repo && \
+    dnf -y install \
+      "flightctl-agent-${FLIGHTCTL_AGENT_VERSION}" \
+      "flightctl-selinux-${FLIGHTCTL_AGENT_VERSION}" \
+      "flightctl-greenboot-${FLIGHTCTL_AGENT_VERSION}" \
+      node-exporter && \
+    dnf clean all
+COPY --from=otelcol /otelcol-contrib /usr/bin/otelcol-contrib
+COPY files/ /
+COPY --from=lab ca.crt /etc/pki/ca-trust/source/anchors/booty-lab-ca.crt
+COPY --from=lab authorized_keys /usr/share/booty-lab/authorized_keys
+# flightctl-agent stays disabled: the enrollment bundle writes
+# /etc/flightctl/config.yaml and enables it. uupd and the flatpak preinstall
+# would pull updates from the internet in the middle of a run.
+RUN chmod 0755 /usr/libexec/booty-lab/bootc-status && \
+    chmod 0644 /usr/share/booty-lab/authorized_keys && \
+    update-ca-trust && \
+    install -D -m 0644 /etc/pki/ca-trust/source/anchors/booty-lab-ca.crt /etc/containers/certs.d/10.77.0.1:5000/ca.crt && \
+    systemctl enable sshd.service prometheus-node-exporter.service booty-lab-otelcol.service booty-lab-bootc-status.timer && \
+    systemctl disable uupd.timer flatpak-preinstall.service && \
+    echo v1 > /usr/share/booty-lab/release && \
+    bootc container lint
+
+# v2 changes only the marker file.
+FROM v1 AS v2
+RUN echo v2 > /usr/share/booty-lab/release
+
+# v3-bad adds a greenboot required check that always fails: the update
+# boots, greenboot marks it red and rolls back, and flightctl-agent reports
+# the update as failed, so the canary batch misses its success threshold.
+FROM v2 AS v3-bad
+COPY v3-bad/ /
+RUN chmod 0755 /usr/lib/greenboot/check/required.d/90-booty-lab-v3-bad.sh && \
+    echo v3-bad > /usr/share/booty-lab/release

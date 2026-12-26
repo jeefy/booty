@@ -1,0 +1,6 @@
+{
+  "aa:bb:cc:00:00:01": {"mac": "aa:bb:cc:00:00:01", "hostname": "kube01", "ip": "192.168.50.31", "booted": "2026-12-01T10:00:00Z"},
+  "aa:bb:cc:00:00:02": {"mac": "aa:bb:cc:00:00:02", "hostname": "kube02", "ip": "192.168.50.32", "booted": "", "os": "flatcar"},
+  "AA-BB-CC-00-00-03": {"mac": "aa:bb:cc:00:00:03", "hostname": "kube03", "ip": "192.168.50.33", "booted": "", "installDisk": "/dev/sda", "doInstall": true},
+  "not-a-mac": {"mac": "", "hostname": "stray", "ip": "", "booted": ""}
+}

@@ -1,0 +1,6 @@
+# Restart the collector when Booty's telemetry provider writes its config
+# (same format as the agent's 00-default.yaml in this directory).
+- if:
+  - path: /etc/otelcol/
+    op: [created, updated, removed]
+  run: systemctl restart booty-lab-otelcol.service

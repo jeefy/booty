@@ -103,14 +103,17 @@ jobs:
 
       - name: Go vet
         run: |
-          go vet . ./cmd/... ./pkg/...
+          go vet . ./cmd/... ./pkg/... ./e2e/lab/...
           go vet -tags=e2e ./e2e
+          go vet -tags=lab ./e2e/lab/...
+          go vet -tags=live ./pkg/autopilot/report/
+          go vet -tags=zfsintegration ./pkg/zfs/...
 
       - name: Generated ZFS API and CRDs are up to date
         run: make generate-check
 
       - name: Go test
-        run: go test . ./cmd/... ./pkg/... -race -timeout=5m
+        run: go test . ./cmd/... ./pkg/... ./e2e/lab/... -race -timeout=5m
 
       - name: Go E2E test
         run: go test -tags=e2e -v -timeout=5m ./e2e
@@ -125,6 +128,24 @@ jobs:
         with:
           version: v2.15.0
           args: --build-tags=e2e ./e2e
+
+      - name: golangci-lint (lab)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: --build-tags=lab ./e2e/lab/...
+
+      - name: golangci-lint (live)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: --build-tags=live ./pkg/autopilot/report/
+
+      - name: golangci-lint (zfsintegration)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: --build-tags=zfsintegration ./pkg/zfs/...
 
   zfs-integration:
     # Runs the pkg/zfs/exec parsers and the agent against file-backed pools.

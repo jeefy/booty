@@ -1,0 +1,7 @@
+[Unit]
+Description=Write booty_bootc_staged_failed for node_exporter
+After=greenboot-healthcheck.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/booty-lab/bootc-status

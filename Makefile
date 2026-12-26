@@ -5,9 +5,9 @@ VERSION ?= $(shell git describe --tags --always --dirty)
 TIMESTAMP ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 IMAGE ?= $(WHOAMI)/booty
 
-# Root package (embed.go) plus cmd and pkg; explicit patterns keep ./... from
-# wandering into web/node_modules or other non-Go trees.
-GOPKGS := . ./cmd/... ./pkg/...
+# Root package (embed.go) plus cmd, pkg and the lab harness; explicit patterns
+# keep ./... from wandering into web/node_modules or other non-Go trees.
+GOPKGS := . ./cmd/... ./pkg/... ./e2e/lab/...
 
 web:
 	cd web && npm ci && npm run build
@@ -44,6 +44,9 @@ lint: lint-go lint-web
 lint-go:
 	golangci-lint run $(GOPKGS)
 	golangci-lint run --build-tags=e2e ./e2e
+	golangci-lint run --build-tags=lab ./e2e/lab/...
+	golangci-lint run --build-tags=live ./pkg/autopilot/report/
+	golangci-lint run --build-tags=zfsintegration ./pkg/zfs/...
 
 lint-web:
 	cd web && npm run lint && npm run format:check && npm run type-check
@@ -51,6 +54,9 @@ lint-web:
 vet:
 	go vet $(GOPKGS)
 	go vet -tags=e2e ./e2e
+	go vet -tags=lab ./e2e/lab/...
+	go vet -tags=live ./pkg/autopilot/report/
+	go vet -tags=zfsintegration ./pkg/zfs/...
 
 fmt:
 	gofmt -l -w cmd pkg e2e embed.go
