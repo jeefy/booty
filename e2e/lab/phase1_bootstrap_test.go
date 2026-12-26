@@ -45,8 +45,8 @@ const (
 	p1AppsHold = 30 * time.Second
 )
 
-// p1Skip are the Applications argo-apps-healthy leaves to their own xfail
-// items: spegel-healthy (B5) and coredns-addon (B6).
+// p1Skip are the Applications argo-apps-healthy leaves to their own items:
+// spegel-healthy (an xfail under B5) and coredns-addon (a k0s-upgrade guard).
 var p1Skip = []string{"spegel", "coredns"}
 
 // phase1Bootstrap brings up the solo homelab on node1, bootstraps the
