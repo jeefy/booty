@@ -23,6 +23,9 @@ updates:
       # vue-tsc 2.x cannot type-check with the TypeScript 7 native compiler yet.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # Bootstrap 5 does not support Sass 2 (twbs/bootstrap#43729); stay on 1.x.
+      - dependency-name: sass
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
