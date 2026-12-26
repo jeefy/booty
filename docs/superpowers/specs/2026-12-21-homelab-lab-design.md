@@ -68,7 +68,7 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 | S7 | med | Local-path PersistentVolumes in `/var/lib/booty/local-path` sit in the data dir that `/data/` and TFTP serve without auth. Deny them or move them. Own plan. |
 | Z13 | med | Bluefin Server has no `smartctl`, so SMART health, self-tests, the SMR guard and serial/WWN are blind there. Own plan, except one slice that lands in M0: a missing `smartctl` sets `SMARTAvailable=False` with reason `NotInstalled` and logs one warning. |
 | B5 | med | Spegel on k0s: set `containerdSock=/run/k0s/containerd.sock` and the k0s content path. No containerd drop-in: the containerd 2.3.4 that k0s v1.36.4 bundles already defaults `config_path` to `/etc/containerd/certs.d:/etc/docker/certs.d`, which the lab checks with `crictl info` when B5 lands. |
-| B7 | med | Pin the Envoy Service to the effective ingress IP. Reject an AdGuard IP equal to that IP. |
+| B7 | med | Pin the Envoy Service to the effective ingress IP and reserve it in a `/32` `autoAssign: false` pool. The API rejects an AdGuard IP equal to that IP (D-B7). |
 | B10 | med | Add `--oidcCAFile` (system pool plus that file). `bootyctl up` must merge `booty.env` instead of clobbering it, keeping unknown keys. |
 | Z2 | med | `bootyctl up` and `join` label ZFS-capable nodes `booty.dev/zfs=true`, via `--zfs` with auto-detection. |
 | Z3 | med | The in-cluster Booty and ZFS agent image defaults to `$BOOTY_IMAGE`, else `ghcr.io/jeefy/booty:<version>` for release builds. `:latest` is only for dev builds. `platform status` shows which image was used. |
@@ -174,7 +174,7 @@ Deliverables:
 - A libvirt **NAT** network on bridge `virbr-blab`, subnet `10.77.0.0/24`, gateway `10.77.0.1`. The `default` network is never touched. The lab network has no autostart, and `up` reuses it only while it is still on `virbr-blab` and `10.77.0.1`.
 - dnsmasq DHCP range `.100–.199`, with fixed 24h leases: node1 `.11`, node2 `.12`, ws1 `.21`, ws2 `.22`, and the smoke VM `booty-lab-scratch` `.99`. Each VM has a fixed MAC, `52:54:00:77:00:<last octet>`. The long leases keep renewals off the wire during a run, so the lab does not need P4.
 - No PXE or boot-file options in dnsmasq. The lab Booty is the only source of boot files.
-- The MetalLB pool is `.200–.220`. AdGuard is pinned to `.201` and `.202` before bootstrap, so Envoy takes the first free address, `.200`. Phase 1 asserts that until B7 pins it.
+- The MetalLB pool is `.200–.220`. Booty pins Envoy to the first address, `.200`, and keeps it in an `autoAssign: false` pool of its own (B7). AdGuard is pinned to `.201` and `.202` before bootstrap, and Booty refuses `.200` as an AdGuard IP.
 - DNS: a dnsmasq wildcard sends `*.lab.booty.test` to `10.77.0.200`. `.test` is a reserved TLD and is never the production domain.
 - NAT gives egress to GitHub, quay.io, ghcr.io, docker.io, registry.k8s.io, the Helm repos, ttl.sh and Rekor. The host firewall (§4.9) blocks forwarding into the LAN and other private ranges.
 

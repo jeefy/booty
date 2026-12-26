@@ -95,6 +95,27 @@ func TestGatewayAddresses(t *testing.T) {
 	}
 }
 
+func TestIngressPool(t *testing.T) {
+	data := `{"apiVersion":"metallb.io/v1beta1","kind":"IPAddressPool","metadata":{"name":"homelab-ingress","namespace":"metallb-system"},
+	 "spec":{"addresses":["10.77.0.200/32"],"autoAssign":false,"avoidBuggyIPs":false}}`
+	addrs, auto, err := IngressPool([]byte(data))
+	if err != nil || !slices.Equal(addrs, []string{"10.77.0.200/32"}) || auto {
+		t.Errorf("IngressPool = %v, %v, %v", addrs, auto, err)
+	}
+	// MetalLB defaults autoAssign to true, and a pool without the field is
+	// open to every Service.
+	addrs, auto, err = IngressPool([]byte(`{"kind":"IPAddressPool","spec":{"addresses":["10.77.0.200-10.77.0.220"]}}`))
+	if err != nil || !slices.Equal(addrs, []string{"10.77.0.200-10.77.0.220"}) || !auto {
+		t.Errorf("IngressPool without autoAssign = %v, %v, %v", addrs, auto, err)
+	}
+	if _, _, err := IngressPool([]byte(`{"kind":"Status","status":"Failure"}`)); err == nil || !strings.Contains(err.Error(), "want IPAddressPool") {
+		t.Errorf("not a pool: %v", err)
+	}
+	if _, _, err := IngressPool([]byte(`Error from server (NotFound)`)); err == nil {
+		t.Error("kubectl error text decoded as a pool")
+	}
+}
+
 func TestLBHolders(t *testing.T) {
 	data := `{"kind":"List","items":[
 	 {"metadata":{"name":"envoy-envoy-gateway-system-homelab-gateway-3a1b","namespace":"envoy-gateway-system"},"spec":{"type":"LoadBalancer"},"status":{"loadBalancer":{"ingress":[{"ip":"10.77.0.200","ipMode":"VIP"}]}}},

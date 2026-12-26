@@ -148,10 +148,17 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	// The AdGuard IPs are pinned before bootstrap renders the addons, so the
-	// first free pool address, 10.77.0.200, is left for Envoy (B7).
+	// The AdGuard IPs are pinned before bootstrap renders the addons. Booty
+	// keeps the ingress VIP, 10.77.0.200, for Envoy and refuses it as an
+	// AdGuard IP (D-B7); the secondary's pin keeps it off the primary's .201.
 	l.Item(t, "dns-config", 3*time.Minute, func(c *labtest.C) {
 		need(c, "up")
+		_, vipErr := l.Node1.Bootyctl(c.Ctx(), "platform", "dns", "--adguard-ip", labenv.GatewayIP)
+		if err := bootstrap.CheckAdGuardVIPRejected(vipErr, p1MustStatus(c).State.Addons.DNS.AdGuardIP, labenv.GatewayIP); err != nil {
+			// The pins below overwrite a wrongly accepted VIP, so the rest
+			// of phase 1 still runs.
+			c.Errorf("B7: %v", err)
+		}
 		out, err := l.Node1.Bootyctl(c.Ctx(), "platform", "dns", "--adguard", "--adguard-replicas", "2",
 			"--adguard-ip", labenv.AdGuardIP, "--adguard-secondary-ip", bootstrap.AdGuardSecondaryIP)
 		if err != nil {
@@ -255,6 +262,18 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 		if len(holders) != 1 || !strings.HasPrefix(holders[0], "envoy-gateway-system/") {
 			c.Fatalf("B7: %s is held by %v, want exactly one envoy-gateway-system Service", labenv.GatewayIP, holders)
+		}
+		// D-B7: no other Service can be handed the VIP later either.
+		out, err = l.Node1.Kubectl(c.Ctx(), "-n", "metallb-system", "get", "ipaddresspools.metallb.io", "homelab-ingress", "-o", "json")
+		if err != nil {
+			c.Fatalf("B7: MetalLB pool homelab-ingress: %v", err)
+		}
+		vipPool, autoAssign, err := bootstrap.IngressPool([]byte(out))
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if !slices.Equal(vipPool, []string{labenv.GatewayIP + "/32"}) || autoAssign {
+			c.Errorf("B7: MetalLB pool homelab-ingress has addresses %v and autoAssign %v, want [%s/32] and false", vipPool, autoAssign, labenv.GatewayIP)
 		}
 		if err := l.Set("envoyIP", labenv.GatewayIP); err != nil {
 			c.Fatalf("%v", err)

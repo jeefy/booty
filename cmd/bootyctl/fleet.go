@@ -94,7 +94,7 @@ func newFleetPromoteCmd(opts *cliOptions) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm the irreversible solo -> fleet promotion without an interactive prompt")
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "Reachable control-plane IP or hostname (defaults to current solo endpoint)")
-	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range (e.g. 192.168.50.200-192.168.50.220)")
+	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range (e.g. 192.168.50.200-192.168.50.220); its first address is the ingress VIP, kept for Envoy Gateway")
 	cmd.Flags().StringVar(&domain, "domain", "", "Optional custom domain (switches exposure from simple to custom)")
 	cmd.Flags().StringVar(&monitoring, "monitoring", "", "Optional monitoring profile upgrade ('lite' or 'prometheus')")
 	return cmd

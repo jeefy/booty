@@ -85,6 +85,16 @@ func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 		return
 	}
+	if pool := strings.TrimSpace(req.MetalLBPool); pool != "" {
+		// The new pool's first address becomes the ingress VIP (D-B7).
+		cur := s.platformManager.State()
+		next := cur
+		next.Networking.MetalLBPool = pool
+		if err := platform.ValidateAdGuardIPs(cur, next); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	res, err := s.platformManager.Promote(req)
 	if err != nil {
 		switch {
@@ -625,12 +635,19 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 	}
 	// Validate the whole request before any side effect (K48): the Velero
 	// Secret must not be written for a request that is then rejected.
-	dry := s.platformManager.State()
+	before := s.platformManager.State()
+	dry := before
 	if err := mutate(&dry); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := platform.ValidateConfig(dry); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Only what the request changes is checked, so a state that already has
+	// the clash can still change other settings (D-B7).
+	if err := platform.ValidateAdGuardIPs(before, dry); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

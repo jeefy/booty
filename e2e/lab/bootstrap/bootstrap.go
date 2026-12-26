@@ -24,7 +24,9 @@ import (
 
 const (
 	// AdGuardSecondaryIP is the MetalLB address phase 1 pins for the second
-	// AdGuard replica's DNS Service, so Envoy keeps 10.77.0.200 (B7).
+	// AdGuard replica's DNS Service. Booty reserves 10.77.0.200 for Envoy
+	// (D-B7); the pin keeps the Service off 10.77.0.201, which the primary
+	// pins and which MetalLB would not take back.
 	AdGuardSecondaryIP = "10.77.0.202"
 	// LatestImage is the floating image Booty falls back to when no
 	// --booty-image is given (pkg/platform/templates.go:52). It is a literal
@@ -100,6 +102,25 @@ func CheckGiteaDBRejected(cliErr error, db platform.GiteaDB) error {
 	}
 	return nil
 }
+
+// CheckAdGuardVIPRejected judges `bootyctl platform dns --adguard-ip <vip>`.
+// cliErr is the command's error and adguardIP the dns.adguardIP the status
+// reports afterwards. Booty must refuse the request, say the address is the
+// ingress VIP, and leave adguardIP off it (D-B7).
+func CheckAdGuardVIPRejected(cliErr error, adguardIP, vip string) error {
+	if adguardIP == vip {
+		return fmt.Errorf("dns.adguardIP is %s after the request; AdGuard's Service would take the ingress VIP", vip)
+	}
+	if cliErr == nil {
+		return fmt.Errorf("the server accepted --adguard-ip %s, the ingress VIP", vip)
+	}
+	if !ingressVIPRE.MatchString(cliErr.Error()) {
+		return fmt.Errorf("the rejection does not name the ingress VIP: %v", cliErr)
+	}
+	return nil
+}
+
+var ingressVIPRE = regexp.MustCompile(`(?i)ingress VIP`)
 
 // HasFlag reports whether cobra help text lists the long flag --name.
 func HasFlag(help, name string) bool {

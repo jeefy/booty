@@ -109,6 +109,28 @@ func TestCheckGiteaDBRejected(t *testing.T) {
 	}
 }
 
+func TestCheckAdGuardVIPRejected(t *testing.T) {
+	m0Err := errors.New(`node1 (10.77.0.11): remote command: exit status 1: Error: dns.adguardIP 10.77.0.200 is the ingress VIP, the first address of the MetalLB pool, which Envoy Gateway holds; pick another pool address`)
+	if err := CheckAdGuardVIPRejected(m0Err, "", "10.77.0.200"); err != nil {
+		t.Errorf("M0 rejection: %v", err)
+	}
+	cases := []struct {
+		name, adguardIP string
+		err             error
+		want            string
+	}{
+		{"accepted", "10.77.0.200", nil, "dns.adguardIP is 10.77.0.200 after the request"},
+		{"saved but not applied", "10.77.0.200", errors.New("Error: settings saved, but not applied to the cluster: x"), "dns.adguardIP is 10.77.0.200"},
+		{"accepted, state not read back", "", nil, "accepted --adguard-ip 10.77.0.200"},
+		{"wrong reason", "", errors.New("dial tcp 10.77.0.11:8080: connection refused"), "does not name the ingress VIP"},
+	}
+	for _, tc := range cases {
+		if err := CheckAdGuardVIPRejected(tc.err, tc.adguardIP, "10.77.0.200"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
 func TestHasFlag(t *testing.T) {
 	help := "Flags:\n      --cni string            CNI plugin (cilium, calico, flannel, none) (default \"cilium\")\n      --dry-run               Print rendered units\n  -h, --help                  help for up\n      --zfs-pool string       x\n"
 	if HasFlag(help, "zfs") {

@@ -370,7 +370,7 @@ func newUpCmd() *cobra.Command {
 	cmd.Flags().StringVar(&monitoring, "monitoring", string(platform.MonitoringLite), "Monitoring profile: 'lite' (default) or 'prometheus'")
 	cmd.Flags().StringVar(&exposure, "exposure", string(platform.ExposureSimple), "Exposure mode: 'simple' (default) or 'custom'")
 	cmd.Flags().StringVar(&domain, "domain", "", "Custom domain when --exposure=custom")
-	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range")
+	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range; its first address is the ingress VIP, kept for Envoy Gateway")
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print rendered units and configuration without modifying the host")
 	return cmd

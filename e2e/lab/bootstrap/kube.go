@@ -208,6 +208,26 @@ func LBHolders(data []byte, ip string) ([]string, error) {
 	return out, nil
 }
 
+// IngressPool returns spec.addresses and spec.autoAssign of a MetalLB
+// IPAddressPool, from `kubectl get ipaddresspools.metallb.io <name> -o json`.
+// MetalLB defaults an absent autoAssign to true.
+func IngressPool(data []byte) (addresses []string, autoAssign bool, err error) {
+	var p struct {
+		Kind string `json:"kind"`
+		Spec struct {
+			Addresses  []string `json:"addresses"`
+			AutoAssign *bool    `json:"autoAssign"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return nil, false, fmt.Errorf("decode IPAddressPool: %w (output: %.200s)", err, data)
+	}
+	if p.Kind != "IPAddressPool" {
+		return nil, false, fmt.Errorf("kind is %q, want IPAddressPool (output: %.200s)", p.Kind, data)
+	}
+	return p.Spec.Addresses, p.Spec.AutoAssign == nil || *p.Spec.AutoAssign, nil
+}
+
 // SecretData decodes the base64 data of `kubectl get secret -o json`.
 func SecretData(data []byte) (map[string][]byte, error) {
 	var s struct {

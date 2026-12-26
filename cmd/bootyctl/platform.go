@@ -288,7 +288,7 @@ func newPlatformConfigCmd(opts *cliOptions) *cobra.Command {
 	cmd.Flags().String("monitoring", "", "Monitoring profile: lite or prometheus")
 	cmd.Flags().String("exposure", "", "Ingress exposure: simple or custom")
 	cmd.Flags().String("domain", "", "Custom base domain (when exposure=custom); empty clears it")
-	cmd.Flags().String("metallb-pool", "", "MetalLB IP pool CIDR or range; empty clears it")
+	cmd.Flags().String("metallb-pool", "", "MetalLB IP pool CIDR or range; its first address is the ingress VIP, kept for Envoy Gateway; empty clears it")
 	cmd.Flags().String("tls", "", "TLS mode: local-ca or acme")
 	cmd.Flags().String("gitea-db", "", "Gitea database: sqlite (postgres is refused: Booty has no SQLite-to-Postgres migration for Gitea yet)")
 	return cmd
@@ -493,8 +493,8 @@ func newPlatformDNSCmd(opts *cliOptions) *cobra.Command {
 	f.Bool("coredns", false, "Booty-managed split-horizon CoreDNS Corefile (--coredns=false disables)")
 	f.Bool("adguard", false, "AdGuard Home (--adguard=false disables)")
 	f.Int("adguard-replicas", 0, "AdGuard Home replica count, 1-5 (2+ enables HA + adguardhome-sync)")
-	f.String("adguard-ip", "", "Static MetalLB IP for primary AdGuard DNS; empty = auto")
-	f.String("adguard-secondary-ip", "", "Static MetalLB IP for secondary AdGuard DNS; empty = auto")
+	f.String("adguard-ip", "", "Static MetalLB IP for primary AdGuard DNS, not the pool's first address (the ingress VIP); empty = auto")
+	f.String("adguard-secondary-ip", "", "Static MetalLB IP for secondary AdGuard DNS, not the pool's first address (the ingress VIP); empty = auto")
 	f.String("upstreams", "", "Comma-separated fallback DNS servers (e.g. 1.1.1.1,9.9.9.9)")
 	f.StringArray("rewrite", nil, "DNS rewrite as domain=ip (repeatable). Replaces the whole list; --rewrite \"\" clears it")
 	return cmd

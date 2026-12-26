@@ -469,7 +469,7 @@ spec:
 func renderMetalLBApp(repoURL string) string {
 	app := renderMultiSourceWithDirApp("metallb", "metallb-system", "https://metallb.github.io/metallb", "metallb", MetalLBChartVersion, repoURL, "metallb/values.yaml", "metallb/crs", "", false)
 	app = strings.Replace(app, "      - ServerSideApply=true\n",
-		"      - ServerSideApply=true\n      - RespectIgnoreDifferences=true\n", 1)
+		"      - ServerSideApply=true\n      - RespectIgnoreDifferences=true\n"+metalLBSyncRetry, 1)
 	return app + `  ignoreDifferences:
     - group: apiextensions.k8s.io
       kind: CustomResourceDefinition
@@ -478,6 +478,19 @@ func renderMetalLBApp(repoURL string) string {
         - /spec/conversion/webhook/clientConfig/caBundle
 `
 }
+
+// metalLBSyncRetry makes Argo CD retry a metallb sync that MetalLB's webhook
+// refused. The webhook refuses a pool that overlaps another, and on an
+// install from before the VIP had a pool of its own (D-B7) homelab-ingress
+// can be applied while homelab-pool still holds the VIP; the retry applies it
+// once homelab-pool has shrunk.
+const metalLBSyncRetry = `    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+`
 
 func renderGiteaCNPGCluster(st State) string {
 	instances := 1
@@ -574,6 +587,12 @@ func renderEnvoyGatewayValues(st State) string {
 func renderGatewayManifest(st State) string {
 	// Always a LoadBalancer: bootstrap requires a MetalLB pool (K10).
 	serviceType := "LoadBalancer"
+	// Ask MetalLB for the ingress VIP by name: DNS points every host at it
+	// (B7).
+	pin := ""
+	if vip, _, ok := splitIngressPool(st.Networking.MetalLBPool); ok {
+		pin = fmt.Sprintf("\n        annotations:\n          metallb.universe.tf/loadBalancerIPs: %q", vip.String())
+	}
 	return fmt.Sprintf(`apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:
@@ -591,7 +610,7 @@ spec:
     type: Kubernetes
     kubernetes:
       envoyService:
-        type: %s
+        type: %s%s
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -623,7 +642,7 @@ spec:
         certificateRefs:
           - kind: Secret
             name: homelab-wildcard-tls
-`, serviceType) + fleetListener(st)
+`, serviceType, pin) + fleetListener(st)
 }
 
 func fleetListener(st State) string {
@@ -679,7 +698,58 @@ spec:
 `, st.BaseDomain(), st.BaseDomain())
 }
 
+// renderMetalLBPool reserves the ingress VIP in homelab-ingress, which only
+// a Service that names the address (Envoy) can draw from, and leaves the rest
+// of the pool to homelab-pool (D-B7). MetalLB refuses a pool that overlaps
+// another, so homelab-pool, which on an older install still holds the VIP,
+// comes first, and the metallb Application retries a refused sync
+// (metalLBSyncRetry).
 func renderMetalLBPool(poolRange string) string {
+	vip, rest, ok := splitIngressPool(poolRange)
+	if !ok {
+		return renderMetalLBSinglePool(poolRange)
+	}
+	var b strings.Builder
+	pools := "    - homelab-ingress\n"
+	if len(rest) > 0 {
+		b.WriteString(`apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: homelab-pool
+  namespace: metallb-system
+spec:
+  addresses:
+`)
+		for _, r := range rest {
+			fmt.Fprintf(&b, "    - %s\n", r)
+		}
+		b.WriteString("---\n")
+		pools += "    - homelab-pool\n"
+	}
+	fmt.Fprintf(&b, `apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: homelab-ingress
+  namespace: metallb-system
+spec:
+  addresses:
+    - %s
+  autoAssign: false
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: homelab-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+%s`, addressEntry(vip, vip), pools)
+	return b.String()
+}
+
+// renderMetalLBSinglePool is the pool as written, for a pool
+// splitIngressPool cannot split.
+func renderMetalLBSinglePool(poolRange string) string {
 	return fmt.Sprintf(`apiVersion: metallb.io/v1beta1
 kind: IPAddressPool
 metadata:
