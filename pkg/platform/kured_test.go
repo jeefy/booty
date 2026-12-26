@@ -95,3 +95,27 @@ func TestRenderKuredAlertFilter(t *testing.T) {
 		}
 	}
 }
+
+// B17: the kured-uncordon safety-net CronJob ran /bin/sh in a kubectl image
+// that has no shell, so it failed every 10 minutes, and kured 1.23 already
+// uncordons the nodes it reboots. Booty renders it no more, and prunes the
+// file from repos that still have it.
+func TestKuredSafetyNetDropped(t *testing.T) {
+	const path = "kured/uncordon-safety-net.yaml"
+	st := DefaultState(ModeSolo, "192.168.50.10")
+	files := RenderAddonFiles("https://git.example/homelab.git", st)
+	if _, ok := files[path]; ok {
+		t.Errorf("Booty still renders %s", path)
+	}
+	for p, b := range files {
+		if strings.Contains(string(b), "kured-uncordon") {
+			t.Errorf("%s still has kured-uncordon", p)
+		}
+	}
+	if !st.Addons.Kured.Enabled {
+		t.Fatal("kured is off by default; the prune check needs it on")
+	}
+	if !slices.Contains(DisabledAddonDeletePaths(st), path) {
+		t.Errorf("DisabledAddonDeletePaths with kured on does not prune %s: %q", path, DisabledAddonDeletePaths(st))
+	}
+}

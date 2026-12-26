@@ -887,8 +887,7 @@ describe('HomeView', () => {
         enabled: true,
         startTime: '08:00',
         endTime: '17:00',
-        timeZone: 'UTC',
-        uncordonSafetyNet: true
+        timeZone: 'UTC'
       },
       descheduler: {
         enabled: true,

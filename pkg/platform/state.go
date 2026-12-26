@@ -142,15 +142,14 @@ type BackupConfig struct {
 	HasCredentials     bool           `json:"hasCredentials,omitempty"`
 }
 
-// KuredConfig configures the Kubernetes Reboot Daemon and uncordon safety net.
+// KuredConfig configures the Kubernetes Reboot Daemon.
 type KuredConfig struct {
-	Enabled           bool     `json:"enabled"`
-	Period            string   `json:"period,omitempty"`     // default "15m"
-	TimeZone          string   `json:"timeZone,omitempty"`   // default "UTC"
-	StartTime         string   `json:"startTime,omitempty"`  // default "08:00"
-	EndTime           string   `json:"endTime,omitempty"`    // default "17:00"
-	RebootDays        []string `json:"rebootDays,omitempty"` // default mon..sun
-	UncordonSafetyNet bool     `json:"uncordonSafetyNet"`    // default true
+	Enabled    bool     `json:"enabled"`
+	Period     string   `json:"period,omitempty"`     // default "15m"
+	TimeZone   string   `json:"timeZone,omitempty"`   // default "UTC"
+	StartTime  string   `json:"startTime,omitempty"`  // default "08:00"
+	EndTime    string   `json:"endTime,omitempty"`    // default "17:00"
+	RebootDays []string `json:"rebootDays,omitempty"` // default mon..sun
 }
 
 // DeschedulerConfig configures automated pod rebalancing across cluster nodes.
@@ -267,13 +266,12 @@ func DefaultAddonsConfig(mode Mode) AddonsConfig {
 			},
 		},
 		Kured: KuredConfig{
-			Enabled:           true,
-			Period:            "15m",
-			TimeZone:          "UTC",
-			StartTime:         "08:00",
-			EndTime:           "17:00",
-			RebootDays:        []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"},
-			UncordonSafetyNet: true,
+			Enabled:    true,
+			Period:     "15m",
+			TimeZone:   "UTC",
+			StartTime:  "08:00",
+			EndTime:    "17:00",
+			RebootDays: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"},
 		},
 		Descheduler: DeschedulerConfig{
 			Enabled:             true,

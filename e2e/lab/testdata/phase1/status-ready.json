@@ -44,8 +44,7 @@
           "fri",
           "sat",
           "sun"
-        ],
-        "uncordonSafetyNet": true
+        ]
       },
       "descheduler": {
         "enabled": true,

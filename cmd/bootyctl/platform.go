@@ -313,8 +313,8 @@ func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 			_, _ = fmt.Fprintf(out, "%-14s %-8s %s\n", "ADDON", "STATE", "SUMMARY")
 			row("backups", a.Backups.Enabled, fmt.Sprintf("provider=%s bucket=%s creds=%v daily=%q weekly=%q",
 				nonEmpty(string(a.Backups.Provider), "s3"), nonEmpty(a.Backups.Bucket, "<unset>"), a.Backups.HasCredentials, a.Backups.DailySchedule, a.Backups.WeeklySchedule))
-			row("kured", a.Kured.Enabled, fmt.Sprintf("window=%s-%s (%s) period=%s safety-net=%s",
-				a.Kured.StartTime, a.Kured.EndTime, a.Kured.TimeZone, a.Kured.Period, onOff(a.Kured.UncordonSafetyNet)))
+			row("kured", a.Kured.Enabled, fmt.Sprintf("window=%s-%s (%s) period=%s",
+				a.Kured.StartTime, a.Kured.EndTime, a.Kured.TimeZone, a.Kured.Period))
 			row("descheduler", a.Descheduler.Enabled, fmt.Sprintf("schedule=%q pods=%d%%/%d%%",
 				a.Descheduler.Schedule, a.Descheduler.LowNodePodThreshold, a.Descheduler.TargetPodThreshold))
 			row("spegel", a.Spegel.Enabled, fmt.Sprintf("ports=%d/%d registries=%d",
@@ -386,7 +386,7 @@ func newPlatformBackupsCmd(opts *cliOptions) *cobra.Command {
 }
 
 func newPlatformKuredCmd(opts *cliOptions) *cobra.Command {
-	cmd := addonCommand(opts, "kured", "Configure Kured automated node reboots and uncordon safety net",
+	cmd := addonCommand(opts, "kured", "Configure Kured automated node reboots",
 		"kured", "Kured configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
 			p.enableDisable()
 			p.str("start-time", "startTime")
@@ -394,7 +394,6 @@ func newPlatformKuredCmd(opts *cliOptions) *cobra.Command {
 			p.str("timezone", "timeZone")
 			p.str("period", "period")
 			p.list("reboot-days", "rebootDays")
-			p.boolean("uncordon-safety-net", "uncordonSafetyNet")
 			return nil
 		})
 	addEnableDisable(cmd, "Kured")
@@ -404,7 +403,6 @@ func newPlatformKuredCmd(opts *cliOptions) *cobra.Command {
 	f.String("timezone", "", "IANA time zone (e.g. America/Detroit, UTC)")
 	f.String("period", "", "Sentinel poll period (e.g. 15m)")
 	f.String("reboot-days", "", "Comma-separated days (mon,...,sun); empty clears the list (every day)")
-	f.Bool("uncordon-safety-net", false, "Run the 10m uncordon safety-net CronJob (--uncordon-safety-net=false disables)")
 	return cmd
 }
 

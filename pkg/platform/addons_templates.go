@@ -15,7 +15,6 @@ const (
 	VeleroGCPPluginImage    = "velero/velero-plugin-for-gcp:v1.14.4"
 	VeleroAzurePluginImage  = "velero/velero-plugin-for-microsoft-azure:v1.11.1"
 	KuredImage              = "ghcr.io/kubereboot/kured:1.23.0"
-	KubectlUtilityImage     = "registry.k8s.io/kubectl:v1.32.3"
 	DeschedulerChartVersion = "0.37.0"
 	SpegelChartVersion      = "0.7.4"
 	AdGuardImage            = "adguard/adguardhome:v0.107.60"
@@ -39,9 +38,6 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 	if addons.Kured.Enabled {
 		files["argocd-apps/kured.yaml"] = []byte(renderDirectoryApp("kured", "kube-system", repoURL, "kured"))
 		files["kured/kured.yaml"] = []byte(renderKuredManifest(st, addons.Kured))
-		if addons.Kured.UncordonSafetyNet {
-			files["kured/uncordon-safety-net.yaml"] = []byte(renderKuredUncordonSafetyNet())
-		}
 	}
 
 	if addons.Descheduler.Enabled {
@@ -115,14 +111,14 @@ func DisabledAddonDeletePaths(st State) []string {
 			"velero/schedules/schedules.yaml",
 		)
 	}
+	// Booty no longer renders the kured-uncordon safety-net CronJob; prune
+	// it from repos that still have it.
+	deletes = append(deletes, "kured/uncordon-safety-net.yaml")
 	if !addons.Kured.Enabled {
 		deletes = append(deletes,
 			"argocd-apps/kured.yaml",
 			"kured/kured.yaml",
-			"kured/uncordon-safety-net.yaml",
 		)
-	} else if !addons.Kured.UncordonSafetyNet {
-		deletes = append(deletes, "kured/uncordon-safety-net.yaml")
 	}
 	if !addons.Dex.Enabled {
 		deletes = append(deletes, dexFiles...)
@@ -319,7 +315,7 @@ spec:
 `, dailySched, nsLines.String(), dailyTTL, weeklySched, weeklyTTL)
 }
 
-// --- Kured (Reboot Daemon + Uncordon Safety Net) ---
+// --- Kured (Reboot Daemon) ---
 
 // kuredIgnoredAlerts are the alerts that never block a kured reboot.
 const kuredIgnoredAlerts = "^(Watchdog|InfoInhibitor|RebootRequired)$"
@@ -466,71 +462,6 @@ spec:
           hostPath:
             path: /var/run
 `, KuredImage, cmdLines.String())
-}
-
-func renderKuredUncordonSafetyNet() string {
-	return fmt.Sprintf(`---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: kured-uncordon
-  namespace: kube-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: kured-uncordon
-rules:
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: kured-uncordon
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: kured-uncordon
-subjects:
-  - kind: ServiceAccount
-    name: kured-uncordon
-    namespace: kube-system
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: kured-uncordon
-  namespace: kube-system
-spec:
-  schedule: "*/10 * * * *"
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 3
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          serviceAccountName: kured-uncordon
-          restartPolicy: OnFailure
-          containers:
-            - name: uncordon
-              image: %s
-              command:
-                - /bin/sh
-                - -c
-                - |
-                  set -eu
-                  for node in $(kubectl get nodes -o jsonpath='{range .items[?(@.spec.unschedulable==true)]}{.metadata.name}{"\n"}{end}'); do
-                    ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
-                    annot=$(kubectl get node "$node" -o jsonpath='{.metadata.annotations.weave\.works/kured-reboot-in-progress}')
-                    if [ "$ready" = "True" ] && [ -z "$annot" ]; then
-                      echo "uncordoning stuck Ready node: $node"
-                      kubectl uncordon "$node"
-                    fi
-                  done
-`, KubectlUtilityImage)
 }
 
 // --- Descheduler ---

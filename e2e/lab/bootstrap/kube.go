@@ -352,7 +352,7 @@ var deleteRE = regexp.MustCompile(`(?i)delet`)
 
 // cronJobRunRE matches the name the CronJob controller gives each run's Job:
 // the CronJob's name, a dash, and the scheduled time in minutes since the
-// epoch (kured-uncordon-29967810).
+// epoch (descheduler-29967810).
 var cronJobRunRE = regexp.MustCompile(`^.+-[0-9]{8,}$`)
 
 // DeleteEvents returns the events in `kubectl get events -A -o json` last

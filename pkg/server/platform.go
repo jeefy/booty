@@ -272,13 +272,12 @@ type backupConfigPatch struct {
 }
 
 type kuredConfigPatch struct {
-	Enabled           *bool     `json:"enabled,omitempty"`
-	Period            *string   `json:"period,omitempty"`
-	TimeZone          *string   `json:"timeZone,omitempty"`
-	StartTime         *string   `json:"startTime,omitempty"`
-	EndTime           *string   `json:"endTime,omitempty"`
-	RebootDays        *[]string `json:"rebootDays,omitempty"`
-	UncordonSafetyNet *bool     `json:"uncordonSafetyNet,omitempty"`
+	Enabled    *bool     `json:"enabled,omitempty"`
+	Period     *string   `json:"period,omitempty"`
+	TimeZone   *string   `json:"timeZone,omitempty"`
+	StartTime  *string   `json:"startTime,omitempty"`
+	EndTime    *string   `json:"endTime,omitempty"`
+	RebootDays *[]string `json:"rebootDays,omitempty"`
 }
 
 type deschedulerConfigPatch struct {
@@ -502,9 +501,6 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 				}
 				if k.RebootDays != nil {
 					cur.Addons.Kured.RebootDays = append([]string(nil), (*k.RebootDays)...)
-				}
-				if k.UncordonSafetyNet != nil {
-					cur.Addons.Kured.UncordonSafetyNet = *k.UncordonSafetyNet
 				}
 			}
 			if d := req.Addons.Descheduler; d != nil {

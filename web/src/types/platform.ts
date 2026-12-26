@@ -27,7 +27,6 @@ export interface KuredConfig {
   startTime?: string
   endTime?: string
   rebootDays?: string[]
-  uncordonSafetyNet: boolean
 }
 
 export interface DeschedulerConfig {

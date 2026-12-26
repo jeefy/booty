@@ -293,7 +293,6 @@ The current entries:
 The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
-  - B17: the kured-uncordon CronJob runs `/bin/sh` in a kubectl image that has no shell, so every run fails. No item: `phase1/argo-adoption` leaves the cleanup of CronJob runs out of its delete check.
   - B22: Velero's file-system backup may skip the data of local-path volumes (unverified). No item yet: the fix starts with one.
 - **ZFS:**
   - Z2: no `booty.dev/zfs` label from `up` or `join`. `phase1/up-join-zfs-label`.
@@ -338,7 +337,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14 and F20 are open but fail no item of their own, and B17, B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14 and F20 are open but fail no item of their own, and B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
@@ -418,6 +417,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `phase1/spegel-mirror` | B5: neither Booty nor the lab sets containerd's `config_path` on k0s (phase 1 removes the drop-in older lab builds wrote), so a pull on node1 must reach Spegel through containerd's default `config_path`, which reads the mirror config Spegel writes to `/etc/containerd/certs.d`. |
 | `phase1/descheduler-runs` | B20: one run of the descheduler CronJob succeeds and evicts no pod in namespace `velero`. Before the fix every run failed on a DefaultEvictor arg descheduler v0.37.0 does not know. The log is the item's `descheduler.log` artifact. |
 | `phase1/control-plane-alerts` | B18: on k0s, `KubeSchedulerDown` and `KubeControllerManagerDown` stay out of Prometheus and `GET /alerts/active`, pending or firing, because Booty turns off the monitoring of the control-plane components that k0s runs inside its controller. |
+| `phase1/no-kured-uncordon` | B17: Booty renders no kured-uncordon safety-net CronJob, so `kube-system` has none. kured uncordons the nodes it reboots itself. |
 | `phase1/node-health-failed-units` | Install-layout acceptance (B13, §5): node2's health report, from the node-health script `bootyctl join` installs, lists a failed unit and is empty once the unit is reset. |
 | `phase2/watchdog-history-admin` | The admin side of the A1 probe: an admin can read the deploy watchdog's history route under OIDC. |
 | `phase2/watchdog-history-notify-token` | A1: the deploy watchdog calls the same route with the notify token, which must keep working under OIDC. |

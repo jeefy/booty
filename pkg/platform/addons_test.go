@@ -19,7 +19,6 @@ func TestDefaultAddonsRenderedOutOfTheBox(t *testing.T) {
 	for _, want := range []string{
 		"argocd-apps/kured.yaml",
 		"kured/kured.yaml",
-		"kured/uncordon-safety-net.yaml",
 		"argocd-apps/descheduler.yaml",
 		"descheduler/values.yaml",
 		"argocd-apps/spegel.yaml",

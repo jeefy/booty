@@ -813,6 +813,20 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
+	// B17: Booty no longer renders the kured-uncordon safety-net CronJob,
+	// whose /bin/sh was missing from its kubectl image so that it failed
+	// every 10 minutes. kured uncordons the nodes it reboots itself.
+	l.Item(t, "no-kured-uncordon", 2*time.Minute, func(c *labtest.C) {
+		need(c, "argo-apps-healthy")
+		out, err := l.Node1.Kubectl(c.Ctx(), "-n", "kube-system", "get", "cronjob", "kured-uncordon", "--ignore-not-found", "-o", "name")
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if name := strings.TrimSpace(out); name != "" {
+			c.Errorf("B17: kube-system still has %s", name)
+		}
+	})
+
 	// Z3: with BOOTY_IMAGE set and no --booty-image, a bootstrap must record
 	// $BOOTY_IMAGE (what `platform status` shows), and nothing Booty renders
 	// with it may fall back to the floating :latest tag. The lab's own
