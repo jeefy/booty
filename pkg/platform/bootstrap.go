@@ -100,8 +100,10 @@ func (m *Manager) MarkBootstrapRunning() (string, error) {
 	if err := RequireBootstrapGiteaDB(m.state); err != nil {
 		return "", fmt.Errorf("bootstrap: %w", err)
 	}
-	prev := m.state.Bootstrap
-	b := prev
+	// saveStateLocked may record Networking.SimpleDomain (D-B8), so a failed
+	// save rolls back the whole state.
+	prev := m.state
+	b := prev.Bootstrap
 	b.Phase = "running"
 	b.StartedAt = m.nowFunc().UTC().Format(time.RFC3339)
 	b.CompletedAt = ""
@@ -109,7 +111,7 @@ func (m *Manager) MarkBootstrapRunning() (string, error) {
 	b.Steps = nil
 	m.state.Bootstrap = b
 	if err := m.saveStateLocked(); err != nil {
-		m.state.Bootstrap = prev
+		m.state = prev
 		return "", err
 	}
 	return b.StartedAt, nil

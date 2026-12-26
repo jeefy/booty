@@ -67,19 +67,22 @@ type TemplateOptions struct {
 }
 
 // BaseDomain resolves the effective base domain for service HTTPRoutes:
-// custom domain if ExposureCustom + Domain set, else "<endpoint>.nip.io".
+// custom domain if ExposureCustom + Domain set; else the nip.io domain
+// recorded once the platform was bootstrapped (Networking.SimpleDomain);
+// else "<ingress VIP>.nip.io", which resolves to the gateway (B8); else
+// "<endpoint>.nip.io".
 func (st State) BaseDomain() string {
-	if st.Networking.Exposure == ExposureCustom && strings.TrimSpace(st.Networking.Domain) != "" {
+	if !usesNipDomain(st) {
 		return strings.TrimSpace(st.Networking.Domain)
 	}
-	ep := strings.TrimSpace(st.ControlPlaneEndpoint)
-	if ep == "" {
-		ep = "127.0.0.1"
+	if d := strings.TrimSpace(st.Networking.SimpleDomain); d != "" {
+		return d
 	}
-	if i := strings.IndexByte(ep, ':'); i > 0 {
-		ep = ep[:i]
+	if vip, _, ok := splitIngressPool(st.Networking.MetalLBPool); ok && vip.Is4() {
+		// nip.io has no IPv6 names.
+		return vip.String() + ".nip.io"
 	}
-	return ep + ".nip.io"
+	return endpointNipDomain(st.ControlPlaneEndpoint)
 }
 
 // ServiceHost returns "<sublabel>.<BaseDomain>".

@@ -88,6 +88,10 @@ type NetworkingConfig struct {
 	Domain      string       `json:"domain,omitempty"`
 	MetalLBPool string       `json:"metallbPool,omitempty"`
 	TLS         TLSMode      `json:"tls"`
+	// SimpleDomain is the nip.io base domain recorded once the platform is
+	// bootstrapped without a custom domain. BaseDomain keeps using it, so
+	// endpoint and pool changes do not rename the hosts (D-B8).
+	SimpleDomain string `json:"simpleDomain,omitempty"`
 }
 
 // BootstrapStep tracks one stage of Day-0 platform bootstrap.
@@ -618,6 +622,7 @@ func Open(dir string, defaultMode Mode, defaultEndpoint string) (*Manager, error
 			loaded.ControlPlaneEndpoint = strings.TrimSpace(defaultEndpoint)
 		}
 		applyStateDefaults(&loaded)
+		freezeLegacySimpleDomain(&loaded)
 		m.state = loaded
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("reading %s: %w", statePath, err)
@@ -951,6 +956,7 @@ func (m *Manager) UpdateBootstrap(b BootstrapState) error {
 }
 
 func (m *Manager) saveStateLocked() error {
+	m.freezeSimpleDomainLocked()
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return fmt.Errorf("creating platform dir %s: %w", m.dir, err)
 	}
