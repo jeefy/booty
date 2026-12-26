@@ -287,7 +287,7 @@ The current entries:
 | `phase8/resume-override` | F8 | `bootyctl fleet fleets resume` has no `--override-image-check`. |
 | `phase8/apply-override-check-error` | F12 | A 409 `image check running` comes before the override is read. |
 | `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
-| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry stays; v1.1.1 (M0b) must pass `shadow/rollback-v111`. |
+| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. Shadow check 5 is met by `shadow/rollback-v111` passing once v1.1.1 is published (M0b). |
 | `shadow/no-notify-token-write` | S2 | #104 PATCHes `renovate/booty-notify-token` also with `--platform=off`. |
 
 ### Defects
@@ -329,7 +329,7 @@ The defects the lab tracks, and the items they fail:
 - **Shadow:**
   - S1: `auth/notify.token` is created with `--platform=off`. `shadow/no-auth-platform-off`.
   - S2: the notify-token Secret loop runs with `--platform=off`. `shadow/no-notify-token-write`.
-  - S3: v1.1.0 serves any data-dir file. Fixed on #104, but the entry stays, because the released binary never changes. `shadow/rollback-v110-denies`.
+  - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
 
 F14, F18 and F20 are open but fail no item of their own. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
@@ -420,5 +420,5 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `shadow/no-notify-token-write` | Shadow check 3: no notify-token Secret write with `--platform=off` (S2). |
 | `shadow/memory` | Shadow check 4: peak RSS on the production data stays below 128 MiB. |
 | `shadow/rollback-v110-starts` | Shadow check 5: v1.1.0 starts on a data dir #104 has used. |
-| `shadow/rollback-v110-denies` | Shadow check 5: v1.1.0 serves nothing under `auth/` or `platform/` (S3). |
-| `shadow/rollback-v111` | Shadow check 5 for v1.1.1. It skips until `SHADOW_V111_IMAGE` and `SHADOW_V111_SHA256` are pinned (M0b). |
+| `shadow/rollback-v110-denies` | Shadow check 5: probes whether v1.1.0 serves the canaries under `auth/` and `platform/`. It does, and always will (S3), so the item is a permanent xfail. |
+| `shadow/rollback-v111` | Shadow check 5: v1.1.1 starts on a data dir #104 has used and serves nothing under `auth/` or `platform/`. Its pass is what meets check 5. It skips until `SHADOW_V111_IMAGE` and `SHADOW_V111_SHA256` are pinned (M0b). |

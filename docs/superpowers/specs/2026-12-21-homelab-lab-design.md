@@ -54,7 +54,7 @@ Every fix:
 - gets a failing unit test first,
 - is a small commit with `Signed-off-by` and a `Co-Authored-By` trailer,
 - keeps CI green,
-- deletes its items' `xfail.yaml` entries once it is merged into the lab branch.
+- deletes its items' `xfail.yaml` entries once it is merged into the lab branch. S3 is the exception: its entry, `shadow/rollback-v110-denies`, is permanent (§5.4).
 
 The IDs come from the review that ran alongside the lab mapping, and from writing the lab plan (Appendix A).
 
@@ -86,9 +86,9 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 | P6 | low | The install boot's own `/booted` must not mark a host `installed`, and the "install complete" log must not fire on every `/booted`. Pre-existing. |
 | B1, B11, Z4, Z5, A5, S2, S4, P3 | low | Several small fixes. Wrong `bootstrap` hint. Wire or drop `--enable-pxe`. Take the disk serial from by-id or sysfs when SMART is missing. Make reclaimPolicy changes safe with `Replace=true` or a rejection. Hide actions for role `none`. Gate the notify-token Secret loop on platform mode. Fix the e2e temp-dir leak. Add `--tftp=false` to disable TFTP. |
 | B2, B3, F1–F5, F10, F11, Z1, Z6, Z7, Z12, A4, A7 | docs | Rewrite `docs/verification-checklist.md` and fix `auth.md`, `fleet.md` and `zfs.md` to match the code. Details in §5.2 and Appendix A. The rewrite also fixes what the lab found. Dry-run jobs need the typed confirmation too (`zfs.md:268`, Z12). A post-bootstrap `--gitea-db postgres` is rejected, not migrated (checklist lines 28–29, B4). The destructive step decommissions ws2, not ws1 (:96, :101–103). `devices rendered` shows no drift, and `devices resume` reports 0 (:94, F3). Line 34 asks for a CLI silence, but `bootyctl alert` has only list, add and test. |
-| S3 | docs | CHANGELOG Security entry for the TFTP/data-dir deny fix already on #104 |
+| S3 | docs | CHANGELOG Security entry for the TFTP/data-dir deny fix already on #104. The released v1.1.0 keeps the defect, so its shadow item stays xfail (§6.3). |
 
-*Accepted when:* every row is merged on #104, the new tests fail before the fix and pass after it, CI is green, and a lab run shows each fixed defect's items passing with their xfail entries deleted.
+*Accepted when:* every row is merged on #104, the new tests fail before the fix and pass after it, CI is green, and a lab run shows each fixed defect's items passing with their xfail entries deleted. S3's item is tested against v1.1.0, which never changes, so it is the one entry that stays (§5.4).
 
 ### M0b: v1.1.1 backport
 
@@ -138,13 +138,13 @@ Deliverables:
 
 `hack/lab/lab shadow` and `TestShadow` (§6).
 
-*Accepted when:* `TestShadow` passes against a fresh copy of the production data, apart from its three xfail entries (S1, S2, S3). `rollback-v111` runs once M0b has published v1.1.1.
+*Accepted when:* `TestShadow` passes against a fresh copy of the production data, apart from its three xfail entries (S1, S2, S3), and `rollback-v111` passes once M0b has published v1.1.1. S3 is permanent: the released v1.1.0 never changes, so `rollback-v110-denies` stays xfail, and `rollback-v111` passing is what meets check 5, rollback safety (§6.3; user decision 2026-12-25).
 
 ### M5: sign-off
 
 - A green `--fresh` lab report and a green shadow report, both attached to #104. Green means pass or xfail.
 - The lab PR is merged into #104.
-- #104 is ready to merge to main. That needs M0 first: the lab report may have no xfail left apart from the permanent S3 entry.
+- #104 is ready to merge to main. That needs M0 first: the lab and shadow reports may have no xfail left apart from the permanent S3 entry, `shadow/rollback-v110-denies`.
 
 ## 4. Lab infrastructure
 
@@ -347,7 +347,7 @@ Each item is a subtest `TestLab/phaseN/<id>`, reported as `phaseN/<id>`. `docs/l
 - `e2e/lab/xfail.yaml` holds entries of the form `{id, defect, reason, issue?}`. `id` is `phaseN/<item>` for a phase item, or `shadow/<check>` for a `TestShadow` check. `defect` is an Appendix A ID, and `issue` is an optional link. Each entry covers exactly one item.
 - An xfail item that fails is reported as `xfail`. An xfail item that **passes** is reported as `unexpected-pass` and fails the run, so stale entries get removed. That is how the lab validates each M0 fix.
 - At plan time the file holds 26 entries: 4 in phase 1, 6 in phase 2, 10 in phase 5, 3 in phase 8 and 3 for the shadow run.
-- After M0 only `shadow/rollback-v110-denies` (S3) should remain. It is permanent, because v1.1.0 never changes. Environment limits are `skip` with a reason, never xfail.
+- After M0 only `shadow/rollback-v110-denies` (S3) should remain. It is permanent, because the released v1.1.0 never changes (user decision 2026-12-25). Shadow check 5 is met by `shadow/rollback-v111` passing instead (§6.3). Environment limits are `skip` with a reason, never xfail.
 
 ### 5.5 Report and debug bundle
 
@@ -408,7 +408,7 @@ Flags:
 2. **Byte-identical renders.** For every MAC in the production `hardware.json`, fetch `booty.ipxe`, `ignition.json`, `update-check`, `version.txt` and `version.json`, plus `/info`, and diff #104 against v1.1.0. Any intended difference must be in `e2e/lab/shadow-allow.yaml` with a reason.
 3. **No cluster writes.** #104 runs with `--kubeconfig` pointed at the `pkg/cluster/k8s/fake` recorder. It sends no mutating request apart from the notify-token PATCH to `renovate/booty-notify-token`. That PATCH is its own item, xfail S2.
 4. **Memory.** Peak RSS on the real data stays below 128 MiB.
-5. **Rollback safety.** Start v1.1.0, and separately v1.1.1, on a clone that #104 has already used, with canary files under `auth/` and `platform/`. Both start, and neither serves anything there over `/data/` or TFTP. v1.1.0 fails this by design (S3, permanent xfail). The v1.1.1 item is skipped until M0b pins it.
+5. **Rollback safety.** Start v1.1.0, and separately v1.1.1, on a clone that #104 has already used, with canary files under `auth/` and `platform/`. Both must start. v1.1.1 must serve nothing there over `/data/` or TFTP. v1.1.0 does serve them, and always will: S3 is permanent, because the released v1.1.0 never changes (user decision 2026-12-25), so `rollback-v110-denies` stays an xfail entry for good. The check is met when `rollback-v111` passes, once M0b has published and pinned v1.1.1. Until then that item is skipped.
 
 These make nine items: `clean-start`, `no-auth-platform-off`, `renders-identical`, `memory`, `no-cluster-writes`, `no-notify-token-write`, `rollback-v110-starts`, `rollback-v110-denies` and `rollback-v111`.
 
@@ -419,7 +419,7 @@ This goes in `docs/releases/` with the release that carries #104.
 1. Move production to **v1.1.1** first.
 2. Bump to the release that carries #104.
 3. Watch `/healthz`, the pod's memory against its limit, and the logs for 30 min.
-4. Rollback is one tag bump back to v1.1.1. It is safe because v1.1.1 denies `auth/` and `platform/` (S1, S3).
+4. Rollback is one tag bump back to v1.1.1. It is safe because v1.1.1 denies `auth/` and `platform/` (S1, S3). Never roll back to v1.1.0, which serves them (S3, permanent).
 5. Optional: rotate `auth/notify.token` after the upgrade settles.
 
 ## 8. Risks and open spikes
@@ -500,7 +500,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
 - **S (shadow and infra):**
   - S1: `notify.token` is created when the platform is off, which makes a rollback unsafe
   - S2: notify-token Secret loop runs when the platform is off
-  - S3: v1.1.0 TFTP serves any data-dir file (fixed on #104)
+  - S3: v1.1.0 serves any data-dir file over TFTP and `/data/` (fixed on #104, and M0b backports the fix to v1.1.1; permanent in the released v1.1.0, so `shadow/rollback-v110-denies` stays xfail)
   - S4: e2e temp-dir leak
   - S5: `live` and `zfsintegration` tags are not vetted or linted
   - S7: local-path PV data is under the served data dir
