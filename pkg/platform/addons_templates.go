@@ -49,7 +49,7 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 		files["descheduler/values.yaml"] = []byte(renderDeschedulerValues(addons.Descheduler))
 	}
 
-	if addons.Spegel.Enabled {
+	if spegelRendered(st, addons) {
 		files["argocd-apps/spegel.yaml"] = []byte(renderMultiSourceApp(
 			"spegel", "spegel",
 			"ghcr.io/spegel-org/helm-charts", "spegel", SpegelChartVersion,
@@ -96,6 +96,24 @@ func RenderAddonFiles(repoURL string, st State) map[string][]byte {
 	return files
 }
 
+// spegelRendered reports whether Booty renders the Spegel addon. Spegel is
+// Ready only once it has a peer on another node, so a one-node solo install
+// would crash-loop it: it renders only in fleet mode (#184). The stored
+// addon state keeps its enabled flag, and promote renders it.
+func spegelRendered(st State, addons AddonsConfig) bool {
+	return addons.Spegel.Enabled && st.Mode == ModeFleet
+}
+
+// SpegelDeployed reports whether st renders the Spegel addon: it is enabled
+// and the platform is in fleet mode.
+func SpegelDeployed(st State) bool {
+	addons := st.Addons
+	if !addons.Initialized {
+		addons = DefaultAddonsConfig(st.Mode)
+	}
+	return spegelRendered(st, addons)
+}
+
 // DisabledAddonDeletePaths returns GitOps file paths that should be pruned
 // from homelab/homelab when their owning addon is disabled.
 func DisabledAddonDeletePaths(st State) []string {
@@ -138,11 +156,17 @@ func DisabledAddonDeletePaths(st State) []string {
 			"descheduler/values.yaml",
 		)
 	}
-	if !addons.Spegel.Enabled {
+	switch {
+	case !addons.Spegel.Enabled:
 		deletes = append(deletes,
 			"argocd-apps/spegel.yaml",
 			"spegel/values.yaml",
 		)
+	case !spegelRendered(st, addons):
+		// Enabled outside fleet mode: prune the Application only. Its chart's
+		// PostDelete cleanup, which restores /etc/containerd/certs.d on each
+		// node, renders from Git and needs spegel/values.yaml (#184).
+		deletes = append(deletes, "argocd-apps/spegel.yaml")
 	}
 	if !addons.DNS.CoreDNSEnabled {
 		deletes = append(deletes,

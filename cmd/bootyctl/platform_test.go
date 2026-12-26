@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 // stubPlatformServer records the last request body per path and answers
@@ -232,5 +234,50 @@ func TestPrintPlatformStatusBootyImage(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Errorf("--booty-image help lacks %q: %s", want, help)
 		}
+	}
+}
+
+// Spegel stays "on" in solo but deploys only in fleet mode (#184), so
+// `platform addons` and `status` say so until the platform is promoted.
+func TestPlatformAddonsSpegelFleetOnlyHint(t *testing.T) {
+	for _, tc := range []struct {
+		mode platform.Mode
+		hint bool
+	}{
+		{platform.ModeSolo, true},
+		{platform.ModeFleet, false},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			var st platformStatusAPI
+			st.State = platform.DefaultState(tc.mode, "192.0.2.10")
+			raw, err := json.Marshal(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv, _ := stubPlatformServer(t, nil, string(raw))
+			out, err := runCLI(t, "", "--server", srv.URL, "platform", "addons")
+			if err != nil {
+				t.Fatalf("platform addons: %v\n%s", err, out)
+			}
+			var row string
+			for line := range strings.Lines(out) {
+				if f := strings.Fields(line); len(f) > 1 && f[0] == "spegel" {
+					row = line
+				}
+			}
+			if f := strings.Fields(row); len(f) < 2 || f[1] != "on" {
+				t.Fatalf("spegel row %q, want STATE on:\n%s", row, out)
+			}
+			if got := strings.Contains(row, "(fleet only: deploys at fleet promote)"); got != tc.hint {
+				t.Errorf("spegel row %q: fleet-only hint = %v, want %v", row, got, tc.hint)
+			}
+			out, err = runCLI(t, "", "--server", srv.URL, "status")
+			if err != nil {
+				t.Fatalf("status: %v\n%s", err, out)
+			}
+			if got := strings.Contains(out, "spegel=on (fleet only)"); got != tc.hint {
+				t.Errorf("status fleet-only hint = %v, want %v:\n%s", got, tc.hint, out)
+			}
+		})
 	}
 }

@@ -297,6 +297,19 @@ func newPlatformConfigCmd(opts *cliOptions) *cobra.Command {
 	return cmd
 }
 
+// spegelFleetOnly marks an enabled Spegel that Booty does not deploy yet:
+// it renders only in fleet mode (#184).
+const spegelFleetOnly = "(fleet only: deploys at fleet promote)"
+
+// spegelState is Spegel's on/off state for `bootyctl status`, marked
+// "(fleet only)" while an enabled Spegel waits for fleet mode.
+func spegelState(st platform.State) string {
+	if st.Addons.Spegel.Enabled && !platform.SpegelDeployed(st) {
+		return "on (fleet only)"
+	}
+	return onOff(st.Addons.Spegel.Enabled)
+}
+
 func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 	return &cobra.Command{
 		Use:   "addons",
@@ -320,8 +333,12 @@ func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 				a.Kured.StartTime, a.Kured.EndTime, a.Kured.TimeZone, a.Kured.Period))
 			row("descheduler", a.Descheduler.Enabled, fmt.Sprintf("schedule=%q pods=%d%%/%d%%",
 				a.Descheduler.Schedule, a.Descheduler.LowNodePodThreshold, a.Descheduler.TargetPodThreshold))
-			row("spegel", a.Spegel.Enabled, fmt.Sprintf("ports=%d/%d registries=%d",
-				a.Spegel.HostPort, a.Spegel.NodePort, len(a.Spegel.MirroredRegistries)))
+			spegel := fmt.Sprintf("ports=%d/%d registries=%d",
+				a.Spegel.HostPort, a.Spegel.NodePort, len(a.Spegel.MirroredRegistries))
+			if a.Spegel.Enabled && !platform.SpegelDeployed(st.State) {
+				spegel += " " + spegelFleetOnly
+			}
+			row("spegel", a.Spegel.Enabled, spegel)
 			row("storage", a.Storage.Enabled, fmt.Sprintf("parent=%s snapshots=%s zvol=%s default=%s reclaim=%s",
 				nonEmpty(a.Storage.ParentDataset, "<unset>"), nonEmpty(a.Storage.EffectiveSnapshotParent(), "<unset>"),
 				onOff(a.Storage.Zvol), nonEmpty(string(a.Storage.DefaultClass), "none"), nonEmpty(string(a.Storage.ReclaimPolicy), "Delete")))
@@ -427,7 +444,7 @@ func newPlatformDeschedulerCmd(opts *cliOptions) *cobra.Command {
 }
 
 func newPlatformSpegelCmd(opts *cliOptions) *cobra.Command {
-	cmd := addonCommand(opts, "spegel", "Configure Spegel peer-to-peer OCI image mirror",
+	cmd := addonCommand(opts, "spegel", "Configure Spegel peer-to-peer OCI image mirror (deploys in fleet mode only)",
 		"spegel", "Spegel configuration updated.", func(_ *cobra.Command, p *patchBuilder) error {
 			p.enableDisable()
 			p.list("registries", "mirroredRegistries")

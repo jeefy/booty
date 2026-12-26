@@ -158,6 +158,9 @@ func TestParseAddons(t *testing.T) {
 	if a := rows["backups"]; a.State != "off" || !strings.Contains(a.Summary, `daily="0 2 * * *"`) {
 		t.Errorf("backups = %+v", a)
 	}
+	if a := rows["spegel"]; a.State != "on" || a.Summary != "ports=30020/30021 registries=4 (fleet only: deploys at fleet promote)" {
+		t.Errorf("spegel = %+v", a)
+	}
 	if _, err := ParseAddons("Error: unauthorized\n"); err == nil {
 		t.Error("ParseAddons accepted output without the header")
 	}
@@ -250,15 +253,28 @@ func TestExpectedApps(t *testing.T) {
 	if !slices.IsSorted(apps) || len(slices.Compact(slices.Clone(apps))) != len(apps) {
 		t.Errorf("ExpectedApps is not sorted and unique: %v", apps)
 	}
-	for _, name := range []string{"homelab-apps", "argocd", "gitea", "envoy-gateway", "cert-manager", "metallb", "monitoring", "spegel", "coredns", "adguard", platform.ZFSAppName} {
+	for _, name := range []string{"homelab-apps", "argocd", "gitea", "envoy-gateway", "cert-manager", "metallb", "monitoring", "coredns", "adguard", platform.ZFSAppName} {
 		if !slices.Contains(apps, name) {
 			t.Errorf("ExpectedApps lacks %s: %v", name, apps)
 		}
 	}
-	for _, name := range []string{"velero", "cloudnative-pg"} {
+	// Spegel is enabled but renders only in fleet mode (#184).
+	for _, name := range []string{"velero", "cloudnative-pg", "spegel"} {
 		if slices.Contains(apps, name) {
-			t.Errorf("ExpectedApps has %s, which this state does not enable", name)
+			t.Errorf("ExpectedApps has %s, which this solo state does not render", name)
 		}
+	}
+	fleet := s.State
+	fleet.Mode = platform.ModeFleet
+	files, err = platform.RenderGitOpsRepo(platform.TemplateOptions{State: fleet, Repo: fleet.Bootstrap.Repo, BootyImage: fleet.Bootstrap.BootyImage, BootyURL: s.BootyURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apps, err = ExpectedApps(files); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(apps, "spegel") {
+		t.Errorf("fleet ExpectedApps lacks spegel: %v", apps)
 	}
 	if _, err := ExpectedApps(map[string][]byte{"argocd-apps/x.yaml": []byte("kind: [")}); err == nil {
 		t.Error("ExpectedApps accepted broken YAML")

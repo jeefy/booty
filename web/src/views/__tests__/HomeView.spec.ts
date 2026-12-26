@@ -952,6 +952,7 @@ describe('HomeView', () => {
     expect(card.find('[data-testid="addon-kured"]').text()).toContain('enabled')
     expect(card.find('[data-testid="addon-descheduler"]').text()).toContain('enabled')
     expect(card.find('[data-testid="addon-spegel"]').text()).toContain('2 registries')
+    expect(card.find('[data-testid="spegel-fleet-only"]').text()).toContain('fleet promote')
     expect(card.find('[data-testid="addon-dns"]').text()).toContain('CoreDNS on · AdGuard on')
 
     // Toggle Kured off.
@@ -1004,5 +1005,58 @@ describe('HomeView', () => {
       }
     })
     expect(card.find('[data-testid="storage-form"]').exists()).toBe(false)
+  })
+
+  it('shows no fleet-only Spegel note in fleet mode', async () => {
+    const { wrapper } = mountHome({
+      '/platform/status': () =>
+        jsonResponse({
+          state: {
+            mode: 'fleet',
+            clusterName: 'homelab',
+            controlPlaneEndpoint: '192.0.2.50',
+            networking: { exposure: 'simple', tls: 'local-ca' },
+            monitoring: 'prometheus',
+            giteaDB: 'sqlite',
+            addons: {
+              initialized: true,
+              backups: {
+                enabled: false,
+                provider: 's3',
+                bucket: '',
+                region: 'us-east-1',
+                dailySchedule: '0 2 * * *',
+                hasCredentials: false
+              },
+              kured: { enabled: true, startTime: '08:00', endTime: '17:00', timeZone: 'UTC' },
+              descheduler: {
+                enabled: true,
+                schedule: '*/10 * * * *',
+                lowNodePodThreshold: 40,
+                targetPodThreshold: 65
+              },
+              spegel: { enabled: true, mirroredRegistries: ['https://docker.io'] },
+              dns: {
+                corednsEnabled: true,
+                adguardEnabled: true,
+                adguardReplicas: 1,
+                upstreams: ['192.0.2.53']
+              },
+              storage: { enabled: false, zvol: false, reclaimPolicy: 'Delete' }
+            },
+            bootstrap: { phase: 'ready' }
+          },
+          canPromote: false,
+          canDowngrade: false,
+          k0sCached: true,
+          k0sVersion: 'v1.31.4+k0s.0',
+          bootyURL: 'http://192.0.2.50:8080'
+        })
+    })
+    await flushPromises()
+
+    const card = wrapper.find('[data-testid="platform-addons-card"]')
+    expect(card.find('[data-testid="addon-spegel"]').text()).toContain('enabled')
+    expect(card.find('[data-testid="spegel-fleet-only"]').exists()).toBe(false)
   })
 })

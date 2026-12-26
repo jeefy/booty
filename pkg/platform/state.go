@@ -875,6 +875,11 @@ func (m *Manager) PromoteWarnings(req PromoteRequest) []string {
 	if st.Networking.MetalLBPool == "" && strings.TrimSpace(req.MetalLBPool) == "" {
 		warnings = append(warnings, "No MetalLB IP pool is configured: platform bootstrap requires one so Envoy Gateway can serve ports 80/443.")
 	}
+	fleet := st
+	fleet.Mode = ModeFleet
+	if SpegelDeployed(fleet) {
+		warnings = append(warnings, "Spegel deploys with fleet mode: it needs a peer on another node, so until the first node joins, its Argo CD Application stays Progressing and its pod restarts, which raises crash-loop alerts (PodCrashLoopBackOff). A fleet that is back at one node behaves the same.")
+	}
 	return warnings
 }
 

@@ -598,7 +598,6 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 		"argocd-apps/renovate.yaml",
 		"argocd-apps/kured.yaml",
 		"argocd-apps/descheduler.yaml",
-		"argocd-apps/spegel.yaml",
 		"argocd-apps/coredns.yaml",
 		"argocd-apps/adguard.yaml",
 		"envoy-gateway/routes/adguard.yaml",
@@ -610,6 +609,12 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	}
 	if _, ok := files["argocd-apps/velero.yaml"]; ok {
 		t.Fatalf("did not expect velero before backups are configured")
+	}
+	// Spegel needs a second node, so it renders only in fleet mode (#184).
+	for _, p := range []string{"argocd-apps/spegel.yaml", "spegel/values.yaml"} {
+		if _, ok := files[p]; ok {
+			t.Fatalf("did not expect %s in solo mode", p)
+		}
 	}
 	for path, content := range files {
 		if strings.Contains(content, "e2e-gitea-token-") {
@@ -856,6 +861,13 @@ func TestHomelabPlatformEndToEnd(t *testing.T) {
 	statusOut = runBootyctl(t, bp.base, "status")
 	if !strings.Contains(statusOut, "Mode:        fleet") {
 		t.Fatalf("expected fleet mode after promote:\n%s", statusOut)
+	}
+	// Promote's GitOps sync renders Spegel (#184).
+	files = giteaSrv.snapshotFiles()
+	for _, want := range []string{"argocd-apps/spegel.yaml", "spegel/values.yaml"} {
+		if _, ok := files[want]; !ok {
+			t.Fatalf("expected %s after fleet promote, got keys=%v", want, keysOf(files))
+		}
 	}
 
 	tokOut := runBootyctl(t, bp.base, "fleet", "token")

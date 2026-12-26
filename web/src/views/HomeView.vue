@@ -846,6 +846,13 @@ onUnmounted(() => {
                     }}
                     registries)
                   </div>
+                  <div
+                    v-if="platform.state.addons.spegel.enabled && platform.state.mode !== 'fleet'"
+                    class="small text-secondary mb-2"
+                    data-testid="spegel-fleet-only"
+                  >
+                    Fleet only: deploys at fleet promote and is Ready once a second node joins.
+                  </div>
                   <button
                     data-requires="operator"
                     type="button"

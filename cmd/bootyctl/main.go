@@ -118,7 +118,7 @@ func newStatusCmd(opts *cliOptions) *cobra.Command {
 				onOff(st.State.Addons.Backups.Enabled),
 				onOff(st.State.Addons.Kured.Enabled),
 				onOff(st.State.Addons.Descheduler.Enabled),
-				onOff(st.State.Addons.Spegel.Enabled),
+				spegelState(st.State),
 				onOff(st.State.Addons.DNS.CoreDNSEnabled),
 				onOff(st.State.Addons.DNS.AdGuardEnabled),
 			)

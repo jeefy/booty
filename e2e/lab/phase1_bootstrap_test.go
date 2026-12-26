@@ -229,75 +229,40 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		passed["argo-apps-healthy"] = true
 	})
 
-	l.Item(t, "spegel-healthy", 10*time.Minute, func(c *labtest.C) {
-		need(c, "bootstrap")
-		p1WaitApps(c, 5*time.Minute, "spegel")
-		out, err := l.Node1.Kubectl(c.Ctx(), "-n", "spegel", "get", "daemonsets", "-o", "json")
-		if err != nil {
-			c.Fatalf("%v", err)
-		}
-		if err := bootstrap.DaemonSetsReady([]byte(out)); err != nil {
-			c.Fatalf("B5: %v", err)
-		}
-		passed["spegel-healthy"] = true
-	})
-
-	// B5: neither Booty nor the lab sets containerd's config_path on k0s
-	// (the up item removes infra.StaleContainerdDropIn), because the
-	// containerd k0s runs (2.3) reads /etc/containerd/certs.d, where Spegel
-	// writes its mirror config, by default. containerd 2.x leaves the CRI
-	// image config out of `crictl info`, so the item checks the default by
-	// use: a pull on node1 must reach Spegel's registry.
-	l.Item(t, "spegel-mirror", 10*time.Minute, func(c *labtest.C) {
-		need(c, "spegel-healthy")
+	// B23: Spegel is Ready only with a peer on another node, so Booty
+	// renders it only in fleet mode. A solo node1 has no Spegel
+	// Application, DaemonSet or mirror config.
+	l.Item(t, "spegel-solo-off", 2*time.Minute, func(c *labtest.C) {
+		need(c, "argo-apps-healthy")
 		ctx := c.Ctx()
-		// Phase 0 writes this file too (docker.io through the lab cache), so
-		// look for the mirror target only Spegel writes: its host port on
-		// node1's IP. The lab keeps Booty's default port.
-		mirror := "http://" + labenv.Node1.IP + ":" + strconv.Itoa(platform.DefaultSpegelHostPort)
-		if _, err := l.Node1.Run(ctx, labenv.ShellQuote("grep", "-qF", mirror, bootstrap.SpegelHostsFile)); err != nil {
-			c.Fatalf("Spegel wrote no %s mirror into %s on node1: %v", mirror, bootstrap.SpegelHostsFile, err)
+		if mode := p1MustStatus(c).State.Mode; mode != platform.ModeSolo {
+			c.Fatalf("mode %q, want %q: this item runs before fleet-promote", mode, platform.ModeSolo)
 		}
-		before, err := p1SpegelRequests(ctx, l)
+		if slices.Contains(p1ExpectedApps(c), "spegel") {
+			c.Errorf("B23: Booty renders a spegel Application in solo mode")
+		}
+		apps, raw, err := p1Apps(ctx, l)
 		if err != nil {
 			c.Fatalf("%v", err)
 		}
-		pod := "lab-spegel-pull-" + strconv.FormatInt(time.Now().Unix(), 10)
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if _, err := l.Node1.Kubectl(ctx, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false"); err != nil {
-				c.Errorf("clean up pod %s: %v", pod, err)
-			}
-		}()
-		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.PullPod(pod, labenv.Node1.Name, platform.LocalPathHelperImage))); err != nil {
-			c.Fatalf("create pod %s: %v", pod, err)
+		if slices.ContainsFunc(apps, func(a bootstrap.App) bool { return a.Name == "spegel" }) {
+			c.Artifact("applications.json", []byte(raw))
+			c.Errorf("B23: Argo CD has a spegel Application in solo mode")
 		}
-		err = labenv.Eventually(ctx, 5*time.Minute, p1Poll, func(ctx context.Context) error {
-			phase, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase}")
-			if err != nil {
-				return err
-			}
-			if phase != "Succeeded" {
-				return fmt.Errorf("pod %s is %q", pod, phase)
-			}
-			return nil
-		})
+		out, err := l.Node1.Kubectl(ctx, "-n", "spegel", "get", "daemonsets", "--ignore-not-found", "-o", "name")
 		if err != nil {
-			c.Fatalf("pull %s on node1: %v", platform.LocalPathHelperImage, err)
+			c.Fatalf("%v", err)
 		}
-		err = labenv.Eventually(ctx, 3*time.Minute, p1Poll, func(ctx context.Context) error {
-			after, err := p1SpegelRequests(ctx, l)
-			if err != nil {
-				return err
-			}
-			if after <= before {
-				return fmt.Errorf("Spegel's registry counted %v requests before the pull and %v after", before, after)
-			}
-			return nil
-		})
+		if ds := strings.TrimSpace(out); ds != "" {
+			c.Errorf("B23: solo mode runs %s in namespace spegel", ds)
+		}
+		mirror := "http://" + labenv.Node1.IP + ":" + strconv.Itoa(platform.DefaultSpegelHostPort)
+		n, err := l.Node1.Run(ctx, labenv.ShellQuote("grep", "-csF", mirror, bootstrap.SpegelHostsFile)+" || true")
 		if err != nil {
-			c.Errorf("B5: containerd on node1 pulled %s without asking Spegel, so it does not read %s: %v", platform.LocalPathHelperImage, bootstrap.SpegelHostsFile, err)
+			c.Fatalf("%v", err)
+		}
+		if n = strings.TrimSpace(n); n != "" && n != "0" {
+			c.Errorf("B23: %s on node1 names Spegel's mirror %s in solo mode", bootstrap.SpegelHostsFile, mirror)
 		}
 	})
 
@@ -859,11 +824,16 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if passed["backups-enabled"] {
 			backups = bootstrap.AddonWant{Name: "backups", State: "on", Contains: []string{"bucket=" + minio.Bucket, "creds=true"}}
 		}
+		// B23: Spegel stays on in solo but deploys only in fleet mode.
+		spegel := bootstrap.AddonWant{Name: "spegel", State: "on"}
+		if p1MustStatus(c).State.Mode == platform.ModeSolo {
+			spegel.Contains = []string{"(fleet only: deploys at fleet promote)"}
+		}
 		wants := []bootstrap.AddonWant{
 			backups,
 			{Name: "kured", State: "on"},
 			{Name: "descheduler", State: "on"},
-			{Name: "spegel", State: "on"},
+			spegel,
 			{Name: "storage", State: "off"},
 			{Name: "coredns", State: "on"},
 			{Name: "adguard", State: "on", Contains: []string{"replicas=2", "ip=" + labenv.AdGuardIP}},
@@ -986,6 +956,82 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			c.Errorf("host %s: hostname %q role %q, want %q %q", labenv.Node2.MAC, h.Hostname, h.Role, labenv.Node2.Name, hardware.RoleWorker)
 		}
 		passed["join-node2"] = true
+	})
+
+	// B23: Booty renders Spegel from fleet-promote on, and Spegel is Ready
+	// only with a peer on another node, so it waits for node2. Until then
+	// its pod on node1 fails the chart's 180 s startup probe and backs off
+	// for up to 5 minutes.
+	l.Item(t, "spegel-healthy", 15*time.Minute, func(c *labtest.C) {
+		need(c, "join-node2")
+		p1WaitApps(c, 10*time.Minute, "spegel")
+		out, err := l.Node1.Kubectl(c.Ctx(), "-n", "spegel", "get", "daemonsets", "-o", "json")
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if err := bootstrap.DaemonSetsReady([]byte(out)); err != nil {
+			c.Fatalf("B23: %v", err)
+		}
+		passed["spegel-healthy"] = true
+	})
+
+	// B5: neither Booty nor the lab sets containerd's config_path on k0s
+	// (the up item removes infra.StaleContainerdDropIn), because the
+	// containerd k0s runs (2.3) reads /etc/containerd/certs.d, where Spegel
+	// writes its mirror config, by default. containerd 2.x leaves the CRI
+	// image config out of `crictl info`, so the item checks the default by
+	// use: a pull on node1 must reach Spegel's registry.
+	l.Item(t, "spegel-mirror", 10*time.Minute, func(c *labtest.C) {
+		need(c, "spegel-healthy")
+		ctx := c.Ctx()
+		// Phase 0 writes this file too (docker.io through the lab cache), so
+		// look for the mirror target only Spegel writes: its host port on
+		// node1's IP. The lab keeps Booty's default port.
+		mirror := "http://" + labenv.Node1.IP + ":" + strconv.Itoa(platform.DefaultSpegelHostPort)
+		if _, err := l.Node1.Run(ctx, labenv.ShellQuote("grep", "-qF", mirror, bootstrap.SpegelHostsFile)); err != nil {
+			c.Fatalf("Spegel wrote no %s mirror into %s on node1: %v", mirror, bootstrap.SpegelHostsFile, err)
+		}
+		before, err := p1SpegelRequests(ctx, l)
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		pod := "lab-spegel-pull-" + strconv.FormatInt(time.Now().Unix(), 10)
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if _, err := l.Node1.Kubectl(ctx, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false"); err != nil {
+				c.Errorf("clean up pod %s: %v", pod, err)
+			}
+		}()
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.PullPod(pod, labenv.Node1.Name, platform.LocalPathHelperImage))); err != nil {
+			c.Fatalf("create pod %s: %v", pod, err)
+		}
+		err = labenv.Eventually(ctx, 5*time.Minute, p1Poll, func(ctx context.Context) error {
+			phase, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+			if err != nil {
+				return err
+			}
+			if phase != "Succeeded" {
+				return fmt.Errorf("pod %s is %q", pod, phase)
+			}
+			return nil
+		})
+		if err != nil {
+			c.Fatalf("pull %s on node1: %v", platform.LocalPathHelperImage, err)
+		}
+		err = labenv.Eventually(ctx, 3*time.Minute, p1Poll, func(ctx context.Context) error {
+			after, err := p1SpegelRequests(ctx, l)
+			if err != nil {
+				return err
+			}
+			if after <= before {
+				return fmt.Errorf("Spegel's registry counted %v requests before the pull and %v after", before, after)
+			}
+			return nil
+		})
+		if err != nil {
+			c.Errorf("B5: containerd on node1 pulled %s without asking Spegel, so it does not read %s: %v", platform.LocalPathHelperImage, bootstrap.SpegelHostsFile, err)
+		}
 	})
 
 	// Install-layout spec §5: node2's health report, sent by the node-health

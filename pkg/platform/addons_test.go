@@ -15,14 +15,13 @@ func TestDefaultAddonsRenderedOutOfTheBox(t *testing.T) {
 		t.Fatalf("RenderGitOpsRepo: %v", err)
 	}
 
-	// Default-on addons: Kured, Descheduler, Spegel, CoreDNS, AdGuard Home.
+	// Default-on addons: Kured, Descheduler, CoreDNS, AdGuard Home. Spegel
+	// is on too but renders only in fleet mode (#184).
 	for _, want := range []string{
 		"argocd-apps/kured.yaml",
 		"kured/kured.yaml",
 		"argocd-apps/descheduler.yaml",
 		"descheduler/values.yaml",
-		"argocd-apps/spegel.yaml",
-		"spegel/values.yaml",
 		"argocd-apps/coredns.yaml",
 		"coredns/coredns-corefile.yaml",
 		"argocd-apps/adguard.yaml",
@@ -65,8 +64,23 @@ func TestDefaultAddonsRenderedOutOfTheBox(t *testing.T) {
 		t.Errorf("unexpected descheduler values:\n%s", desched)
 	}
 
-	// Verify Spegel mirrors core registries with tight memory limits.
-	spegel := string(files["spegel/values.yaml"])
+	// Spegel needs a second node to become Ready, so a solo install has none.
+	for _, p := range []string{"argocd-apps/spegel.yaml", "spegel/values.yaml"} {
+		if _, ok := files[p]; ok {
+			t.Errorf("solo rendered %s; Spegel renders only in fleet mode", p)
+		}
+	}
+
+	// Verify fleet Spegel mirrors core registries with tight memory limits.
+	fleet := DefaultState(ModeFleet, "192.0.2.10")
+	fleetFiles, err := RenderGitOpsRepo(TemplateOptions{State: fleet, BootyURL: "http://192.0.2.10:8080"})
+	if err != nil {
+		t.Fatalf("RenderGitOpsRepo fleet: %v", err)
+	}
+	if _, ok := fleetFiles["argocd-apps/spegel.yaml"]; !ok {
+		t.Errorf("expected argocd-apps/spegel.yaml in fleet mode")
+	}
+	spegel := string(fleetFiles["spegel/values.yaml"])
 	if !strings.Contains(spegel, "https://ghcr.io") || !strings.Contains(spegel, "memory: 128Mi") {
 		t.Errorf("unexpected spegel values:\n%s", spegel)
 	}
@@ -212,5 +226,53 @@ func TestAddonsValidationAndDeletePaths(t *testing.T) {
 		if !strings.Contains(deletes, want) {
 			t.Errorf("expected %q in DisabledAddonDeletePaths: %s", want, deletes)
 		}
+	}
+}
+
+// Spegel's /readyz needs a peer, so it renders only in fleet mode (#184).
+// An enabled Spegel in solo prunes its Application but keeps its values
+// file: the chart's PostDelete cleanup hook renders from Git and needs it.
+func TestSpegelRendersOnlyInFleetMode(t *testing.T) {
+	const app, values = "argocd-apps/spegel.yaml", "spegel/values.yaml"
+	for _, tc := range []struct {
+		name        string
+		mode        Mode
+		initialized bool
+		enabled     bool
+		rendered    bool
+		deletes     []string
+	}{
+		{"solo default", ModeSolo, false, true, false, []string{app}},
+		{"solo enabled", ModeSolo, true, true, false, []string{app}},
+		{"solo disabled", ModeSolo, true, false, false, []string{app, values}},
+		{"fleet default", ModeFleet, false, true, true, nil},
+		{"fleet enabled", ModeFleet, true, true, true, nil},
+		{"fleet disabled", ModeFleet, true, false, false, []string{app, values}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := DefaultState(tc.mode, "192.0.2.10")
+			st.Addons.Spegel.Enabled = tc.enabled
+			if !tc.initialized {
+				st.Addons = AddonsConfig{}
+			}
+			files := RenderAddonFiles("http://gitea.example/homelab/homelab.git", st)
+			for _, p := range []string{app, values} {
+				if _, ok := files[p]; ok != tc.rendered {
+					t.Errorf("RenderAddonFiles has %s = %v, want %v", p, ok, tc.rendered)
+				}
+			}
+			if got := SpegelDeployed(st); got != tc.rendered {
+				t.Errorf("SpegelDeployed = %v, want %v", got, tc.rendered)
+			}
+			var got []string
+			for _, p := range DisabledAddonDeletePaths(st) {
+				if p == app || p == values {
+					got = append(got, p)
+				}
+			}
+			if strings.Join(got, ",") != strings.Join(tc.deletes, ",") {
+				t.Errorf("DisabledAddonDeletePaths spegel paths = %v, want %v", got, tc.deletes)
+			}
+		})
 	}
 }

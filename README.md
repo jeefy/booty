@@ -29,7 +29,7 @@ A simple iPXE server for booting Flatcar-Linux, Fedora CoreOS (including [Univer
 * A **Storage** page and `GET /storage`: what the data directory holds per OS and release, why each release is kept, and how to free space (see [Storage](docs/storage.md#storage))
 * Self-contained binary: the iPXE bootloaders (`undionly.kpxe`, `ipxe.efi`, `snponly.efi`) and the Web UI are embedded, so it starts without network access
 * `--secureBoot`: UEFI HTTP Boot for machines with Secure Boot enabled -- a Microsoft-signed iPXE shim handed out over ProxyDHCP, the signed artefacts synced and pinned, the Flatcar Secure Boot CA extracted for enrolment (see [Secure Boot](docs/secure-boot.md#secure-boot-uefi-http-boot))
-* **Homelab Platform (`--platform=solo|fleet` + `bootyctl`)**: OS-agnostic single-node homelab bootstrap (`bootyctl up` → k0s + Cilium + local-path storage + `booty.service`) with Day-0 GitOps (`bootyctl platform bootstrap` → Argo CD, Gitea, Envoy Gateway, cert-manager, Renovate + `pr-gate`/`deploy-watchdog`, Kured, Descheduler, Spegel, CoreDNS, AdGuard Home, optional Velero S3/B2/GCS/Azure backups, optional democratic-csi ZFS storage with VolumeSnapshots), curated + Artifact Hub + custom Helm catalog (`bootyctl app`, `/ui/apps`), multi-channel alerting (`Discord`, `Slack`, `ntfy`, `Pushover`, `Email`, `Webhook` with built-in lite monitor or optional Prometheus/Alertmanager stack, `/ui/alerts`), and a one-way, irreversible `solo → fleet` promotion (`bootyctl fleet promote` + `bootyctl join`) to scale across additional Linux hosts
+* **Homelab Platform (`--platform=solo|fleet` + `bootyctl`)**: OS-agnostic single-node homelab bootstrap (`bootyctl up` → k0s + Cilium + local-path storage + `booty.service`) with Day-0 GitOps (`bootyctl platform bootstrap` → Argo CD, Gitea, Envoy Gateway, cert-manager, Renovate + `pr-gate`/`deploy-watchdog`, Kured, Descheduler, Spegel (fleet mode), CoreDNS, AdGuard Home, optional Velero S3/B2/GCS/Azure backups, optional democratic-csi ZFS storage with VolumeSnapshots), curated + Artifact Hub + custom Helm catalog (`bootyctl app`, `/ui/apps`), multi-channel alerting (`Discord`, `Slack`, `ntfy`, `Pushover`, `Email`, `Webhook` with built-in lite monitor or optional Prometheus/Alertmanager stack, `/ui/alerts`), and a one-way, irreversible `solo → fleet` promotion (`bootyctl fleet promote` + `bootyctl join`) to scale across additional Linux hosts
 * `/healthz` for liveness/readiness probes; graceful shutdown on SIGTERM
 
 ## Quick start
@@ -49,7 +49,7 @@ Turn any fresh Linux machine (Ubuntu, Debian, Fedora, Arch, etc.) into a GitOps-
 # 1. Bring up a single-node k0s + Cilium + Booty homelab on this Linux host
 sudo bootyctl up
 
-# 2. Bootstrap Day-0 GitOps (Gitea, Argo CD, Envoy Gateway, cert-manager, Renovate, Kured, Descheduler, Spegel, CoreDNS, AdGuard)
+# 2. Bootstrap Day-0 GitOps (Gitea, Argo CD, Envoy Gateway, cert-manager, Renovate, Kured, Descheduler, CoreDNS, AdGuard)
 bootyctl platform bootstrap --watch       # re-attach later: bootyctl platform status --watch
 
 # 3. Install apps from the curated catalog, Artifact Hub, or any Helm repo
@@ -69,7 +69,10 @@ bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dat
 bootyctl platform addons
 bootyctl zfs list pools; bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank   # ZFS API/UI (/ui/zfs, docs/zfs.md)
 
-# 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes
+# 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes.
+#    Promote also deploys Spegel, the peer-to-peer image mirror. It needs a peer,
+#    so until the first node joins, its Argo CD app stays Progressing and its pod
+#    restarts (PodCrashLoopBackOff alerts). A fleet back at one node does the same.
 bootyctl fleet promote --endpoint 192.168.50.10 --yes
 bootyctl fleet token
 # On another Linux host:
