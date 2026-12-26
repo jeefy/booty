@@ -147,7 +147,7 @@ func goTestArgs(state, runDir string, from int, mode string) []string {
 // §4.8). It refuses, before restoring anything, a checkpoint whose ws1 and
 // ws2 disks overlay another ws-v1.qcow2 than the current one. Its
 // preflight needs preflight.DefaultResumeMinDiskBytes free, not a fresh
-// run's 80 GiB (spec §4.1).
+// run's 100 GiB (spec §4.1).
 func (l *lab) resume(ctx context.Context, phase int) ([]string, error) {
 	if err := l.preflightDisk(ctx, preflight.DefaultResumeMinDiskBytes); err != nil {
 		return nil, err

@@ -127,9 +127,9 @@ func TestRunFailureModes(t *testing.T) {
 				if path != "/var/tmp/booty-lab" {
 					return 0, fmt.Errorf("unexpected path %s", path)
 				}
-				return 79 * gib, nil
+				return 99 * gib, nil
 			}
-		}, "disk", "79.0 GiB free for /var/tmp/booty-lab, need 80.0 GiB"},
+		}, "disk", "99.0 GiB free for /var/tmp/booty-lab, need 100.0 GiB"},
 		{"missing tool", func(p *Probes, _ *Options) {
 			p.LookPath = func(file string) (string, error) {
 				if file == "swtpm" {
@@ -189,12 +189,20 @@ func TestRunFailureModes(t *testing.T) {
 	}
 }
 
+// TestRunDefaultThresholdsAreInclusive: a fresh run asks for 22 GiB
+// MemAvailable and 100 GiB free (spec §4.1), and exactly that is enough. A
+// full `run --fresh` uses about 70 GiB of the state volume, and the run
+// guard stops every run below RunGuardMinDiskBytes (15 GiB), so the floor
+// leaves a margin above the two.
 func TestRunDefaultThresholdsAreInclusive(t *testing.T) {
+	if DefaultMinDiskBytes != 100*gib {
+		t.Errorf("DefaultMinDiskBytes = %d, want 100 GiB", DefaultMinDiskBytes)
+	}
 	p, o := okProbes(), okOptions()
 	p.MemAvailable = func() (uint64, error) { return DefaultMinMemBytes, nil }
 	p.FreeBytes = func(string) (uint64, error) { return DefaultMinDiskBytes, nil }
 	if f := failed(Run(context.Background(), p, o)); len(f) != 0 {
-		t.Fatalf("failed checks at exactly 22 GiB / 80 GiB: %v", f)
+		t.Fatalf("failed checks at exactly 22 GiB / 100 GiB: %v", f)
 	}
 	o.MinMemBytes = DefaultMinMemBytes + 1
 	if f := failed(Run(context.Background(), p, o)); !slices.Equal(f, []string{"memory"}) {

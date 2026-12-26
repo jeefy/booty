@@ -34,7 +34,7 @@ func refusingProbes(free uint64) *preflight.Probes {
 
 // TestPreflightDiskFloors: `run --from N` (resume) needs 40 GiB free under
 // the state root, while preflight, up (so `run --fresh` too) and smoke,
-// which call l.preflight, keep 80 GiB (spec §4.1 as amended on 2026-12-24).
+// which call l.preflight, need 100 GiB (spec §4.1).
 func TestPreflightDiskFloors(t *testing.T) {
 	const gib = 1 << 30
 	ctx := context.Background()
@@ -47,10 +47,11 @@ func TestPreflightDiskFloors(t *testing.T) {
 		call func(*lab) error
 		disk string // preflight's disk line; ROOT stands for the state root
 	}{
-		{"preflight at 80 GiB", 80 * gib, runPreflight, "ok   disk"},
-		{"preflight below 80 GiB", 80*gib - 1, runPreflight, "FAIL disk: 80.0 GiB free for ROOT, need 80.0 GiB"},
-		{"up at 80 GiB", 80 * gib, up, "ok   disk"},
-		{"up at 40 GiB", 40 * gib, up, "FAIL disk: 40.0 GiB free for ROOT, need 80.0 GiB"},
+		{"preflight at 100 GiB", 100 * gib, runPreflight, "ok   disk"},
+		{"preflight below 100 GiB", 100*gib - 1, runPreflight, "FAIL disk: 100.0 GiB free for ROOT, need 100.0 GiB"},
+		{"up at 100 GiB", 100 * gib, up, "ok   disk"},
+		{"up at 80 GiB", 80 * gib, up, "FAIL disk: 80.0 GiB free for ROOT, need 100.0 GiB"},
+		{"up at 40 GiB", 40 * gib, up, "FAIL disk: 40.0 GiB free for ROOT, need 100.0 GiB"},
 		{"resume at 40 GiB", 40 * gib, resume, "ok   disk"},
 		{"resume below 40 GiB", 40*gib - 1, resume, "FAIL disk: 40.0 GiB free for ROOT, need 40.0 GiB"},
 	} {

@@ -34,8 +34,12 @@ type Probes struct {
 
 // Default thresholds (spec §4.1).
 const (
-	DefaultMinMemBytes  uint64 = 22 << 30
-	DefaultMinDiskBytes uint64 = 80 << 30
+	DefaultMinMemBytes uint64 = 22 << 30
+	// DefaultMinDiskBytes is the free space preflight, `up` (so
+	// `run --fresh` too) and `smoke` need. A full fresh run uses about
+	// 70 GiB of the state volume, and RunGuardMinDiskBytes must still be
+	// free at its end, so the floor is that plus a margin.
+	DefaultMinDiskBytes uint64 = 100 << 30
 )
 
 // Disk floors of `lab run` (spec §4.1 as amended on 2026-12-24).
