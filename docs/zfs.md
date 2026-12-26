@@ -10,6 +10,14 @@ The agent's `/metrics`, `/healthz` and `/readyz` are open; the snapshot
 browse endpoints require the shared token described under
 [Browse and diff](#browse-and-diff-agent-http-same-listener).
 
+The agent runs Booty's image, as the in-cluster `pr-gate`, `deploy-watchdog`
+and Renovate jobs do: the last `bootyctl platform bootstrap --booty-image`,
+else `$BOOTY_IMAGE` on the Booty server, else the server's release image
+(`ghcr.io/jeefy/booty:<tag>`, prereleases included), else
+`ghcr.io/jeefy/booty:latest`. A default image is derived again on every
+bootstrap and config sync, so it follows a Booty upgrade. `bootyctl platform
+status` prints the image of the last bootstrap and where it came from.
+
 ## Which nodes run the agent
 
 `bootyctl up` and `bootyctl join` label their node `booty.dev/zfs=true`

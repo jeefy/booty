@@ -901,6 +901,15 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 		s := p1MustStatus(c)
 		c.Logf("platform status shows Booty image %q from the lab's --booty-image", s.State.Bootstrap.BootyImage)
+		if img := s.State.Bootstrap.BootyImage; img != "" {
+			out, err := l.Node1.Bootyctl(c.Ctx(), "platform", "status")
+			if err != nil {
+				c.Fatalf("platform status: %v", err)
+			}
+			if want := "Booty image: " + img + " (given)"; !strings.Contains(out, want) {
+				c.Errorf("Z3: `bootyctl platform status` does not print %q:\n%s", want, out)
+			}
+		}
 		prev, had := os.LookupEnv(config.BootyImageEnv)
 		defer func() {
 			if had {

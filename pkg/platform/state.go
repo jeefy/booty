@@ -111,8 +111,11 @@ type BootstrapState struct {
 	Steps       []BootstrapStep `json:"steps,omitempty"`
 	// Repo and BootyImage record the bootstrap inputs so later config syncs
 	// render the same repo/image instead of compile-time defaults.
-	Repo       string `json:"repo,omitempty"`
-	BootyImage string `json:"bootyImage,omitempty"`
+	// BootyImageSource is BootyImageGiven or BootyImageDefault; a default
+	// image is derived again on every bootstrap and sync.
+	Repo             string `json:"repo,omitempty"`
+	BootyImage       string `json:"bootyImage,omitempty"`
+	BootyImageSource string `json:"bootyImageSource,omitempty"`
 }
 
 // BackupProvider selects the Velero object-storage backend.

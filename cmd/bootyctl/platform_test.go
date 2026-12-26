@@ -216,3 +216,21 @@ func TestTimeoutFlag(t *testing.T) {
 		t.Fatalf("expected client timeout, got %v", err)
 	}
 }
+
+func TestPrintPlatformStatusBootyImage(t *testing.T) {
+	var st platformStatusAPI
+	st.State.Bootstrap.Phase = "ready"
+	st.State.Bootstrap.BootyImage = "registry.example/booty:abc"
+	st.State.Bootstrap.BootyImageSource = "default"
+	var out strings.Builder
+	printPlatformStatus(&out, &st)
+	if want := "Booty image: registry.example/booty:abc (default)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("platform status lacks %q:\n%s", want, out.String())
+	}
+	help := newPlatformBootstrapCmd(&cliOptions{}).Flags().Lookup("booty-image").Usage
+	for _, want := range []string{"Renovate", "ZFS agent", "$BOOTY_IMAGE"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("--booty-image help lacks %q: %s", want, help)
+		}
+	}
+}

@@ -103,6 +103,9 @@ func printPlatformStatus(out io.Writer, st *platformStatusAPI) {
 	if b.LastError != "" {
 		_, _ = fmt.Fprintf(out, "Last error:  %s\n", b.LastError)
 	}
+	if b.BootyImage != "" {
+		_, _ = fmt.Fprintf(out, "Booty image: %s (%s)\n", b.BootyImage, nonEmpty(b.BootyImageSource, platform.BootyImageGiven))
+	}
 	if len(b.Steps) > 0 {
 		_, _ = fmt.Fprintf(out, "\n%-28s %-9s %s\n", "STEP", "STATUS", "MESSAGE")
 		for _, step := range b.Steps {
@@ -156,7 +159,7 @@ func newPlatformBootstrapCmd(opts *cliOptions) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "GitOps repository in Gitea as owner/name (default homelab/homelab)")
-	cmd.Flags().StringVar(&image, "booty-image", "", "Booty container image used by in-cluster jobs (pr-gate, deploy-watchdog)")
+	cmd.Flags().StringVar(&image, "booty-image", "", "Booty image for the in-cluster jobs (pr-gate, deploy-watchdog, the Renovate CronJob's soak gate) and the ZFS agent (default: the last one given, else $BOOTY_IMAGE on the server, else the server's release image, else :latest)")
 	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Wait and show progress until this bootstrap run finishes; exits non-zero if it failed")
 	return cmd
 }

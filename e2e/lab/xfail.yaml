@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase1/default-image-not-latest
-  defect: Z3
-  issue: https://github.com/jeefy/booty/issues/114
-  reason: with $BOOTY_IMAGE set, a bootstrap without --booty-image records no image and Booty renders ghcr.io/jeefy/booty:latest for the in-cluster jobs and the ZFS agent; the probe runs pkg/platform's RunBootstrap and RenderGitOpsRepo and needs both the recorded image and the render to use $BOOTY_IMAGE, so a fix only in bootyctl, the HTTP handler or RenderGitOpsRepo does not flip it
 - id: phase1/velero-fsb
   defect: B22
   issue: https://github.com/jeefy/booty/issues/174

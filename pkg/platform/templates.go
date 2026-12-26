@@ -99,7 +99,7 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 		opts.Repo = DefaultGiteaRepo
 	}
 	if opts.BootyImage == "" {
-		opts.BootyImage = DefaultBootyContainerImage
+		opts.BootyImage = DefaultBootyImage()
 	}
 	if opts.BootyURL == "" {
 		ep := nonEmptyOr(opts.State.ControlPlaneEndpoint, "127.0.0.1")

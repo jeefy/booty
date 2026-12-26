@@ -175,6 +175,8 @@ func init() {
 	if version != "" {
 		viper.Set(config.Version, version)
 	}
+	// A release build renders its own image by default (Z3).
+	platform.SetBuildVersion(version)
 	viper.SetDefault(config.Timestamp, time.Now().Format("2006-01-02 15:04:05.000000"))
 	if timestamp != "" {
 		viper.Set(config.Timestamp, timestamp)

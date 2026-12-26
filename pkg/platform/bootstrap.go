@@ -137,9 +137,8 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 	if cfg.Repo == "" {
 		cfg.Repo = nonEmptyOr(prev.Repo, DefaultGiteaRepo)
 	}
-	if cfg.BootyImage == "" {
-		cfg.BootyImage = prev.BootyImage
-	}
+	var imageSource string
+	cfg.BootyImage, imageSource = resolveBootyImage(cfg.BootyImage, prev)
 	if cfg.WaitTimeout <= 0 {
 		cfg.WaitTimeout = 3 * time.Minute
 	}
@@ -173,11 +172,12 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		startedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	bs := BootstrapState{
-		Phase:      "running",
-		StartedAt:  startedAt,
-		Steps:      make([]BootstrapStep, len(stepNames)),
-		Repo:       cfg.Repo,
-		BootyImage: cfg.BootyImage,
+		Phase:            "running",
+		StartedAt:        startedAt,
+		Steps:            make([]BootstrapStep, len(stepNames)),
+		Repo:             cfg.Repo,
+		BootyImage:       cfg.BootyImage,
+		BootyImageSource: imageSource,
 	}
 	for i, name := range stepNames {
 		bs.Steps[i] = BootstrapStep{Name: name, Status: "pending"}
@@ -500,9 +500,7 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 	if cfg.Repo == "" {
 		cfg.Repo = nonEmptyOr(st.Bootstrap.Repo, DefaultGiteaRepo)
 	}
-	if cfg.BootyImage == "" {
-		cfg.BootyImage = st.Bootstrap.BootyImage
-	}
+	cfg.BootyImage, _ = resolveBootyImage(cfg.BootyImage, st.Bootstrap)
 	files, err := RenderGitOpsRepo(TemplateOptions{
 		State:         st,
 		GiteaInternal: cfg.GiteaInternalURL,
@@ -646,10 +644,8 @@ func bootstrapPrechecks(cfg BootstrapConfig) error {
 	if err := ValidateRepo(cfg.Repo); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
-	if cfg.BootyImage != "" {
-		if err := ValidateImageRef(cfg.BootyImage); err != nil {
-			return fmt.Errorf("bootstrap: %w", err)
-		}
+	if err := ValidateImageRef(cfg.BootyImage); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
 	}
 	return nil
 }
