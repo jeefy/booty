@@ -1,10 +1,13 @@
 module github.com/jeefy/booty
 
-go 1.26.10
+go 1.27.5
 
-// The `go` directive above doubles as the minimum toolchain: earlier 1.26
-// patch releases carry 17 stdlib vulnerabilities (govulncheck, 2026-10-29).
-// actions/setup-go honours it for `go-version-file: go.mod`.
+// The `go` directive above doubles as the minimum toolchain and must match
+// the golang image in the Dockerfile's build-go stage, so CI tests the
+// toolchain that ships (actions/setup-go honours it for
+// `go-version-file: go.mod`). go1.26.10 is affected by net/http
+// vulnerabilities reachable from Booty (govulncheck, 2026-12-21:
+// GO-2026-6859, GO-2026-7049, GO-2026-7051, GO-2026-7052).
 
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
