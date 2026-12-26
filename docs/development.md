@@ -13,7 +13,7 @@ docker run --rm -it \
   --network=host \
   --cap-drop ALL --cap-add NET_BIND_SERVICE --cap-add NET_RAW \
   -v $PWD:/data/ \
-  ghcr.io/jeefy/booty:v1.1.0 \
+  ghcr.io/jeefy/booty:v1.1.1 \
   --profile=kubeadm-worker \
   --joinString="kubeadm join 192.168.1.10:6443 --token ${TOKEN} --discovery-token-ca-cert-hash sha256:${SHA_HASH}" \
   --serverIP=192.168.1.10 \

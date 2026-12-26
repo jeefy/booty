@@ -190,7 +190,7 @@ spec:
           # v1.1.0 is the first nonroot image; v1.0.0 is a root image with
           # no file caps, so it crash-loops under the runAsUser 65532
           # securityContext below.
-          image: ghcr.io/jeefy/booty:v1.1.0
+          image: ghcr.io/jeefy/booty:v1.1.1
           imagePullPolicy: Always
           args:
             - --dataDir=/data
@@ -214,7 +214,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
             - name: BOOTY_IMAGE
-              value: ghcr.io/jeefy/booty:v1.1.0
+              value: ghcr.io/jeefy/booty:v1.1.1
           ports:
             - name: tftp
               containerPort: 69
