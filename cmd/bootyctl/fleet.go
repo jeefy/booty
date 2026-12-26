@@ -31,8 +31,6 @@ func newFleetPromoteCmd(opts *cliOptions) *cobra.Command {
 		metallbPool string
 		domain      string
 		monitoring  string
-		enablePXE   bool
-		pxeChanged  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "promote",
@@ -80,10 +78,6 @@ func newFleetPromoteCmd(opts *cliOptions) *cobra.Command {
 				Domain:      domain,
 				Monitoring:  platform.MonitoringProfile(monitoring),
 			}
-			pxeChanged = cmd.Flags().Changed("enable-pxe")
-			if pxeChanged {
-				req.PXEEnabled = &enablePXE
-			}
 			res, err := c.promote(cmd.Context(), req)
 			if err != nil {
 				return err
@@ -103,7 +97,6 @@ func newFleetPromoteCmd(opts *cliOptions) *cobra.Command {
 	cmd.Flags().StringVar(&metallbPool, "metallb-pool", "", "Optional MetalLB L2 IP range (e.g. 192.168.50.200-192.168.50.220)")
 	cmd.Flags().StringVar(&domain, "domain", "", "Optional custom domain (switches exposure from simple to custom)")
 	cmd.Flags().StringVar(&monitoring, "monitoring", "", "Optional monitoring profile upgrade ('lite' or 'prometheus')")
-	cmd.Flags().BoolVar(&enablePXE, "enable-pxe", false, "Enable PXE/netboot provisioning alongside OS-agnostic Linux join")
 	return cmd
 }
 

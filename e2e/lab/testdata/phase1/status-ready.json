@@ -87,7 +87,6 @@
         "enabled": false
       }
     },
-    "pxeEnabled": false,
     "bootstrap": {
       "phase": "ready",
       "startedAt": "2026-12-21T10:00:00Z",

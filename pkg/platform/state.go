@@ -307,7 +307,6 @@ type State struct {
 	Monitoring           MonitoringProfile `json:"monitoring"`
 	GiteaDB              GiteaDB           `json:"giteaDB"`
 	Addons               AddonsConfig      `json:"addons"`
-	PXEEnabled           bool              `json:"pxeEnabled"`
 	Bootstrap            BootstrapState    `json:"bootstrap"`
 	PromotedAt           string            `json:"promotedAt,omitempty"`
 	// ClusterDistribution is the Kubernetes distribution Booty provisions
@@ -324,7 +323,6 @@ type PromoteRequest struct {
 	MetalLBPool string            `json:"metallbPool,omitempty"`
 	Domain      string            `json:"domain,omitempty"`
 	Monitoring  MonitoringProfile `json:"monitoring,omitempty"`
-	PXEEnabled  *bool             `json:"pxeEnabled,omitempty"`
 }
 
 // PromoteResult is returned by Promote after transitioning solo -> fleet.
@@ -908,9 +906,6 @@ func (m *Manager) Promote(req PromoteRequest) (PromoteResult, error) {
 	}
 	if req.Monitoring != "" {
 		next.Monitoring = req.Monitoring
-	}
-	if req.PXEEnabled != nil {
-		next.PXEEnabled = *req.PXEEnabled
 	}
 	if err := ValidateState(next); err != nil {
 		return PromoteResult{}, err
