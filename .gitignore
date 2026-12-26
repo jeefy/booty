@@ -8,3 +8,5 @@ jeefy/
 /booty
 .sisyphus/
 .playwright-mcp/
+/booty-*
+/bootyctl

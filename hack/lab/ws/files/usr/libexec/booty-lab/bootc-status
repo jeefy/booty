@@ -1,0 +1,20 @@
+#!/bin/bash
+# Writes booty_bootc_staged_failed for node_exporter's textfile collector
+# (docs/fleet.md, "Workstation telemetry"). The lab's definition: 1 while
+# greenboot's health check of the booted deployment has failed, else 0.
+set -euo pipefail
+dir=/var/lib/node_exporter/textfile_collector
+failed=0
+if systemctl is-failed --quiet greenboot-healthcheck.service; then
+  failed=1
+fi
+tmp=$(mktemp "$dir/.booty_bootc.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<METRICS
+# HELP booty_bootc_staged_failed 1 when the booted bootc deployment failed its greenboot health check.
+# TYPE booty_bootc_staged_failed gauge
+booty_bootc_staged_failed $failed
+METRICS
+chmod 0644 "$tmp"
+mv -f "$tmp" "$dir/booty_bootc.prom"
+trap - EXIT

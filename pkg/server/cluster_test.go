@@ -161,6 +161,9 @@ func TestClusterDirIsNeverServed(t *testing.T) {
 	if !deniedDataPath("cluster/pki/etcd/ca.key") || deniedDataPath("clusters/foo.yaml") {
 		t.Fatal("deniedDataPath must cover exactly the cluster/ tree")
 	}
+	if !deniedDataPath("auth/session.key") || !deniedDataPath("/auth/audit.jsonl") || deniedDataPath("authors.txt") {
+		t.Fatal("deniedDataPath must cover exactly the auth/ tree")
+	}
 }
 
 func TestConfigShowsClusterPathsUnredacted(t *testing.T) {

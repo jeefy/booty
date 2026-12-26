@@ -1,0 +1,17 @@
+{
+  "mac": "52:54:00:77:00:11",
+  "hostname": "node1",
+  "ip": "10.77.0.11",
+  "booted": "2026-12-21T10:19:40Z",
+  "os": "bluefin",
+  "installDisk": "/dev/vda",
+  "extensions": [
+    "zfs"
+  ],
+  "mode": "installed",
+  "netbootPlatform": "efi",
+  "netbootVersion": "26.12.4748",
+  "running": "",
+  "lastCheck": "",
+  "rebootPending": false
+}

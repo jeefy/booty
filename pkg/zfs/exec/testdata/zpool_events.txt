@@ -1,0 +1,127 @@
+TIME                           CLASS
+Dec  1 2026 18:17:15.658425892 sysevent.fs.zfs.pool_create
+        version = 0x0
+        class = "sysevent.fs.zfs.pool_create"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x6
+        time = 0x6b0f638b 0x273ec824 
+        eid = 0xf3
+
+Dec  1 2026 18:17:15.658425892 sysevent.fs.zfs.history_event
+        version = 0x0
+        class = "sysevent.fs.zfs.history_event"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x6
+        history_hostname = "fixture-host"
+        history_internal_str = "pool version 5000; software version zfs-2.4.3-0-g83020cf-dirty-dist; uts 192-168-2-158.flm.carrier.svc.cluster.local 7.0.12-201.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Thu Jun 11 01:30:16 UTC 2026 x86_64"
+        history_internal_name = "create"
+        history_txg = 0x4
+        history_time = 0x6b0f638b
+        time = 0x6b0f638b 0x273ec824 
+        eid = 0xf4
+
+Dec  1 2026 18:17:15.899420675 sysevent.fs.zfs.scrub_start
+        version = 0x0
+        class = "sysevent.fs.zfs.scrub_start"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x0
+        time = 0x6b0f638b 0x359c1203 
+        eid = 0x125
+
+Dec  1 2026 18:17:15.907420502 sysevent.fs.zfs.scrub_finish
+        version = 0x0
+        class = "sysevent.fs.zfs.scrub_finish"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x0
+        time = 0x6b0f638b 0x36162356 
+        eid = 0x128
+
+Dec  1 2026 18:17:15.994418618 resource.fs.zfs.statechange
+        version = 0x0
+        class = "resource.fs.zfs.statechange"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x0
+        vdev_guid = 0xc7f23254cbd46b16
+        vdev_state = "OFFLINE" (0x2)
+        vdev_path = "/tmp/opencode/zfx2/e1"
+        vdev_laststate = "ONLINE" (0x7)
+        time = 0x6b0f638b 0x3b459fba 
+        eid = 0x129
+
+Dec  1 2026 18:17:16.040417623 sysevent.fs.zfs.vdev_online
+        version = 0x0
+        class = "sysevent.fs.zfs.vdev_online"
+        pool = "bootyev"
+        pool_guid = 0x601c4e074eda86f4
+        pool_state = 0x0
+        pool_context = 0x0
+        vdev_guid = 0xc7f23254cbd46b16
+        vdev_state = "ONLINE" (0x7)
+        vdev_path = "/tmp/opencode/zfx2/e1"
+        time = 0x6b0f638c 0x268b957 
+        eid = 0x12c
+
+Dec  1 2026 18:17:23.437257500 ereport.fs.zfs.checksum
+        class = "ereport.fs.zfs.checksum"
+        ena = 0x8f671fbe8300801
+        detector = (embedded nvlist)
+                version = 0x0
+                scheme = "zfs"
+                pool = 0x860d2af5248960a3
+                vdev = 0xb19d08a079b1e1d3
+        (end detector)
+        pool = "bootyev"
+        pool_guid = 0x860d2af5248960a3
+        pool_state = 0x0
+        pool_context = 0x0
+        pool_failmode = "wait"
+        vdev_guid = 0xb19d08a079b1e1d3
+        vdev_type = "file"
+        vdev_path = "/tmp/opencode/zfx2/e0"
+        vdev_ashift = 0x9
+        vdev_complete_ts = 0x23108f671fc4da
+        vdev_delta_ts = 0x4d91
+        vdev_read_errors = 0x0
+        vdev_write_errors = 0x0
+        vdev_cksum_errors = 0x1
+        vdev_delays = 0x0
+        dio_verify_errors = 0x0
+        parent_guid = 0xe1720a83859dde3e
+        parent_type = "mirror"
+        vdev_spare_paths = 
+        vdev_spare_guids = 
+        zio_err = 0x34
+        zio_flags = 0x3080b0 [SCRUB SCAN_THREAD CANFAIL IO_RETRY DONT_QUEUE DONT_PROPAGATE]
+        zio_stage = 0x1000000 [CHECKSUM_VERIFY]
+        zio_pipeline = 0x5e00000 [VDEV_IO_START VDEV_IO_DONE VDEV_IO_ASSESS CHECKSUM_VERIFY DONE]
+        zio_delay = 0x36c0
+        zio_timestamp = 0x23108f671f5397
+        zio_delta = 0x3924
+        zio_type = 0x1 [READ]
+        zio_priority = 0x4 [SCRUB]
+        zio_offset = 0x400000
+        zio_size = 0x200
+        zio_objset = 0x36
+        zio_object = 0x23
+        zio_level = 0x0
+        zio_blkid = 0x0
+        cksum_algorithm = "fletcher4"
+        bad_ranges = 0x190 0x198 
+        bad_ranges_min_gap = 0x8
+        bad_range_sets = 0x1 
+        bad_range_clears = 0x0 
+        bad_set_bits = 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x40 
+        bad_cleared_bits = 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 
+        time = 0x6b0f6393 0x1a10051c 
+        eid = 0x16f
+

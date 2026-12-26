@@ -1,0 +1,11 @@
+{
+  "silences": [
+    {
+      "id": "4f1c2b7e-6a0d-4c55-9a51-2d6b0c1e9f00",
+      "alertName": "Watchdog",
+      "comment": "booty-lab phase1 alertmanager-proxy",
+      "createdAt": "2026-12-21T10:30:00Z",
+      "endsAt": "2026-12-21T10:40:00Z"
+    }
+  ]
+}

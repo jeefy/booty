@@ -159,3 +159,12 @@ func TestK0sNodeFilesExternal(t *testing.T) {
 		t.Fatalf("unreadable token file: %v", err)
 	}
 }
+
+func TestNodeLabels(t *testing.T) {
+	if got := NodeLabels(&hardware.Host{Extensions: []string{"k0s", "zfs"}}); len(got) != 1 || got[0] != "booty.dev/zfs=true" {
+		t.Errorf("got %v", got)
+	}
+	if got := NodeLabels(&hardware.Host{}); got != nil {
+		t.Errorf("got %v", got)
+	}
+}

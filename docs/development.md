@@ -63,3 +63,13 @@ CI lints the web UI with `npm run lint:check` (no `--fix`, zero warnings) and
 `npm run format:check` (Prettier over `web/src/`; fix with `npm run format`).
 The commit that first applied Prettier is listed in `.git-blame-ignore-revs`
 (`git config blame.ignoreRevsFile .git-blame-ignore-revs`).
+
+### Homelab lab
+
+[lab.md](lab.md) describes the VM lab (`hack/lab/lab`, `e2e/lab`) that runs
+[verification-checklist.md](verification-checklist.md) end to end. It covers
+how to run the lab, its safety rails, the report, the expected failures, and
+the table that maps each checklist bullet to report ids. CI only unit-tests
+the harness. `go test ./e2e/lab/labtest/ -run TestLabDoc` keeps that table in
+step with the checklist and `e2e/lab/xfail.yaml`. Run it after editing either
+one, because docs-only commits skip CI.

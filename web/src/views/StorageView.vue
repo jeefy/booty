@@ -250,6 +250,7 @@ onMounted(() => {
           </label>
         </div>
         <button
+          data-requires="viewer"
           type="button"
           class="btn btn-sm btn-outline-secondary"
           :disabled="loading"
@@ -468,6 +469,7 @@ onMounted(() => {
             {{ hiddenCount(os) }} older release{{ hiddenCount(os) === 1 ? '' : 's' }} known to the
             autopilot, files pruned —
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-link btn-sm p-0 align-baseline"
               @click="showPruned = true"

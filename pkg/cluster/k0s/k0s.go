@@ -19,11 +19,15 @@
 package k0s
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jeefy/booty/pkg/cluster/pki"
 	"github.com/jeefy/booty/pkg/cluster/token"
@@ -70,6 +74,8 @@ const (
 	// k0scontroller.service; K0S_CONTROLLER_ARGS replaces its single-node
 	// default.
 	BluefinSysconfig = "/etc/sysconfig/k0s"
+	// BluefinWorkerDropIn adds node labels to the sysext's worker unit.
+	BluefinWorkerDropIn = "/etc/systemd/system/k0sworker.service.d/10-booty-labels.conf"
 )
 
 // Unit names. ControllerUnit and WorkerUnit are also the names of the
@@ -107,10 +113,27 @@ func ValidateVersion(v string) error {
 	return nil
 }
 
+// NormalizeArch maps common architecture aliases to k0s release asset suffixes.
+func NormalizeArch(arch string) string {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "", "amd64", "x86_64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(arch))
+	}
+}
+
 // DownloadURL is the amd64 binary of version on GitHub; the tag's '+' is
 // percent-encoded as the releases API does.
 func DownloadURL(version string) string {
-	return releaseBase(version) + "/k0s-" + escape(version) + "-amd64"
+	return DownloadURLForArch(version, "amd64")
+}
+
+// DownloadURLForArch returns the k0s release binary URL for version and arch.
+func DownloadURLForArch(version, arch string) string {
+	return releaseBase(version) + "/k0s-" + escape(version) + "-" + NormalizeArch(arch)
 }
 
 // ChecksumsURL is the release's sha256sums.txt, used when version is not
@@ -119,10 +142,16 @@ func ChecksumsURL(version string) string {
 	return releaseBase(version) + "/sha256sums.txt"
 }
 
-// PinnedSHA256 is the checksum baked into Booty for version, empty for any
-// other version (the install script then verifies against sha256sums.txt).
+// PinnedSHA256 is the checksum baked into Booty for version on amd64, empty
+// for any other version (the install script then verifies against sha256sums.txt).
 func PinnedSHA256(version string) string {
-	if version == DefaultVersion {
+	return PinnedSHA256ForArch(version, "amd64")
+}
+
+// PinnedSHA256ForArch returns the baked-in checksum for (version, arch), or
+// empty when not pinned.
+func PinnedSHA256ForArch(version, arch string) string {
+	if version == DefaultVersion && NormalizeArch(arch) == "amd64" {
 		return DefaultSHA256
 	}
 	return ""
@@ -191,6 +220,9 @@ type Options struct {
 	PKI         map[string][]byte
 	Secrets     []byte
 	WorkerToken string
+	// Labels are node labels (k=v) the kubelet registers with, passed
+	// as k0s --labels.
+	Labels []string
 }
 
 // PKIFiles are the six files k0s reads from /var/lib/k0s/pki, keyed by
@@ -227,6 +259,11 @@ func Render(o Options) (*Node, error) {
 	if strings.ContainsAny(o.Server+o.Endpoint, " \t\r\n\"'`$\\") {
 		return nil, errors.New("k0s: server and endpoint must not contain whitespace or quotes")
 	}
+	for _, l := range o.Labels {
+		if !labelRe.MatchString(l) {
+			return nil, fmt.Errorf("k0s: invalid node label %q", l)
+		}
+	}
 	n := &Node{Role: o.Role, OS: o.OS}
 	if o.Role == Worker {
 		err = n.worker(o, p)
@@ -249,7 +286,12 @@ func (n *Node) worker(o Options, p platform) error {
 		return fmt.Errorf("k0s worker: token is a %s token", join.Role)
 	}
 	n.Files = append(n.Files, File{Path: TokenPath, Mode: 0o600, Contents: o.WorkerToken + "\n"})
-	n.service(p, WorkerUnit, "k0s worker", WorkerArgs)
+	n.service(p, WorkerUnit, "k0s worker", WorkerArgs+labelFlag(o.Labels))
+	if !p.pxe && len(o.Labels) > 0 {
+		// The sysext's worker unit takes no extra flags; a drop-in
+		// replaces its ExecStart with the same command plus --labels.
+		n.Files = append(n.Files, File{Path: BluefinWorkerDropIn, Mode: 0o644, Contents: "[Service]\nExecStart=\nExecStart=" + p.binary + " " + WorkerArgs + labelFlag(o.Labels) + "\n"})
+	}
 	return nil
 }
 
@@ -276,7 +318,7 @@ func (n *Node) controller(o Options, p platform) error {
 		File{Path: TokensManifest, Mode: 0o600, Contents: string(o.Secrets)},
 		File{Path: ClusterReadyScript, Mode: 0o755, Contents: clusterReadyScript(p.binary, o.Server)},
 	)
-	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs)
+	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs+labelFlag(o.Labels))
 	n.Units = append(n.Units, Unit{Name: UnitClusterReady, Contents: clusterReadyUnit, WantedBy: "multi-user.target"})
 	if Custom(o.CNI) {
 		install, err := cni.Render(o.CNI, o.CNIRelease, o.PodCIDR, cni.Target{
@@ -301,7 +343,7 @@ func (n *Node) controller(o Options, p platform) error {
 func (n *Node) service(p platform, name, description, args string) {
 	if !p.pxe {
 		if name == ControllerUnit {
-			n.Files = append(n.Files, File{Path: BluefinSysconfig, Mode: 0o644, Contents: "K0S_CONTROLLER_ARGS=" + ControllerFlags + "\n"})
+			n.Files = append(n.Files, File{Path: BluefinSysconfig, Mode: 0o644, Contents: "K0S_CONTROLLER_ARGS=" + strings.TrimPrefix(args, "controller ") + "\n"})
 		}
 		return
 	}
@@ -418,4 +460,59 @@ func ConfigYAML(endpoint, podCIDR, serviceCIDR, cniName string) ([]byte, error) 
 		return nil, fmt.Errorf("k0s config: %w", err)
 	}
 	return out, nil
+}
+
+// ParseChecksum finds the checksum for the release asset of (version, arch)
+// in a sha256sums.txt body ("<hex>  <file>" lines).
+func ParseChecksum(sums []byte, version, arch string) string {
+	want := "k0s-" + version + "-" + NormalizeArch(arch)
+	for _, line := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == want && len(f[0]) == 64 {
+			return strings.ToLower(f[0])
+		}
+	}
+	return ""
+}
+
+// ResolveSHA256 returns the pinned checksum for (version, arch) or, when not
+// pinned, the one published in the release's sha256sums.txt over HTTPS.
+func ResolveSHA256(ctx context.Context, client *http.Client, version, arch string) (string, error) {
+	if sum := PinnedSHA256ForArch(version, arch); sum != "" {
+		return sum, nil
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ChecksumsURL(version), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetching k0s checksums: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetching k0s checksums: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	sum := ParseChecksum(body, version, arch)
+	if sum == "" {
+		return "", fmt.Errorf("no checksum for k0s %s %s in %s", version, NormalizeArch(arch), ChecksumsURL(version))
+	}
+	return sum, nil
+}
+
+var labelRe = regexp.MustCompile(`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?=([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`)
+
+// labelFlag is the k0s --labels flag for labels ("" without any).
+func labelFlag(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	return " --labels=" + strings.Join(labels, ",")
 }

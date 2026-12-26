@@ -1,0 +1,33 @@
+# The fleet phase 6 creates before any device enrolls (F1) and phases 7 and 8
+# reuse. fleetlab.LoadFleet decodes it strictly into pkg/fleet.Fleet and runs
+# fleet.ValidateFleet; fleetlab.CheckLabFleet checks the shape phase 6 needs.
+#
+# - The selector is what `enrollments approve --fleet bluefin` adds to a
+#   device (pkg/server/fleet_api.go fleetDecide).
+# - The canary batch takes the device approved with --ring canary (ws1).
+#   flightctl's final implicit batch takes the rest (ws2).
+# - successThreshold is set on the fleet, not on the batch (F2): `fleets
+#   resume` can only lower the fleet-level value (pkg/fleet/rollout.go).
+# - Phase 6 swaps the image (v2, v3-bad) and the threshold with
+#   fleetlab.Manifest. This file always holds v1 and 100%.
+apiVersion: flightctl.io/v1beta1
+kind: Fleet
+metadata:
+  name: bluefin
+spec:
+  selector:
+    matchLabels:
+      fleet: bluefin
+  rolloutPolicy:
+    successThreshold: "100%"
+    defaultUpdateTimeout: 30m
+    deviceSelection:
+      strategy: BatchSequence
+      sequence:
+        - selector:
+            matchLabels:
+              ring: canary
+  template:
+    spec:
+      os:
+        image: 10.77.0.1:5000/booty-lab-ws:v1

@@ -1,0 +1,217 @@
+package platform
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDefaultAddonsRenderedOutOfTheBox(t *testing.T) {
+	st := DefaultState(ModeSolo, "192.168.50.10")
+	files, err := RenderGitOpsRepo(TemplateOptions{
+		State:    st,
+		BootyURL: "http://192.168.50.10:8080",
+	})
+	if err != nil {
+		t.Fatalf("RenderGitOpsRepo: %v", err)
+	}
+
+	// Default-on addons: Kured, Descheduler, Spegel, CoreDNS, AdGuard Home.
+	for _, want := range []string{
+		"argocd-apps/kured.yaml",
+		"kured/kured.yaml",
+		"kured/uncordon-safety-net.yaml",
+		"argocd-apps/descheduler.yaml",
+		"descheduler/values.yaml",
+		"argocd-apps/spegel.yaml",
+		"spegel/values.yaml",
+		"argocd-apps/coredns.yaml",
+		"coredns/coredns-corefile.yaml",
+		"argocd-apps/adguard.yaml",
+		"adguard/adguard.yaml",
+		"envoy-gateway/routes/adguard.yaml",
+	} {
+		if _, ok := files[want]; !ok {
+			t.Errorf("expected out-of-the-box addon file %q", want)
+		}
+	}
+
+	// Velero backups stay off until user supplies a target bucket.
+	if _, ok := files["argocd-apps/velero.yaml"]; ok {
+		t.Fatalf("did not expect velero enabled before bucket is configured")
+	}
+
+	// Verify CoreDNS split-horizon answers base domain locally and forwards to AdGuard ClusterIP + upstreams.
+	corefile := string(files["coredns/coredns-corefile.yaml"])
+	if !strings.Contains(corefile, "template IN A 192.168.50.10.nip.io") ||
+		!strings.Contains(corefile, "forward . 10.96.53.53 1.1.1.1 9.9.9.9") {
+		t.Errorf("unexpected CoreDNS Corefile:\n%s", corefile)
+	}
+	adguardManifest := string(files["adguard/adguard.yaml"])
+	if !strings.Contains(adguardManifest, "clusterIP: 10.96.53.53") {
+		t.Errorf("expected static AdGuard ClusterIP 10.96.53.53 in adguard/adguard.yaml:\n%s", adguardManifest)
+	}
+
+	// Verify Kured omits Prometheus busy-gate flags when monitoring=lite and has no control-plane tolerations.
+	kured := string(files["kured/kured.yaml"])
+	if strings.Contains(kured, "--prometheus-url=") {
+		t.Errorf("kured should not include prometheus flags when monitoring=lite")
+	}
+	if strings.Contains(kured, "control-plane") {
+		t.Errorf("kured should not tolerate control-plane nodes by default")
+	}
+
+	// Verify Descheduler protects PVCs and excludes velero.
+	desched := string(files["descheduler/values.yaml"])
+	if !strings.Contains(desched, "PodsWithPVC") || !strings.Contains(desched, "- velero") {
+		t.Errorf("unexpected descheduler values:\n%s", desched)
+	}
+
+	// Verify Spegel mirrors core registries with tight memory limits.
+	spegel := string(files["spegel/values.yaml"])
+	if !strings.Contains(spegel, "https://ghcr.io") || !strings.Contains(spegel, "memory: 128Mi") {
+		t.Errorf("unexpected spegel values:\n%s", spegel)
+	}
+
+	// Verify Renovate protects velero, adguard, and coredns from auto-revert.
+	renovate := string(files["renovate.json"])
+	for _, pat := range []string{"argocd-apps/velero.yaml", "argocd-apps/adguard.yaml", "argocd-apps/coredns.yaml"} {
+		if !strings.Contains(renovate, pat) {
+			t.Errorf("expected %q in renovate.json no-auto-revert rules", pat)
+		}
+	}
+}
+
+func TestVeleroAndFleetHAAddonsRendering(t *testing.T) {
+	st := DefaultState(ModeFleet, "192.168.50.10")
+	st.Monitoring = MonitoringPrometheus
+	st.Networking.Exposure = ExposureCustom
+	st.Networking.Domain = "homelab.example"
+	st.Networking.MetalLBPool = "192.168.50.200-192.168.50.250"
+	st.Addons.Backups.Enabled = true
+	st.Addons.Backups.Provider = BackupProviderS3
+	st.Addons.Backups.Bucket = "homelab-backups"
+	st.Addons.Backups.Endpoint = "https://minio.homelab.example:9000"
+	st.Addons.Backups.Region = "us-east-1"
+	st.Addons.DNS.AdGuardIP = "192.168.50.240"
+	st.Addons.DNS.AdGuardSecondaryIP = "192.168.50.241"
+	st.Addons.DNS.Rewrites = []DNSRewrite{{Domain: "nas.homelab.example", Answer: "192.168.50.5"}}
+
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatalf("RenderGitOpsRepo: %v", err)
+	}
+
+	// Velero S3 + MinIO endpoint + existingSecret (never raw credentials) + schedules.
+	veleroVals := string(files["velero/values.yaml"])
+	for _, want := range []string{
+		"velero-plugin-for-aws",
+		"existingSecret: cloud-credentials",
+		`bucket: "homelab-backups"`,
+		`s3Url: "https://minio.homelab.example:9000"`,
+		`s3ForcePathStyle: "true"`,
+		"enabled: true", // serviceMonitor enabled with Prometheus
+	} {
+		if !strings.Contains(veleroVals, want) {
+			t.Errorf("velero values missing %q:\n%s", want, veleroVals)
+		}
+	}
+	scheds := string(files["velero/schedules/schedules.yaml"])
+	if !strings.Contains(scheds, "name: daily-critical") || !strings.Contains(scheds, "name: weekly") {
+		t.Errorf("unexpected velero schedules:\n%s", scheds)
+	}
+
+	// Kured adds Prometheus busy-gate flags when Monitoring == prometheus.
+	kured := string(files["kured/kured.yaml"])
+	if !strings.Contains(kured, "--prometheus-url="+DefaultPrometheusServiceURL) || !strings.Contains(kured, "--alert-firing-only") {
+		t.Errorf("expected Prometheus flags in kured:\n%s", kured)
+	}
+
+	// Fleet mode defaults AdGuardReplicas=2 -> HA secondary + adguardhome-sync + static MetalLB IPs + custom rewrites.
+	adguard := string(files["adguard/adguard.yaml"])
+	for _, want := range []string{
+		"name: adguard-home-secondary",
+		"name: adguardhome-sync",
+		"loadBalancerIP: 192.168.50.240",
+		"loadBalancerIP: 192.168.50.241",
+		"nas.homelab.example",
+		"answer: 192.168.50.200", // first IP from MetalLBPool
+	} {
+		if !strings.Contains(adguard, want) {
+			t.Errorf("adguard manifest missing %q", want)
+		}
+	}
+
+	// CoreDNS uses custom domain, MetalLB ingress IP, and static AdGuard IPs.
+	corefile := string(files["coredns/coredns-corefile.yaml"])
+	if !strings.Contains(corefile, `answer "{{ .Name }} 60 IN A 192.168.50.200"`) ||
+		!strings.Contains(corefile, "forward . 192.168.50.240 192.168.50.241 1.1.1.1 9.9.9.9") {
+		t.Errorf("unexpected fleet CoreDNS Corefile:\n%s", corefile)
+	}
+}
+
+func TestVeleroGCPAndAzureProviders(t *testing.T) {
+	for _, tc := range []struct {
+		provider BackupProvider
+		plugin   string
+	}{
+		{BackupProviderGCP, "velero-plugin-for-gcp"},
+		{BackupProviderAzure, "velero-plugin-for-microsoft-azure"},
+	} {
+		st := DefaultState(ModeSolo, "192.168.50.10")
+		st.Addons.Backups.Enabled = true
+		st.Addons.Backups.Provider = tc.provider
+		st.Addons.Backups.Bucket = "bucket-" + string(tc.provider)
+		vals := renderVeleroValues(st, st.Addons.Backups)
+		if !strings.Contains(vals, tc.plugin) {
+			t.Errorf("provider %s: expected plugin %q in:\n%s", tc.provider, tc.plugin, vals)
+		}
+	}
+}
+
+func TestAddonsValidationAndDeletePaths(t *testing.T) {
+	mgr, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Enabling backups without bucket must fail validation.
+	if _, err := mgr.UpdateConfig(func(s *State) error {
+		s.Addons.Backups.Enabled = true
+		s.Addons.Backups.Bucket = ""
+		return nil
+	}); err == nil {
+		t.Fatalf("expected error when enabling backups without a bucket")
+	}
+
+	// Invalid Descheduler thresholds must fail validation.
+	if _, err := mgr.UpdateConfig(func(s *State) error {
+		s.Addons.Descheduler.LowNodePodThreshold = 70
+		s.Addons.Descheduler.TargetPodThreshold = 60
+		return nil
+	}); err == nil {
+		t.Fatalf("expected error when lowNodePodThreshold >= targetPodThreshold")
+	}
+
+	// Disabling addons returns their exact GitOps paths for pruning.
+	st, err := mgr.UpdateConfig(func(s *State) error {
+		s.Addons.Kured.Enabled = false
+		s.Addons.Spegel.Enabled = false
+		s.Addons.DNS.AdGuardEnabled = false
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateConfig disable addons: %v", err)
+	}
+	deletes := strings.Join(DisabledAddonDeletePaths(st), ",")
+	for _, want := range []string{
+		"argocd-apps/kured.yaml",
+		"kured/kured.yaml",
+		"argocd-apps/spegel.yaml",
+		"argocd-apps/adguard.yaml",
+		"envoy-gateway/routes/adguard.yaml",
+		"argocd-apps/velero.yaml",
+	} {
+		if !strings.Contains(deletes, want) {
+			t.Errorf("expected %q in DisabledAddonDeletePaths: %s", want, deletes)
+		}
+	}
+}

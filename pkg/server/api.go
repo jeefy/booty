@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jeefy/booty/pkg/auth"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -41,8 +42,8 @@ func validateHost(h *hardware.Host) error {
 			return err
 		}
 	}
-	if h.OS != "" && !hardware.IsValidOS(h.OS) {
-		return fmt.Errorf("invalid os %q: must be one of %s", h.OS, hardware.ValidOSList())
+	if h.OS != "" && h.OS != hardware.OSLinux && !hardware.IsValidOS(h.OS) {
+		return fmt.Errorf("invalid os %q: must be one of %s, %s", h.OS, hardware.ValidOSList(), hardware.OSLinux)
 	}
 	if err := versions.ValidateHostOS(h); err != nil {
 		return err
@@ -85,13 +86,34 @@ func handleRegistrationRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Without credentials (a machine registering itself) only a new MAC
+	// may be created; changing an existing host needs operator.
+	operator := false
+	if id := auth.FromContext(r.Context()); id != nil {
+		operator = id.Role >= auth.RoleOperator
+	}
+	auth.SetAuditTarget(r, "mac="+h.MAC)
+	var saved *hardware.Host
+	var err error
 	if existing, ok := hardware.Get(h.MAC); ok {
+		if !operator {
+			writeError(w, http.StatusForbidden, "host already registered; updating it requires the operator role")
+			return
+		}
 		h.Autopilot, h.Power = existing.Autopilot, existing.Power
+		saved, err = hardware.Put(h)
 	} else {
 		h.Autopilot, h.Power = nil, nil
+		if operator {
+			saved, err = hardware.Put(h)
+		} else {
+			saved, err = hardware.Create(h)
+		}
 	}
-
-	saved, err := hardware.Put(h)
+	if errors.Is(err, hardware.ErrExists) {
+		writeError(w, http.StatusForbidden, "host already registered; updating it requires the operator role")
+		return
+	}
 	if err != nil {
 		slog.Error("Registering host failed", "mac", h.MAC, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to save host")

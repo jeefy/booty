@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { useAuth } from './composables/useAuth'
+
+const { me, role, roleClass, authEnabled } = useAuth()
 
 const navOpen = ref(false)
 const route = useRoute()
@@ -21,6 +24,7 @@ watch(
         Booty
       </RouterLink>
       <button
+        data-requires="viewer"
         class="navbar-toggler"
         type="button"
         aria-controls="navbarMain"
@@ -39,7 +43,19 @@ watch(
             <RouterLink class="nav-link" to="/hosts">Hosts</RouterLink>
           </li>
           <li class="nav-item">
+            <RouterLink class="nav-link" to="/apps">Apps</RouterLink>
+          </li>
+          <li class="nav-item">
+            <RouterLink class="nav-link" to="/alerts">Alerts</RouterLink>
+          </li>
+          <li class="nav-item">
             <RouterLink class="nav-link" to="/storage">Storage</RouterLink>
+          </li>
+          <li class="nav-item">
+            <RouterLink class="nav-link" to="/zfs">ZFS</RouterLink>
+          </li>
+          <li class="nav-item">
+            <RouterLink class="nav-link" to="/fleet">Fleet</RouterLink>
           </li>
           <li class="nav-item">
             <RouterLink class="nav-link" to="/autopilot">Autopilot</RouterLink>
@@ -51,6 +67,11 @@ watch(
             <RouterLink class="nav-link" to="/about">About</RouterLink>
           </li>
         </ul>
+        <span v-if="authEnabled && me?.identity" class="navbar-text small me-3 user-menu">
+          <span class="text-light">{{ me.identity.email || me.identity.username }}</span>
+          <span class="badge text-bg-secondary ms-1">{{ role }}</span>
+          <a class="ms-2 text-secondary" href="/auth/logout">Log out</a>
+        </span>
         <a
           class="nav-link small text-secondary"
           href="https://github.com/jeefy/booty/"
@@ -63,10 +84,27 @@ watch(
     </div>
   </nav>
 
-  <main id="main-content" class="container" tabindex="-1">
+  <main id="main-content" class="container" :class="roleClass" tabindex="-1">
     <RouterView />
   </main>
 </template>
+
+<style>
+/* Every action carries data-requires="viewer|operator|admin" (checked by
+   roles.spec.ts). Actions above the user's role are hidden; switches and
+   other inputs are shown read-only. The server enforces the role regardless. */
+.booty-role-viewer [data-requires='operator']:not(input, select, textarea),
+.booty-role-viewer [data-requires='admin']:not(input, select, textarea),
+.booty-role-operator [data-requires='admin']:not(input, select, textarea) {
+  display: none !important;
+}
+.booty-role-viewer :is(input, select, textarea)[data-requires='operator'],
+.booty-role-viewer :is(input, select, textarea)[data-requires='admin'],
+.booty-role-operator :is(input, select, textarea)[data-requires='admin'] {
+  pointer-events: none;
+  opacity: 0.5;
+}
+</style>
 
 <style scoped>
 .app-navbar {

@@ -84,12 +84,14 @@ type BluefinWorkerOptions struct {
 	ContainerdDisk string
 	StateDisk      string
 	InstallDisk    string
+	// NodeLabels are passed to the kubelet as --node-labels (k=v).
+	NodeLabels []string
 }
 
 // BluefinKubeadmWorker renders the Bluefin kubeadm worker.
 func BluefinKubeadmWorker(o BluefinWorkerOptions) BluefinWorker {
 	w := BluefinWorker{Files: []BluefinFile{
-		{Path: KubeletDefaults, Mode: 0o644, Contents: "KUBELET_EXTRA_ARGS=" + KubeletExtraArgs + "\n"},
+		{Path: KubeletDefaults, Mode: 0o644, Contents: "KUBELET_EXTRA_ARGS=" + kubeletArgs(o.NodeLabels) + "\n"},
 		{Path: BluefinJoinScript, Mode: 0o755, Contents: bluefinJoinScript},
 	}}
 	containerd := BluefinUnit{Name: "containerd.service", Enabled: true}
@@ -337,4 +339,11 @@ func SystemdEscapePath(p string) string {
 		}
 	}
 	return b.String()
+}
+
+func kubeletArgs(labels []string) string {
+	if len(labels) == 0 {
+		return KubeletExtraArgs
+	}
+	return KubeletExtraArgs + " --node-labels=" + strings.Join(labels, ",")
 }

@@ -1,0 +1,101 @@
+# Authentication and roles
+
+Booty can require an OIDC login for its API and web UI. Without it
+(`--auth=none`, the default when `--oidcIssuer` is unset) anyone who reaches
+the port is admin, and Booty logs `!!! API AUTHENTICATION IS DISABLED` at startup.
+
+## Enabling OIDC
+
+```sh
+booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
+  --oidcClientSecretFile=/run/secrets/oidc --oidcCLIClientID=bootyctl \
+  --authPublicURL=https://booty.home.lan \
+  --authAdmins=homelab-admins --authOperators=homelab-ops --authViewers='*'
+```
+
+* Web UI: authorization code + PKCE; redirect URI `<authPublicURL>/auth/callback`.
+  The session lives in the signed `booty_session` cookie (`--authSessionTTL`, 12h).
+  Mutations must carry `X-CSRF-Token` matching the `booty_csrf` cookie (also in `/auth/me`).
+* CLI: `bootyctl login` runs the device flow against the public client
+  `--oidcCLIClientID`, caches the ID and refresh tokens 0600 in
+  `<user config dir>/booty/tokens.json` (override with `BOOTY_TOKEN_CACHE`)
+  and refreshes them before they expire. `bootyctl whoami` and `bootyctl logout`.
+  For CI, `BOOTY_TOKEN=<id token>` sends a bearer token directly.
+* Bearer ID tokens are accepted when issued to either client ID.
+
+## Roles
+
+| Role | Can |
+|---|---|
+| viewer | every GET, `/config/template/validate`, ZFS reads and previews |
+| operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
+| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings` |
+
+Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
+`--authOperators`, `--authViewers` take groups, `user:<name>` or `*`; the
+highest match wins. Users matching nothing get `--authDefaultRole` (default
+`none`: rejected with 403). The web UI hides actions the role cannot perform;
+the server enforces it regardless.
+
+Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
+
+## Audit log
+
+Every mutating request and every denial is appended as JSON to
+`<dataDir>/auth/audit.jsonl` (rotated to `.1` at 8 MB): time, user, role,
+method, path, target, status. Admins read it at `GET /auth/audit`.
+WebSocket upgrades get the CSRF (`booty.csrf.<token>` subprotocol for
+cookie sessions) and same-origin checks of a mutation. Remote console
+sessions add `console.start`/`console.stop` entries with `event`,
+`session`, `reason`, `bytesIn`, `bytesOut`, `durationSeconds` and `end`.
+ZFS requests record the user as `storage.bluefin.io/requested-by`.
+
+## Machine endpoints
+
+Booting hosts, node scripts, in-cluster jobs and `bootyctl join` carry no
+user credentials, so these stay open (kept in sync with `machinePaths` /
+`machinePrefixes` in `pkg/server/authz.go`):
+
+| Path | Caller |
+|---|---|
+| `/`, `/healthz` | redirect to the UI; probes |
+| `/ignition.json`, `/ignition/user.json`, `/ignition/builtin.json` | booting hosts |
+| `/booty.ipxe`, `/data/`, boot and Bluefin prefixes | iPXE and boot artifacts |
+| `/update-check`, `/version.txt`, `/version.json` | node update timer, scripts |
+| `/booted`, `/health`, `/cluster/ready` | install, health and control-plane callbacks |
+| `/fleet/enroll`, `/fleet/k0s`, `/fleet/join.sh` | `bootyctl join` (enrollment token checked) |
+| `/fleet/bundle/<id>` | Flight Control enrollment bundle: single use, random 128-bit id, 15 min |
+| `/alerts/notify`, `/alerts/webhook/`, `/monitor/apps` | in-cluster jobs, Alertmanager, deploy-watchdog |
+| `/ui/` | static UI assets (its API calls are protected) |
+| `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`, `/auth/config` | the login flow |
+
+`/register` is special: without credentials it may only add a **new** MAC
+(auto-registration); changing an existing host needs operator.
+
+These endpoints are still unauthenticated, so the boot-VLAN trust model in
+[trust-model.md](trust-model.md) still applies to them.
+
+## Bundled Dex
+
+`bootyctl platform dex` deploys Dex (upstream Helm chart, pinned and bumped by
+Renovate like the other addons) at `https://dex.<domain>` with the `booty`
+(confidential) and `bootyctl` (public, device flow) clients:
+
+```sh
+export BOOTY_OIDC_CLIENT_SECRET=$(openssl rand -hex 24)   # also give Booty this via --oidcClientSecretFile
+bootyctl platform dex --enable --booty-url https://booty.home.lan \
+  --admin-email me@home.lan --admin-password-hash "$(htpasswd -nbBC 10 '' 'pw' | cut -d: -f2)"
+```
+
+Then start Booty with `--oidcIssuer=https://dex.<domain> --authAdmins=user:me@home.lan`.
+Static Dex users have no groups. An upstream connector (GitHub, Google, LDAP,
+...) is set with `POST /platform/config` `addons.dex.connector`; its client
+secret comes from `BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret
+`dex/dex-connector`.
+
+## Migrating
+
+1. Deploy an IdP (or the Dex addon) and create the two clients.
+2. Restart Booty with the OIDC flags; machine endpoints keep working.
+3. Run `bootyctl login` on each workstation; scripts use `BOOTY_TOKEN`.
+4. `X-Booty-User` is no longer read; the actor is the logged-in user.

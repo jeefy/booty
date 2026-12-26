@@ -1,0 +1,32 @@
+{
+  "enabled": true,
+  "report": {
+    "image": "ttl.sh/booty-lab-0123456789abcdef-unsigned:2h",
+    "state": "done",
+    "startedAt": "2026-12-21T19:02:00Z",
+    "checkedAt": "2026-12-21T19:03:05Z",
+    "policy": {
+      "severityThreshold": "CRITICAL",
+      "publicKeys": [
+        "sha256:ca0ffbadd80eead8"
+      ]
+    },
+    "vulnerabilities": {
+      "counts": {},
+      "total": 0,
+      "digest": "ttl.sh/booty-lab-0123456789abcdef-unsigned@sha256:e48de42cbcc94319d8c57a2e4f13ceafafc3204218495944669ef1d1d08af361"
+    },
+    "signature": {
+      "checked": true,
+      "verified": false,
+      "detail": "key[0]: Error: no signatures found\nerror during command execution: no signatures found"
+    },
+    "decision": {
+      "blocked": true,
+      "reasons": [
+        "no valid signature from the configured signers: key[0]: Error: no signatures found\nerror during command execution: no signatures found"
+      ]
+    },
+    "pinnedImage": "ttl.sh/booty-lab-0123456789abcdef-unsigned@sha256:e48de42cbcc94319d8c57a2e4f13ceafafc3204218495944669ef1d1d08af361"
+  }
+}

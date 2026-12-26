@@ -1,0 +1,47 @@
+groups:
+  - name: booty.fleet-telemetry
+    rules:
+      - record: booty:workstation_last_report_timestamp
+        expr: max by (device_id) (timestamp(system_uptime_seconds))
+      - alert: WorkstationStale
+        expr: time() - max_over_time(booty:workstation_last_report_timestamp[144h]) > 72 * 3600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Workstation {{ $labels.device_id }} has not reported telemetry for over 72 hours
+      - alert: WorkstationDiskFull
+        expr: max by (device_id, mountpoint) (system_filesystem_utilization_ratio{mountpoint=~"/|/var|/sysroot"}) * 100 > 90
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Workstation {{ $labels.device_id }} {{ $labels.mountpoint }} is {{ $value | humanize }}% full
+      - alert: WorkstationMemoryPressure
+        expr: max by (device_id) (system_memory_utilization_ratio{state="used"}) * 100 > 95
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Workstation {{ $labels.device_id }} memory is {{ $value | humanize }}% used
+      - alert: WorkstationHot
+        expr: max by (device_id) (node_hwmon_temp_celsius) > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Workstation {{ $labels.device_id }} runs at {{ $value }}°C
+      - alert: WorkstationBatteryLow
+        expr: min by (device_id) (node_power_supply_capacity{power_supply=~"BAT.*"}) < 10 and on (device_id) min by (device_id) (node_power_supply_online{power_supply=~"AC.*|ADP.*"}) == 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: Workstation {{ $labels.device_id }} battery at {{ $value }}% on battery power
+      - alert: WorkstationBootcUpdateFailing
+        expr: max by (device_id) (booty_bootc_staged_failed) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Workstation {{ $labels.device_id }} has a failed bootc update

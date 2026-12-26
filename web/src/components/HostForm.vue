@@ -305,6 +305,7 @@ const nvidiaDriver = computed<string>({
       </div>
       <div class="col-6 col-md-3 d-flex justify-content-end gap-2">
         <button
+          data-requires="viewer"
           type="button"
           class="btn btn-sm btn-outline-secondary"
           :disabled="busy"
@@ -312,7 +313,12 @@ const nvidiaDriver = computed<string>({
         >
           Cancel
         </button>
-        <button type="submit" class="btn btn-sm btn-primary" :disabled="busy">
+        <button
+          type="submit"
+          data-requires="operator"
+          class="btn btn-sm btn-primary"
+          :disabled="busy"
+        >
           <span v-if="busy" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
           {{ submitLabel }}
         </button>

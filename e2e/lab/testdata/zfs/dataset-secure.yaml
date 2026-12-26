@@ -1,0 +1,17 @@
+# Phase 3: an encrypted dataset keyed by the Secret lab-secure-key in the
+# agent's namespace (booty-zfs). Phase 3 creates the Secret first.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSDataset
+metadata:
+  name: tank-secure
+spec:
+  nodeName: node1
+  poolRef: tank
+  path: tank/secure
+  type: filesystem
+  encryption:
+    enabled: true
+    keyProvider: kubernetes-secret
+    keyRef:
+      secretName: lab-secure-key
+      secretKey: key

@@ -1,0 +1,210 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "flightctl",
+    "namespace": "argocd"
+  },
+  "operation": {
+    "initiatedBy": {
+      "automated": true
+    },
+    "retry": {
+      "limit": 5
+    },
+    "sync": {
+      "prune": true,
+      "revisions": [
+        "1.4.1",
+        "7fcdb23f0f6c9c075c5756dae0717c887d146f98"
+      ],
+      "sources": [
+        {
+          "chart": "flightctl",
+          "helm": {
+            "valueFiles": [
+              "$values/flightctl/values.yaml"
+            ]
+          },
+          "repoURL": "quay.io/flightctl/charts",
+          "targetRevision": "1.4.1"
+        },
+        {
+          "ref": "values",
+          "repoURL": "http://gitea-http.gitea.svc.cluster.local:3000/homelab/homelab.git",
+          "targetRevision": "main"
+        }
+      ],
+      "syncOptions": [
+        "CreateNamespace=true",
+        "ServerSideApply=true"
+      ]
+    }
+  },
+  "status": {
+    "sync": {
+      "status": "OutOfSync"
+    },
+    "health": {
+      "status": "Missing"
+    },
+    "operationState": {
+      "message": "waiting for completion of hook batch/Job/flightctl-db-migration-1-dryrun",
+      "operation": {
+        "initiatedBy": {
+          "automated": true
+        },
+        "retry": {
+          "limit": 5
+        },
+        "sync": {
+          "prune": true,
+          "revisions": [
+            "1.4.1",
+            "7fcdb23f0f6c9c075c5756dae0717c887d146f98"
+          ],
+          "sources": [
+            {
+              "chart": "flightctl",
+              "helm": {
+                "valueFiles": [
+                  "$values/flightctl/values.yaml"
+                ]
+              },
+              "repoURL": "quay.io/flightctl/charts",
+              "targetRevision": "1.4.1"
+            },
+            {
+              "ref": "values",
+              "repoURL": "http://gitea-http.gitea.svc.cluster.local:3000/homelab/homelab.git",
+              "targetRevision": "main"
+            }
+          ],
+          "syncOptions": [
+            "CreateNamespace=true",
+            "ServerSideApply=true"
+          ]
+        }
+      },
+      "phase": "Running",
+      "startedAt": "2026-12-24T13:40:17Z",
+      "syncResult": {
+        "resources": [
+          {
+            "group": "batch",
+            "hookPhase": "Succeeded",
+            "hookType": "PreSync",
+            "images": [
+              "quay.io/openshift/origin-cli:4.20.0"
+            ],
+            "kind": "Job",
+            "message": "Reached expected number of succeeded pods",
+            "name": "flightctl-preupgrade-scale-to-zero",
+            "namespace": "flightctl",
+            "status": "Synced",
+            "syncPhase": "PreSync",
+            "version": "v1"
+          },
+          {
+            "group": "batch",
+            "hookPhase": "Running",
+            "hookType": "PreSync",
+            "images": [
+              "quay.io/flightctl/flightctl-db-setup-el9:1.4.1"
+            ],
+            "kind": "Job",
+            "message": "job.batch/flightctl-db-migration-1-dryrun serverside-applied",
+            "name": "flightctl-db-migration-1-dryrun",
+            "namespace": "flightctl",
+            "status": "Synced",
+            "syncPhase": "PreSync",
+            "version": "v1"
+          }
+        ],
+        "revision": "",
+        "revisions": [
+          "1.4.1",
+          "7fcdb23f0f6c9c075c5756dae0717c887d146f98"
+        ],
+        "sources": [
+          {
+            "chart": "flightctl",
+            "helm": {
+              "valueFiles": [
+                "$values/flightctl/values.yaml"
+              ]
+            },
+            "repoURL": "quay.io/flightctl/charts",
+            "targetRevision": "1.4.1"
+          },
+          {
+            "ref": "values",
+            "repoURL": "http://gitea-http.gitea.svc.cluster.local:3000/homelab/homelab.git",
+            "targetRevision": "main"
+          }
+        ]
+      }
+    },
+    "resources": [
+      {
+        "kind": "PersistentVolumeClaim",
+        "name": "flightctl-db",
+        "namespace": "flightctl",
+        "status": "OutOfSync",
+        "version": "v1"
+      },
+      {
+        "kind": "ServiceAccount",
+        "name": "flightctl-db-migration",
+        "namespace": "flightctl",
+        "status": "OutOfSync",
+        "version": "v1"
+      },
+      {
+        "hook": true,
+        "kind": "ServiceAccount",
+        "name": "flightctl-upgrade",
+        "namespace": "flightctl",
+        "requiresPruning": true,
+        "syncWave": -25,
+        "version": "v1"
+      },
+      {
+        "group": "apps",
+        "kind": "Deployment",
+        "name": "flightctl-api",
+        "namespace": "flightctl",
+        "status": "OutOfSync",
+        "version": "v1"
+      },
+      {
+        "group": "batch",
+        "kind": "Job",
+        "name": "flightctl-db-migration-1",
+        "namespace": "flightctl",
+        "status": "OutOfSync",
+        "version": "v1"
+      },
+      {
+        "group": "batch",
+        "hook": true,
+        "kind": "Job",
+        "name": "flightctl-db-migration-1-dryrun",
+        "namespace": "flightctl",
+        "requiresPruning": true,
+        "syncWave": -10,
+        "version": "v1"
+      },
+      {
+        "group": "batch",
+        "hook": true,
+        "kind": "Job",
+        "name": "flightctl-preupgrade-scale-to-zero",
+        "namespace": "flightctl",
+        "requiresPruning": true,
+        "syncWave": -20,
+        "version": "v1"
+      }
+    ]
+  }
+}

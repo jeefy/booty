@@ -1,0 +1,18 @@
+# Phase 3: replicate tank/data on node1 to backup/tank-data on node2 every
+# minute. The agent reaches node2 at its InternalIP with the key and the
+# pinned known_hosts of the Secret lab-repl-ssh.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSReplicationPipeline
+metadata:
+  name: lab-node2
+  namespace: booty-zfs
+spec:
+  source:
+    nodeName: node1
+    dataset: tank/data
+  target:
+    nodeName: node2
+    dataset: backup/tank-data
+    ssh:
+      secretName: lab-repl-ssh
+  schedule: "* * * * *"

@@ -45,6 +45,7 @@ onMounted(() => {
     <div class="page-header">
       <h2>About</h2>
       <button
+        data-requires="viewer"
         type="button"
         class="btn btn-sm btn-outline-secondary"
         :disabled="loading"

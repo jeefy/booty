@@ -340,3 +340,49 @@ func TestConfigValidatesWithK0s(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderNodeLabels(t *testing.T) {
+	const flag = " --labels=booty.dev/zfs=true"
+	for _, os := range []string{"flatcar", "bluefin"} {
+		o := workerOptions(t, os)
+		o.Labels = []string{"booty.dev/zfs=true"}
+		n, err := Render(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{}
+		for _, f := range n.Files {
+			files[f.Path] = f.Contents
+		}
+		if os == "bluefin" {
+			want := "[Service]\nExecStart=\nExecStart=" + BluefinBinary + " " + WorkerArgs + flag + "\n"
+			if files[BluefinWorkerDropIn] != want {
+				t.Fatalf("bluefin worker drop-in:\n%s", files[BluefinWorkerDropIn])
+			}
+		} else if !strings.Contains(n.Units[0].Contents, "ExecStart=/opt/bin/k0s "+WorkerArgs+flag+"\n") {
+			t.Fatalf("%s worker unit:\n%s", os, n.Units[0].Contents)
+		}
+
+		c := controllerOptions(t, os, cni.None)
+		c.Labels = o.Labels
+		n, err = Render(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, f := range n.Files {
+			found = found || (f.Path == BluefinSysconfig && f.Contents == "K0S_CONTROLLER_ARGS="+ControllerFlags+flag+"\n")
+		}
+		for _, u := range n.Units {
+			found = found || (u.Name == ControllerUnit && strings.Contains(u.Contents, ControllerArgs+flag+"\n"))
+		}
+		if !found {
+			t.Fatalf("%s controller lacks %q", os, flag)
+		}
+	}
+	o := workerOptions(t, "flatcar")
+	o.Labels = []string{"bad label"}
+	if _, err := Render(o); err == nil {
+		t.Fatal("invalid label must fail")
+	}
+}

@@ -1,0 +1,7 @@
+# bootc-image-builder config for ws-v1.qcow2, rendered by
+# infra.BuildWorkstationImages. The root filesystem fills most of the 64 GiB
+# that ws1 and ws2 get, so their thin overlays never need a resize. Root's
+# SSH key comes from the image (/usr/share/booty-lab/authorized_keys).
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "{{.RootMinGiB}} GiB"

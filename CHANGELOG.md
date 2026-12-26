@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Changed
+
+- **`bin/` and `libexec/` in the data directory are no longer served** over
+  `/data/` or TFTP. On hosts where `/usr/local` is read-only, such as Bluefin
+  Server and Flatcar, `bootyctl up` and `bootyctl join` install k0s and the
+  node-health script there, and `bootyctl up` expects the `booty` binary
+  there. Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the
+  writable `/var/usrlocal`, keep the `/usr/local` paths.
+
 ### Build
 
 - **Builds require Go >= 1.27.5** (was 1.26.10). The container image is
