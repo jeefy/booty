@@ -19,7 +19,7 @@ rotate credentials.
 
 - **TFTP no longer serves private data-directory files** (#140). The TFTP
   server, which is always on, served any file under `--dataDir` to anyone
-  who could reach UDP 69: `cluster/` (with `--controlPlane=managed`, the
+  who could reach it: `cluster/` (with `--controlPlane=managed`, the
   cluster CA key `cluster/pki/ca.key`, which is cluster-admin, and the
   bootstrap tokens in `cluster/tokens.json`), `hardware.json`,
   `flatcar_pin.txt`, temp files and a leftover `registry/` directory.
