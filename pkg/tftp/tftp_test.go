@@ -533,3 +533,28 @@ func TestBluefinBIOSFragment(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenRequestDeniesPrivateTrees(t *testing.T) {
+	dir := setupDataDir(t)
+	for _, name := range []string{"auth/session.key", "cluster/pki/ca.key", "platform/gitea.token", "registry/x", "hardware.json"} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHandler(Config{})
+	for _, name := range []string{"auth/session.key", "auth/../auth/session.key", "cluster/pki/ca.key", "platform/gitea.token", "registry/x", "hardware.json"} {
+		if r, err := h.open(name); err == nil {
+			readAll(t, r)
+			t.Errorf("%s must not be served over TFTP", name)
+		}
+	}
+	if r, err := h.open("plain.txt"); err != nil {
+		t.Fatal(err)
+	} else {
+		readAll(t, r)
+	}
+}

@@ -75,6 +75,44 @@ func tftpGet(t *testing.T, s *Server, name string) string {
 	return buf.String()
 }
 
+// The data-dir deny list holds on the wire: a real TFTP read of a private
+// file gets an error packet, and a plain file still transfers.
+func TestServerDeniesPrivateTrees(t *testing.T) {
+	dir := setupDataDir(t)
+	for _, name := range []string{"auth/session.key", "platform/gitea.token", "cluster/pki/ca.key", "local-path/pvc-1/data.db"} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Start(Config{Port: 0, DataDir: dir}, make(chan error, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Shutdown(2 * time.Second) })
+	c, err := tftp.NewClient(fmt.Sprintf("127.0.0.1:%d", s.Addr().Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetTimeout(2 * time.Second)
+	c.SetRetries(2)
+	for _, name := range []string{"auth/session.key", "auth/../auth/session.key", "platform/gitea.token", "cluster/pki/ca.key", "local-path/pvc-1/data.db", "hardware.json"} {
+		wt, err := c.Receive(name, "octet")
+		if err != nil {
+			continue
+		}
+		var buf bytes.Buffer
+		_, _ = wt.WriteTo(&buf)
+		t.Errorf("%s is served over TFTP (%d bytes)", name, buf.Len())
+	}
+	if got := tftpGet(t, s, "plain.txt"); got != "plain" {
+		t.Errorf("plain.txt = %q, want %q", got, "plain")
+	}
+}
+
 // Two servers in one process each answer from their own Config: no
 // package state is shared between them, and neither falls back to the
 // global --dataDir/--serverIP once started.
