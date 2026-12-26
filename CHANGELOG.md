@@ -15,6 +15,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there. Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the
   writable `/var/usrlocal`, keep the `/usr/local` paths.
 
+### Security
+
+- **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
+  every file in the data directory to anyone on the boot network:
+  `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
+  bootstrap tokens, when Booty manages the control plane), `hardware.json` and
+  `flatcar_pin.txt` included. Only `/data/` denied those. Both now use one
+  deny list, which also covers `auth/` (the session signing key, the notify
+  token and the audit log) and `platform/` (the platform state and its
+  tokens).
+- **Do not roll back from this release to v1.1.0.** Over both TFTP and
+  `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this release
+  writes. Over TFTP it serves the rest of the data directory too,
+  `cluster/` included. A v1.1.1 patch release is planned to bring the TFTP
+  fix and the shared deny list to the 1.1 line.
+
 ### Build
 
 - **Builds require Go >= 1.27.5** (was 1.26.10). The container image is
