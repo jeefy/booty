@@ -78,7 +78,7 @@ func TestVeleroManifests(t *testing.T) {
 	if data := objs[1]["data"].(map[string]any); data["value"] != "restored-1" {
 		t.Errorf("ConfigMap data = %v", data)
 	}
-	b := docs(t, VeleroBackup("lab-t1-1"))
+	b := docs(t, VeleroBackup("lab-t1-1", VeleroTestNamespace))
 	if len(b) != 1 || b[0]["kind"] != "Backup" || b[0]["apiVersion"] != "velero.io/v1" {
 		t.Fatalf("VeleroBackup = %v", b)
 	}
@@ -90,8 +90,34 @@ func TestVeleroManifests(t *testing.T) {
 	if len(r) != 1 || r[0]["kind"] != "Restore" || r[0]["spec"].(map[string]any)["backupName"] != "lab-t1-1" {
 		t.Errorf("VeleroRestore = %v", r)
 	}
-	if !strings.Contains(VeleroBackup("x"), "  namespace: velero\n") {
+	if !strings.Contains(VeleroBackup("x", VeleroTestNamespace), "  namespace: velero\n") {
 		t.Error("the Backup must live in the velero namespace")
+	}
+}
+
+func TestVeleroFSBObjects(t *testing.T) {
+	objs := docs(t, VeleroFSBObjects())
+	if len(objs) != 3 || objs[0]["kind"] != "Namespace" || objs[1]["kind"] != "PersistentVolumeClaim" || objs[2]["kind"] != "Pod" {
+		t.Fatalf("VeleroFSBObjects = %v", objs)
+	}
+	for _, o := range objs[1:] {
+		if ns := o["metadata"].(map[string]any)["namespace"]; ns != VeleroFSBNamespace {
+			t.Errorf("%s in namespace %v, want %s", o["kind"], ns, VeleroFSBNamespace)
+		}
+	}
+	if _, ok := objs[1]["spec"].(map[string]any)["storageClassName"]; ok {
+		t.Error("the claim must use the default StorageClass, local-path")
+	}
+	spec := objs[2]["spec"].(map[string]any)
+	ctr := spec["containers"].([]any)[0].(map[string]any)
+	claim := spec["volumes"].([]any)[0].(map[string]any)["persistentVolumeClaim"].(map[string]any)
+	mount := ctr["volumeMounts"].([]any)[0].(map[string]any)
+	if ctr["image"] != platform.LocalPathHelperImage || claim["claimName"] != "data" || mount["mountPath"] != VeleroFSBDir {
+		t.Errorf("VeleroFSBObjects pod spec = %v", spec)
+	}
+	b := docs(t, VeleroBackup("lab-fsb-1", VeleroFSBNamespace))
+	if ns := b[0]["spec"].(map[string]any)["includedNamespaces"].([]any)[0]; ns != VeleroFSBNamespace {
+		t.Errorf("VeleroBackup includes %v, want %s", ns, VeleroFSBNamespace)
 	}
 }
 

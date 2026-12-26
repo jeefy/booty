@@ -19,6 +19,10 @@
   defect: Z3
   issue: https://github.com/jeefy/booty/issues/114
   reason: with $BOOTY_IMAGE set, a bootstrap without --booty-image records no image and Booty renders ghcr.io/jeefy/booty:latest for the in-cluster jobs and the ZFS agent; the probe runs pkg/platform's RunBootstrap and RenderGitOpsRepo and needs both the recorded image and the render to use $BOOTY_IMAGE, so a fix only in bootyctl, the HTTP handler or RenderGitOpsRepo does not flip it
+- id: phase1/velero-fsb
+  defect: B22
+  issue: https://github.com/jeefy/booty/issues/174
+  reason: Booty's Velero backs pod volumes up with its file-system backup (defaultVolumesToFsBackup, pkg/platform/addons_templates.go renderVeleroValues), which skips volumes on hostPath PVs, and local-path v0.0.35 provisions hostPath PVs, because Booty's StorageClass (pkg/platform/host.go LocalPathManifest) sets no volume type; the restored claim comes back empty
 - id: phase2/oidc-ca-file
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116

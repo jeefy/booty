@@ -244,6 +244,7 @@ The current entries:
 |---|---|---|
 | `phase1/up-join-zfs-label` | Z2 | `bootyctl up` and `join` have no `--zfs` flag, so nothing labels ZFS nodes. |
 | `phase1/default-image-not-latest` | Z3 | With `BOOTY_IMAGE` set, a bootstrap without `--booty-image` records no image, and Booty renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs and the ZFS agent. |
+| `phase1/velero-fsb` | B22 | Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a restored local-path claim comes back empty. |
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
 | `phase2/watchdog-history-notify-token` | A1 | Under `--auth=oidc` the notify token is checked as an OIDC token and gets 401. |
@@ -293,7 +294,7 @@ The current entries:
 The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
-  - B22: Velero's file-system backup may skip the data of local-path volumes (unverified). No item yet: the fix starts with one.
+  - B22: Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a backup keeps no local-path claim's data. `phase1/velero-fsb`.
 - **ZFS:**
   - Z2: no `booty.dev/zfs` label from `up` or `join`. `phase1/up-join-zfs-label`.
   - Z3: the in-cluster jobs and the agent default to `ghcr.io/jeefy/booty:latest`. `phase1/default-image-not-latest`.
@@ -337,7 +338,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14 and F20 are open but fail no item of their own, and B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14 and F20 are open but fail no item of their own, and Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
@@ -364,7 +365,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 31 | **Argo CD adoption**: re-run `bootyctl platform bootstrap` against the running platform. | `phase1/argo-adoption` |  |
 | 34 | **Alertmanager proxy**: `bootyctl alert ...` and the web Alerts view list active alerts and create and delete a silence through `alertmanager-operated:9093`. | `phase1/alertmanager-proxy`<br>`phase1/ui-alerts` | Only partly met: `bootyctl alert` has only `list`, `add` and `test`, so the CLI lists alerts but cannot create or delete a silence. `phase1/alertmanager-proxy` does that through Booty's API, and `phase1/ui-alerts` through the web Alerts view. |
 | 36 | **AdGuard**: `bootyctl platform dns --adguard --adguard-replicas 2`. | `phase1/dns-config`<br>`phase1/adguard` | AdGuard is pinned to 10.77.0.201 and 10.77.0.202 before bootstrap. `phase1/dns-config` also checks that Booty refuses the ingress VIP, 10.77.0.200, as an AdGuard IP (B7), and `phase1/envoy-vip` that MetalLB reserves it for Envoy. |
-| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero` |  |
+| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero`<br>`phase1/velero-fsb` | B22: `phase1/velero-fsb` also backs up a local-path claim, and its data does not come back. |
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: with `BOOTY_IMAGE` set, a bootstrap without `--booty-image` still renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs. |
 | 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. The lab labels both nodes `booty.dev/zfs=true` itself (Z2). |
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. A3: `--authAdmins` is split on whitespace only. |

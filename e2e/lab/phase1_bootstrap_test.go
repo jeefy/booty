@@ -757,7 +757,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroTestObjects(value))); err != nil {
 			c.Fatalf("create %s: %v", bootstrap.VeleroTestNamespace, err)
 		}
-		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroBackup(backup))); err != nil {
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroBackup(backup, bootstrap.VeleroTestNamespace))); err != nil {
 			c.Fatalf("create Backup %s: %v", backup, err)
 		}
 		p1WaitVelero(c, "backups.velero.io", "Backup", backup)
@@ -781,6 +781,61 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 		if _, err := l.Node1.Kubectl(ctx, "delete", "namespace", bootstrap.VeleroTestNamespace, "--wait=false"); err != nil {
 			c.Errorf("clean up %s: %v", bootstrap.VeleroTestNamespace, err)
+		}
+		if !c.Failed() {
+			passed["velero"] = true
+		}
+	})
+
+	// B22: Booty's Velero backs pod volumes up with its file-system backup
+	// (defaultVolumesToFsBackup), which skips volumes on hostPath PVs, and
+	// local-path provisions hostPath PVs. Back a local-path claim up,
+	// delete its namespace, restore it and read the marker back. The
+	// podvolumebackups.yaml artifact shows whether Velero backed the
+	// volume up at all.
+	l.Item(t, "velero-fsb", 30*time.Minute, func(c *labtest.C) {
+		need(c, "velero")
+		ctx := c.Ctx()
+		ns := bootstrap.VeleroFSBNamespace
+		marker := bootstrap.VeleroFSBDir + "/marker"
+		value := "lab-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		backup := "lab-fsb-" + strconv.FormatInt(time.Now().Unix(), 10)
+		restore := backup + "-restore"
+		defer func() {
+			_, _ = l.Node1.Kubectl(context.WithoutCancel(ctx), "delete", "namespace", ns, "--ignore-not-found", "--wait=false")
+		}()
+		holderReady := func(when string) {
+			if _, err := l.Node1.Kubectl(ctx, "-n", ns, "wait", "pod/holder", "--for=condition=Ready", "--timeout=5m"); err != nil {
+				c.Fatalf("pod %s/holder %s: %v", ns, when, err)
+			}
+		}
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroFSBObjects())); err != nil {
+			c.Fatalf("create %s: %v", ns, err)
+		}
+		holderReady("before the backup")
+		if _, err := l.Node1.Kubectl(ctx, "-n", ns, "exec", "holder", "--", "sh", "-c", "printf %s "+value+" > "+marker); err != nil {
+			c.Fatalf("write %s: %v", marker, err)
+		}
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroBackup(backup, ns))); err != nil {
+			c.Fatalf("create Backup %s: %v", backup, err)
+		}
+		p1WaitVelero(c, "backups.velero.io", "Backup", backup)
+		if out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "podvolumebackups.velero.io", "-l", "velero.io/backup-name="+backup, "-o", "yaml"); err == nil {
+			c.Artifact("podvolumebackups.yaml", []byte(out))
+		} else {
+			c.Logf("list PodVolumeBackups: %v", err)
+		}
+		if _, err := l.Node1.Kubectl(ctx, "delete", "namespace", ns, "--wait=true", "--timeout=5m"); err != nil {
+			c.Fatalf("delete %s: %v", ns, err)
+		}
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroRestore(restore, backup))); err != nil {
+			c.Fatalf("create Restore %s: %v", restore, err)
+		}
+		p1WaitVelero(c, "restores.velero.io", "Restore", restore)
+		holderReady("after the restore")
+		got, err := l.Node1.Kubectl(ctx, "-n", ns, "exec", "holder", "--", "cat", marker)
+		if got = strings.TrimSpace(got); err != nil || got != value {
+			c.Errorf("B22: after a Velero backup and restore of a local-path claim, %s holds %q (%v), want %q; see podvolumebackups.yaml", marker, got, err, value)
 		}
 	})
 

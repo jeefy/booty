@@ -96,10 +96,60 @@ data:
 `, VeleroTestNamespace, strconv.Quote(value))
 }
 
-// VeleroBackup returns a velero.io/v1 Backup of VeleroTestNamespace to the
+// VeleroFSBNamespace holds the claim phase1/velero-fsb backs up with
+// Velero's file-system backup, deletes and restores.
+const VeleroFSBNamespace = "lab-velero-fsb"
+
+// VeleroFSBDir is where the pod of VeleroFSBObjects mounts the claim.
+const VeleroFSBDir = "/data"
+
+// VeleroFSBObjects returns VeleroFSBNamespace, a claim "data" on the
+// default StorageClass (local-path), and a pod "holder" that mounts it at
+// VeleroFSBDir and sleeps, so the harness writes the marker with kubectl
+// exec and a restored pod does not write it again.
+func VeleroFSBObjects() string {
+	return fmt.Sprintf(`apiVersion: v1
+kind: Namespace
+metadata:
+  name: %[1]s
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+  namespace: %[1]s
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: holder
+  namespace: %[1]s
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: holder
+    image: %[2]s
+    command: ["sleep", "86400"]
+    volumeMounts:
+    - name: data
+      mountPath: %[3]s
+  volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: data
+`, VeleroFSBNamespace, platform.LocalPathHelperImage, VeleroFSBDir)
+}
+
+// VeleroBackup returns a velero.io/v1 Backup of namespace to the
 // BackupStorageLocation "default" Booty renders
 // (pkg/platform/addons_templates.go:205-256).
-func VeleroBackup(name string) string {
+func VeleroBackup(name, namespace string) string {
 	return fmt.Sprintf(`apiVersion: velero.io/v1
 kind: Backup
 metadata:
@@ -110,7 +160,7 @@ spec:
   - %s
   storageLocation: default
   ttl: 24h0m0s
-`, name, VeleroTestNamespace)
+`, name, namespace)
 }
 
 // VeleroRestore returns a velero.io/v1 Restore of backup.
