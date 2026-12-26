@@ -64,8 +64,8 @@ var ErrBootstrapFailed = errors.New("bootstrap failed")
 // prevStartedAt has finished. It returns nil once that run is ready, an
 // error wrapping ErrBootstrapFailed when it failed, and a progress error
 // otherwise. prevStartedAt is the startedAt seen before the run was asked
-// for ("" when there was none); RunBootstrap stamps a new one when it starts
-// (pkg/platform/bootstrap.go:128-135).
+// for ("" when there was none); the bootstrap API stamps a new one before it
+// answers (Manager.MarkBootstrapRunning, B3).
 func BootstrapDone(s Status, prevStartedAt string) error {
 	b := s.State.Bootstrap
 	if b.StartedAt == "" || b.StartedAt == prevStartedAt {

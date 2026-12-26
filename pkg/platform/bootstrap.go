@@ -79,6 +79,40 @@ type BootstrapConfig struct {
 	HTTPClient            *http.Client // optional HTTP client for fetching Argo CD manifest
 	WaitTimeout           time.Duration
 	PollInterval          time.Duration
+	// StartedAt is the startedAt MarkBootstrapRunning recorded when the API
+	// accepted this run. RunBootstrap keeps it and, should a precheck fail,
+	// marks the run failed. Empty: RunBootstrap stamps its own.
+	StartedAt string
+}
+
+// MarkBootstrapRunning records that a bootstrap run was accepted: phase
+// running, a new startedAt, and no result of an earlier run. The bootstrap
+// API calls it before it answers 202, so a client polling right after the
+// answer sees this run and never the previous one (B3). It returns the new
+// startedAt for BootstrapConfig.StartedAt.
+//
+// It refuses a run that RequireBootstrapGiteaDB refuses. That check must be
+// made here, under the lock that sets the phase: once the phase is running,
+// RunBootstrap's own check passes (D-B4).
+func (m *Manager) MarkBootstrapRunning() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := RequireBootstrapGiteaDB(m.state); err != nil {
+		return "", fmt.Errorf("bootstrap: %w", err)
+	}
+	prev := m.state.Bootstrap
+	b := prev
+	b.Phase = "running"
+	b.StartedAt = m.nowFunc().UTC().Format(time.RFC3339)
+	b.CompletedAt = ""
+	b.LastError = ""
+	b.Steps = nil
+	m.state.Bootstrap = b
+	if err := m.saveStateLocked(); err != nil {
+		m.state.Bootstrap = prev
+		return "", err
+	}
+	return b.StartedAt, nil
 }
 
 // RunBootstrap executes the idempotent Day-0 platform bootstrap state machine,
@@ -111,19 +145,17 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		cfg.PollInterval = 2 * time.Second
 	}
 
-	if err := RequireLoadBalancer(cfg.Manager.State()); err != nil {
-		return err
-	}
-	if err := RequireBootstrapGiteaDB(cfg.Manager.State()); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	if err := ValidateRepo(cfg.Repo); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
-	}
-	if cfg.BootyImage != "" {
-		if err := ValidateImageRef(cfg.BootyImage); err != nil {
-			return fmt.Errorf("bootstrap: %w", err)
+	if err := bootstrapPrechecks(cfg); err != nil {
+		if cfg.StartedAt != "" {
+			// The API already reported this run as running.
+			b := cfg.Manager.State().Bootstrap
+			b.Phase = "failed"
+			b.LastError = err.Error()
+			if perr := cfg.Manager.UpdateBootstrap(b); perr != nil {
+				slog.Warn("persisting bootstrap state failed", "error", perr)
+			}
 		}
+		return err
 	}
 	org, repoName, _ := strings.Cut(cfg.Repo, "/")
 
@@ -134,9 +166,13 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 		"gitops-seed",
 		"argocd-bootstrap",
 	}
+	startedAt := cfg.StartedAt
+	if startedAt == "" {
+		startedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	bs := BootstrapState{
 		Phase:      "running",
-		StartedAt:  time.Now().UTC().Format(time.RFC3339),
+		StartedAt:  startedAt,
 		Steps:      make([]BootstrapStep, len(stepNames)),
 		Repo:       cfg.Repo,
 		BootyImage: cfg.BootyImage,
@@ -590,6 +626,28 @@ var ErrLoadBalancerRequired = errors.New("a MetalLB IP pool is required before b
 func RequireLoadBalancer(st State) error {
 	if strings.TrimSpace(st.Networking.MetalLBPool) == "" {
 		return ErrLoadBalancerRequired
+	}
+	return nil
+}
+
+// bootstrapPrechecks are the checks RunBootstrap makes before it touches the
+// cluster. RequireBootstrapGiteaDB matters only for a direct call: on the API
+// path MarkBootstrapRunning has made it and set the phase to running.
+func bootstrapPrechecks(cfg BootstrapConfig) error {
+	st := cfg.Manager.State()
+	if err := RequireLoadBalancer(st); err != nil {
+		return err
+	}
+	if err := RequireBootstrapGiteaDB(st); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
+	}
+	if err := ValidateRepo(cfg.Repo); err != nil {
+		return fmt.Errorf("bootstrap: %w", err)
+	}
+	if cfg.BootyImage != "" {
+		if err := ValidateImageRef(cfg.BootyImage); err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		}
 	}
 	return nil
 }

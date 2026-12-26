@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -105,18 +106,102 @@ func TestPlatformConfigWarningsFail(t *testing.T) {
 	}
 }
 
+// bootstrapStub is a Booty stand-in for the bootstrap commands. POST
+// /platform/bootstrap answers 202 with accepted, the state a real server
+// returns after it has marked the run running. GET /platform/status answers
+// statuses in order and then repeats the last one.
+type bootstrapStub struct {
+	mu       sync.Mutex
+	accepted string
+	statuses []string
+	polls    int
+	body     map[string]any
+}
+
+func newBootstrapStub(t *testing.T, accepted string, statuses ...string) (*httptest.Server, *bootstrapStub) {
+	t.Helper()
+	st := &bootstrapStub{accepted: accepted, statuses: statuses}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/platform/bootstrap":
+			raw, _ := io.ReadAll(r.Body)
+			st.body = map[string]any{}
+			_ = json.Unmarshal(raw, &st.body)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(st.accepted))
+		case "/platform/status":
+			i := min(st.polls, len(st.statuses)-1)
+			st.polls++
+			_, _ = w.Write([]byte(st.statuses[i]))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+func (st *bootstrapStub) result() (polls int, body map[string]any) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.polls, st.body
+}
+
 func TestPlatformBootstrapAndStatus(t *testing.T) {
-	status := `{"state":{"mode":"solo","bootstrap":{"phase":"failed","lastError":"argo timeout","steps":[{"name":"argocd","status":"failed"}]}}}`
-	srv, got := stubPlatformServer(t, nil, status)
-	out, err := runCLI(t, "", "--server", srv.URL, "platform", "bootstrap", "--repo", "me/lab", "--watch")
+	const t1 = "2026-12-21T10:00:00Z"
+	running := `{"mode":"solo","bootstrap":{"phase":"running","startedAt":"` + t1 + `","steps":[{"name":"argocd","status":"running"}]}}`
+	failed := `{"mode":"solo","bootstrap":{"phase":"failed","startedAt":"` + t1 + `","lastError":"argo timeout","steps":[{"name":"argocd","status":"failed"}]}}`
+	ready := `{"mode":"solo","bootstrap":{"phase":"ready","startedAt":"` + t1 + `","completedAt":"2026-12-21T10:09:41Z","steps":[{"name":"argocd","status":"ready"}]}}`
+
+	// Without --watch the CLI names the run the server accepted.
+	srv, stub := newBootstrapStub(t, running, `{"state":`+running+`}`)
+	out, err := runCLI(t, "", "--server", srv.URL, "platform", "bootstrap", "--repo", "me/lab")
+	if err != nil || !strings.Contains(out, "Platform bootstrap started at "+t1+";") {
+		t.Fatalf("bootstrap without --watch: %v\n%s", err, out)
+	}
+	if polls, body := stub.result(); polls != 0 || body["repo"] != "me/lab" {
+		t.Fatalf("bootstrap without --watch: %d status polls, body %v", polls, body)
+	}
+
+	// --watch follows that run and fails with it.
+	srv, _ = newBootstrapStub(t, running, `{"state":`+failed+`}`)
+	out, err = runCLI(t, "", "--server", srv.URL, "platform", "bootstrap", "--watch")
 	if err == nil || !strings.Contains(err.Error(), "argo timeout") {
 		t.Fatalf("failed bootstrap must exit non-zero: %v\n%s", err, out)
 	}
-	if got["/platform/bootstrap"]["repo"] != "me/lab" {
-		t.Fatalf("bootstrap body = %v", got["/platform/bootstrap"])
-	}
 	if !strings.Contains(out, "argocd") || !strings.Contains(out, "Bootstrap:   failed") {
 		t.Fatalf("status output:\n%s", out)
+	}
+
+	// status --watch polls while the run is running and stops when it is
+	// ready.
+	srv, stub = newBootstrapStub(t, running, `{"state":`+running+`}`, `{"state":`+running+`}`, `{"state":`+ready+`}`)
+	out, err = runCLI(t, "", "--server", srv.URL, "platform", "status", "--watch", "--interval", "1ms")
+	if polls, _ := stub.result(); err != nil || polls != 3 || !strings.Contains(out, "Bootstrap:   running") || !strings.Contains(out, "Bootstrap:   ready") {
+		t.Fatalf("status --watch through running: %v, %d polls\n%s", err, polls, out)
+	}
+}
+
+// TestPlatformStatusWatchPendingFails: a watch that finds no bootstrap has
+// nothing to wait for, so it must not exit 0 as if one had finished (B3).
+func TestPlatformStatusWatchPendingFails(t *testing.T) {
+	for _, phase := range []string{"pending", ""} {
+		status := `{"state":{"mode":"solo","bootstrap":{"phase":"` + phase + `"}}}`
+		srv, _ := newBootstrapStub(t, "{}", status)
+		out, err := runCLI(t, "", "--server", srv.URL, "platform", "status")
+		if err != nil || !strings.Contains(out, "Bootstrap:   pending") {
+			t.Fatalf("status, phase %q: %v\n%s", phase, err, out)
+		}
+		out, err = runCLI(t, "", "--server", srv.URL, "platform", "status", "--watch")
+		if err == nil || !strings.Contains(err.Error(), "bootstrap has not started; run `bootyctl platform bootstrap`") {
+			t.Fatalf("status --watch, phase %q: %v\n%s", phase, err, out)
+		}
+		if !strings.Contains(out, "Bootstrap:   pending") {
+			t.Fatalf("status --watch, phase %q, printed no status:\n%s", phase, out)
+		}
 	}
 }
 

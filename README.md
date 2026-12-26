@@ -50,7 +50,7 @@ Turn any fresh Linux machine (Ubuntu, Debian, Fedora, Arch, etc.) into a GitOps-
 sudo bootyctl up
 
 # 2. Bootstrap Day-0 GitOps (Gitea, Argo CD, Envoy Gateway, cert-manager, Renovate, Kured, Descheduler, Spegel, CoreDNS, AdGuard)
-bootyctl platform bootstrap --watch       # or: bootyctl platform status --watch
+bootyctl platform bootstrap --watch       # re-attach later: bootyctl platform status --watch
 
 # 3. Install apps from the curated catalog, Artifact Hub, or any Helm repo
 bootyctl app catalog

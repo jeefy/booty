@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -60,6 +61,10 @@ func newPlatformStatusCmd(opts *cliOptions) *cobra.Command {
 				} else {
 					printPlatformStatus(out, st)
 				}
+				if watch && platform.BootstrapNotStarted(b.Phase) {
+					// Nothing to wait for (B3).
+					return errors.New("bootstrap has not started; run `bootyctl platform bootstrap`")
+				}
 				done := b.Phase != "running"
 				if !watch || done {
 					if b.Phase == "failed" {
@@ -76,7 +81,7 @@ func newPlatformStatusCmd(opts *cliOptions) *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Poll until the bootstrap is no longer running; exits non-zero if it failed")
+	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Poll until the bootstrap is no longer running; exits non-zero if it failed or has not started")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Poll interval for --watch")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the raw /platform/status JSON")
 	return cmd
@@ -125,11 +130,22 @@ func newPlatformBootstrapCmd(opts *cliOptions) *cobra.Command {
 				body["bootyImage"] = image
 			}
 			c := opts.client()
-			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/platform/bootstrap", body, nil); err != nil {
+			// The 202 body is the state with this run already marked
+			// running (B3).
+			var accepted struct {
+				Bootstrap struct {
+					StartedAt string `json:"startedAt"`
+				} `json:"bootstrap"`
+			}
+			if _, err := c.doJSON(cmd.Context(), http.MethodPost, "/platform/bootstrap", body, &accepted); err != nil {
 				return err
 			}
 			if !watch {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Platform bootstrap started; follow progress with `bootyctl platform status --watch` or the web UI.")
+				at := ""
+				if accepted.Bootstrap.StartedAt != "" {
+					at = " at " + accepted.Bootstrap.StartedAt
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Platform bootstrap started%s; follow progress with `bootyctl platform status --watch` or the web UI.\n", at)
 				return nil
 			}
 			status := newPlatformStatusCmd(opts)
@@ -141,7 +157,7 @@ func newPlatformBootstrapCmd(opts *cliOptions) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "GitOps repository in Gitea as owner/name (default homelab/homelab)")
 	cmd.Flags().StringVar(&image, "booty-image", "", "Booty container image used by in-cluster jobs (pr-gate, deploy-watchdog)")
-	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Wait and show progress until the bootstrap finishes")
+	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Wait and show progress until this bootstrap run finishes; exits non-zero if it failed")
 	return cmd
 }
 

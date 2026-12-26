@@ -220,6 +220,19 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, "platform bootstrap already running")
 		return
 	}
+	// Persist the accepted run before answering, so a status read after the
+	// 202 never shows "pending" or the previous run's result (B3).
+	startedAt, err := s.platformManager.MarkBootstrapRunning()
+	if err != nil {
+		s.bootstrapRunning.Store(false)
+		if errors.Is(err, platform.ErrGiteaPostgresUnsupported) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("recording the bootstrap run: %v", err))
+		return
+	}
+	cfg.StartedAt = startedAt
 	go func() {
 		defer s.bootstrapRunning.Store(false)
 		if err := platform.RunBootstrap(s.ctx, cfg); err != nil {

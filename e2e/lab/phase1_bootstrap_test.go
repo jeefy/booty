@@ -827,7 +827,8 @@ func p1MustStatus(c *labtest.C) bootstrap.Status {
 }
 
 // p1RunBootstrap runs `platform bootstrap --booty-image image` and polls the
-// status JSON until that run is ready (B3: not `--watch`).
+// status JSON until that run is ready. It polls instead of using `--watch`
+// so that a failed run leaves its last status as an artifact.
 func p1RunBootstrap(c *labtest.C, image string, timeout time.Duration) bootstrap.Status {
 	l := c.Lab()
 	prev := p1MustStatus(c).State.Bootstrap.StartedAt
