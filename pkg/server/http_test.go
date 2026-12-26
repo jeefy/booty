@@ -666,6 +666,37 @@ func TestDataHandler(t *testing.T) {
 	}
 }
 
+// A data dir the homelab platform release used holds its secrets under
+// auth/ and platform/, and k0s, booty and PV data under bin/, libexec/ and
+// local-path/. A rollback onto 1.1.x must serve none of them over /data/.
+func TestDataHandlerDeniesAuthAndPlatform(t *testing.T) {
+	srv, dir := newTestServer(t)
+	for _, name := range []string{
+		"auth/session.key", "auth/notify.token", "auth/audit.jsonl",
+		"platform/gitea.token", "platform/state.json",
+		"bin/k0s", "libexec/node-health.sh", "local-path/pvc-1/data.db",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("canary-secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		"/data/auth/session.key", "/data/auth/notify.token", "/data/auth/audit.jsonl",
+		"/data/platform/gitea.token", "/data/platform/state.json",
+		"/data/bin/k0s", "/data/libexec/node-health.sh", "/data/local-path/pvc-1/data.db",
+		"/data/auth/", "/data/platform", "/data/./auth/session.key", "/data/config/../auth/session.key",
+	} {
+		r := do(t, http.MethodGet, srv.URL+path, "")
+		if r.status != http.StatusNotFound || strings.Contains(r.body, "canary-secret") {
+			t.Errorf("%s: status %d body %q", path, r.status, r.body)
+		}
+	}
+}
+
 func TestBootHandler(t *testing.T) {
 	srv, _ := newTestServer(t)
 
