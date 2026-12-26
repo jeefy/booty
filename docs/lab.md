@@ -298,6 +298,12 @@ The defects the lab tracks, and the items they fail:
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
   - B15: the monitoring AlertmanagerConfig renders `spec.route.routes: null` when no receiver is enabled. `phase7/enable-telemetry`.
   - B16: the velero node-agent DaemonSet crash-loops on k0s. `phase1/velero`.
+  - B17: the kured-uncordon CronJob runs `/bin/sh` in a kubectl image that has no shell, so every run fails. No item: `phase1/argo-adoption` leaves the cleanup of CronJob runs out of its delete check.
+  - B18: on k0s the critical alerts KubeSchedulerDown and KubeControllerManagerDown fire permanently. No item: no item checks for firing alerts yet.
+  - B19: kured never reboots a node under Prometheus monitoring, because Watchdog always fires and every firing alert blocks it. No item.
+  - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field, and the descheduler CronJob ends BackoffLimitExceeded. No item.
+  - B21: CronJobFailedNoRecovery never fires for a CronJob that never succeeded. No item.
+  - B22: Velero's file-system backup may skip the data of local-path volumes (unverified). No item yet: the fix starts with one.
 - **ZFS:**
   - Z2: no `booty.dev/zfs` label from `up` or `join`. `phase1/up-join-zfs-label`.
   - Z3: the in-cluster jobs and the agent default to `ghcr.io/jeefy/booty:latest`. `phase1/default-image-not-latest`.
@@ -309,11 +315,13 @@ The defects the lab tracks, and the items they fail:
   - Z14: the agent does not map a pool's `-part1` leaves back to their disks. `phase3/pool-mirror-apply`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
+  - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Auth:**
   - A1: the deploy watchdog's notify token gets 401 under OIDC. `phase2/watchdog-history-notify-token`.
   - A2: Log out sends GET. `phase2/logout`.
   - A3: role env vars are split on whitespace only. `phase2/roles-comma-separated`.
   - A5: the UI hides actions only from the viewer and operator roles, so role `none` sees them. `phase2/role-none-hides-actions`.
+  - A9: an operator can set the Dex identity fields through `POST /platform/config` and so log in as an admin. No item.
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
@@ -326,12 +334,19 @@ The defects the lab tracks, and the items they fail:
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
   - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443. No entry of its own: `phase7/fleet-telemetry` records it, and the lab's provider sends to port 443.
   - F21: nothing restarts the telemetry gateway when its ConfigMap changes. `phase7/otlp-in-prometheus`.
+  - F22: `bootyctl platform fleet --disable` leaves the flightctl Application stuck deleting. No item: no item disables fleet.
+  - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
+- **Provisioning:**
+  - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries. No item.
+  - P8: a Bluefin `doInstall` host with no install disk is stamped as served, so a later netboot marks it installed and gets 404. No item.
 - **Shadow:**
   - S1: `auth/notify.token` is created with `--platform=off`. `shadow/no-auth-platform-off`.
   - S2: the notify-token Secret loop runs with `--platform=off`. `shadow/no-notify-token-write`.
   - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
+  - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
+  - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14, F18 and F20 are open but fail no item of their own. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14, F18 and F20 are open but fail no item of their own, and B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
