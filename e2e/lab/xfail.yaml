@@ -19,10 +19,6 @@
   defect: Z3
   issue: https://github.com/jeefy/booty/issues/114
   reason: with $BOOTY_IMAGE set, a bootstrap without --booty-image records no image and Booty renders ghcr.io/jeefy/booty:latest for the in-cluster jobs and the ZFS agent; the probe runs pkg/platform's RunBootstrap and RenderGitOpsRepo and needs both the recorded image and the render to use $BOOTY_IMAGE, so a fix only in bootyctl, the HTTP handler or RenderGitOpsRepo does not flip it
-- id: phase1/velero
-  defect: B16
-  issue: https://github.com/jeefy/booty/issues/115
-  reason: after `platform backups --enable` the item waits for the velero Application to be Synced/Healthy, and the velero node-agent DaemonSet crash-loops (unexpected directory structure for host-pods volume; it mounts /var/lib/kubelet/pods, but k0s's kubelet root is /var/lib/k0s/kubelet), so the Application stays Progressing
 - id: phase2/oidc-ca-file
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116

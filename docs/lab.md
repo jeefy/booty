@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase1/up-join-zfs-label` | Z2 | `bootyctl up` and `join` have no `--zfs` flag, so nothing labels ZFS nodes. |
 | `phase1/default-image-not-latest` | Z3 | With `BOOTY_IMAGE` set, a bootstrap without `--booty-image` records no image, and Booty renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs and the ZFS agent. |
-| `phase1/velero` | B16 | The velero node-agent DaemonSet crash-loops, so the velero Application stays Progressing. |
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
 | `phase2/watchdog-history-notify-token` | A1 | Under `--auth=oidc` the notify token is checked as an OIDC token and gets 401. |
@@ -295,7 +294,6 @@ The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
   - B15: the monitoring AlertmanagerConfig renders `spec.route.routes: null` when no receiver is enabled. `phase7/enable-telemetry`.
-  - B16: the velero node-agent DaemonSet crash-loops on k0s. `phase1/velero`.
   - B17: the kured-uncordon CronJob runs `/bin/sh` in a kubectl image that has no shell, so every run fails. No item: `phase1/argo-adoption` leaves the cleanup of CronJob runs out of its delete check.
   - B18: on k0s the critical alerts KubeSchedulerDown and KubeControllerManagerDown fire permanently. No item: no item checks for firing alerts yet.
   - B19: kured never reboots a node under Prometheus monitoring, because Watchdog always fires and every firing alert blocks it. No item.
@@ -372,7 +370,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 31 | **Argo CD adoption**: re-run `bootyctl platform bootstrap` against the running platform. | `phase1/argo-adoption` |  |
 | 34 | **Alertmanager proxy**: `bootyctl alert ...` and the web Alerts view list active alerts and create and delete a silence through `alertmanager-operated:9093`. | `phase1/alertmanager-proxy`<br>`phase1/ui-alerts` | Only partly met: `bootyctl alert` has only `list`, `add` and `test`, so the CLI lists alerts but cannot create or delete a silence. `phase1/alertmanager-proxy` does that through Booty's API, and `phase1/ui-alerts` through the web Alerts view. |
 | 36 | **AdGuard**: `bootyctl platform dns --adguard --adguard-replicas 2`. | `phase1/dns-config`<br>`phase1/adguard` | AdGuard is pinned to 10.77.0.201 and 10.77.0.202 before bootstrap. `phase1/dns-config` also checks that Booty refuses the ingress VIP, 10.77.0.200, as an AdGuard IP (B7), and `phase1/envoy-vip` that MetalLB reserves it for Envoy. |
-| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero` | B16: the velero node-agent DaemonSet crash-loops (its host-pods hostPath is not k0s's kubelet dir), so the velero Application stays Progressing. |
+| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero` |  |
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: with `BOOTY_IMAGE` set, a bootstrap without `--booty-image` still renders `ghcr.io/jeefy/booty:latest` for the in-cluster jobs. |
 | 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. The lab labels both nodes `booty.dev/zfs=true` itself (Z2). |
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. A3: `--authAdmins` is split on whitespace only. |

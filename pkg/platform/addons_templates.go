@@ -248,17 +248,22 @@ configuration:
 			fmt.Fprintf(&b, "        s3Url: %q\n        s3ForcePathStyle: \"true\"\n", ep)
 		}
 	}
+	// The node-agent mounts the kubelet's pods and plugins dirs; the
+	// chart's defaults are kubeadm's /var/lib/kubelet.
 	fmt.Fprintf(&b, `  defaultVolumesToFsBackup: true
 
 snapshotsEnabled: false
 deployNodeAgent: true
+nodeAgent:
+  podVolumePath: %[1]s/pods
+  pluginVolumePath: %[1]s/plugins
 upgradeCRDs: false
 
 metrics:
   enabled: true
   serviceMonitor:
-    enabled: %t
-`, st.Monitoring == MonitoringPrometheus)
+    enabled: %[2]t
+`, st.KubeletDir(), st.Monitoring == MonitoringPrometheus)
 	return b.String()
 }
 

@@ -55,3 +55,26 @@ func TestRenderSpegelValuesK0sPaths(t *testing.T) {
 		})
 	}
 }
+
+// B16: the velero node-agent mounts the kubelet's pods and plugins dirs,
+// which k0s keeps under /var/lib/k0s/kubelet, not the chart's
+// /var/lib/kubelet.
+func TestRenderVeleroValuesKubeletDir(t *testing.T) {
+	for _, tc := range []struct {
+		name, distribution, root string
+	}{
+		{"k0s", DistributionK0s, "/var/lib/k0s/kubelet"},
+		{"empty is k0s", "", "/var/lib/k0s/kubelet"},
+		{"kubeadm", DistributionKubeadm, "/var/lib/kubelet"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := State{ClusterDistribution: tc.distribution}
+			values := renderVeleroValues(st, st.Addons.Backups)
+			for key, want := range map[string]string{"podVolumePath": tc.root + "/pods", "pluginVolumePath": tc.root + "/plugins"} {
+				if got, _ := valueAt(t, values, "nodeAgent", key); got != want {
+					t.Errorf("nodeAgent.%s = %v, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
