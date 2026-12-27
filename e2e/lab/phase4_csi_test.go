@@ -31,10 +31,13 @@ const (
 	// p4StorageDone is what `bootyctl platform storage` prints once the
 	// change is saved and committed (cmd/bootyctl/platform.go:431).
 	p4StorageDone = "Storage (democratic-csi) configuration updated."
+	// p4SyncUser starts the Argo CD sync that p4Resync waits for.
+	p4SyncUser = "booty-lab-phase4"
 )
 
-// phase4CSI covers Z5: the democratic-csi storage addon on node1's tank,
-// with dataset and zvol volumes, VolumeSnapshots, and both reclaim policies.
+// phase4CSI covers the democratic-csi storage addon on node1's tank, with
+// dataset and zvol volumes, VolumeSnapshots, both reclaim policies, and a
+// reclaim-policy change of the classes (defect Z5).
 func phase4CSI(t *testing.T, l *labtest.Lab) {
 	l.Item(t, "storage-datasets", 10*time.Minute, func(c *labtest.C) {
 		zfsApply(c, "dataset-k8s.yaml", zfslab.StorageParent)
@@ -131,7 +134,7 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		// retained dataset.
 		zfsKubectl(c, "-n", p4NS, "delete", "volumesnapshot."+zfslab.SnapshotGroup, "p4-snap", "--ignore-not-found", "--wait=true", "--timeout=3m")
 		// Retain on this PV only: --reclaim-policy Retain would change the
-		// class for every later claim (Z5).
+		// class for every later claim; reclaim-class-change covers that.
 		zfsKubectl(c, "patch", "pv", pv.Name, "--type=merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`)
 		p4DeleteClaim(c, "p4-data")
 		zfsWait(c, "PV "+pv.Name+" Released", 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
@@ -207,6 +210,45 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 			}
 		}
 	})
+
+	l.Item(t, "reclaim-class-change", 30*time.Minute, func(c *labtest.C) {
+		// Defect Z5: a StorageClass's reclaimPolicy is immutable, so the
+		// change reaches the cluster only because Argo CD deletes and
+		// recreates the classes (Force=true,Replace=true). Retain first,
+		// then back to Delete, so later phases get the classes phase 4 set
+		// up.
+		defer func() {
+			if !c.Failed() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if out, err := l.Node1.Bootyctl(ctx, "platform", "storage", "--reclaim-policy", string(platform.StorageReclaimDelete)); err != nil {
+				c.Logf("putting the reclaim policy back to Delete: %v\n%s", err, out)
+			}
+		}()
+		var sc zfslab.StorageClass
+		for _, policy := range []platform.StorageReclaimPolicy{platform.StorageReclaimRetain, platform.StorageReclaimDelete} {
+			out := zfsCtl(c, "platform", "storage", "--reclaim-policy", string(policy))
+			if !strings.Contains(out, p4StorageDone) {
+				c.Errorf("bootyctl platform storage --reclaim-policy %s printed %q, want %q", policy, out, p4StorageDone)
+			}
+			sc = p4ClassReclaim(c, platform.StorageClassDataset, "democratic-csi-dataset", policy, true)
+			p4ClassReclaim(c, platform.StorageClassZvol, "democratic-csi-zvol", policy, false)
+			zfsArgoReady(c, 10*time.Minute, "democratic-csi-dataset", "democratic-csi-zvol")
+		}
+
+		// A sync that changes nothing keeps the class: the democratic-csi
+		// Apps apply only what is out of sync (ApplyOutOfSyncOnly=true).
+		p4Resync(c, "democratic-csi-dataset")
+		var after zfslab.StorageClass
+		if err := zfsKubeJSON(c.Ctx(), l, &after, "get", "storageclass", platform.StorageClassDataset, "-o", "json"); err != nil {
+			c.Fatalf("%v", err)
+		}
+		if after.UID != sc.UID {
+			c.Errorf("a sync of democratic-csi-dataset that changed nothing recreated StorageClass %s (uid %s, was %s)", platform.StorageClassDataset, after.UID, sc.UID)
+		}
+	})
 }
 
 // zfsKubeJSON runs kubectl on node1 and decodes its JSON output into v.
@@ -259,6 +301,96 @@ func p4Classes(c *labtest.C, class, driver string, wantDefault bool) {
 	if vsc.Driver != driver || vsc.DeletionPolicy != "Delete" {
 		c.Errorf("VolumeSnapshotClass %s: driver %q, deletion policy %q; want %s, Delete", class, vsc.Driver, vsc.DeletionPolicy, driver)
 	}
+}
+
+// p4ClassReclaim waits until StorageClass class has reclaim policy want,
+// checks that it is still the default class or not, as wantDefault says,
+// and returns it. While the policy differs, the wait reports the state of
+// Application app, whose sync fails on the immutable field when Argo CD
+// does not recreate the class.
+func p4ClassReclaim(c *labtest.C, class, app string, want platform.StorageReclaimPolicy, wantDefault bool) zfslab.StorageClass {
+	l := c.Lab()
+	var sc zfslab.StorageClass
+	zfsWait(c, "StorageClass "+class+" with reclaim policy "+string(want), 10*time.Minute, 15*time.Second, func(ctx context.Context) error {
+		var got zfslab.StorageClass
+		if err := zfsKubeJSON(ctx, l, &got, "get", "storageclass", class, "-o", "json"); err != nil {
+			return err
+		}
+		sc = got
+		if got.ReclaimPolicy == string(want) {
+			return nil
+		}
+		var a zfslab.ArgoApp
+		if err := zfsKubeJSON(ctx, l, &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+			return fmt.Errorf("StorageClass %s has reclaim policy %q (Application %s: %v)", class, got.ReclaimPolicy, app, err)
+		}
+		state := "Application " + app + " is Synced/Healthy"
+		if err := a.Ready(); err != nil {
+			state = err.Error()
+		}
+		return fmt.Errorf("StorageClass %s has reclaim policy %q; %s", class, got.ReclaimPolicy, state)
+	})
+	c.Logf("StorageClass %s has reclaim policy %s (uid %s)", class, sc.ReclaimPolicy, sc.UID)
+	if sc.IsDefault() != wantDefault {
+		c.Errorf("StorageClass %s: default class %v after the change, want %v", class, sc.IsDefault(), wantDefault)
+	}
+	return sc
+}
+
+// p4Resync starts a sync of Argo CD Application app with the App's own
+// sync options, as an automated sync or the Argo CD UI does, and waits
+// until that sync succeeded. Only an operation that started after the
+// patch counts, so an older sync by p4SyncUser cannot stand in for it
+// (with 5s of slack, because Argo CD records startedAt in whole seconds).
+func p4Resync(c *labtest.C, app string) {
+	l := c.Lab()
+	var a struct {
+		Spec struct {
+			SyncPolicy struct {
+				SyncOptions []string `json:"syncOptions"`
+			} `json:"syncPolicy"`
+		} `json:"spec"`
+	}
+	if err := zfsKubeJSON(c.Ctx(), l, &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+		c.Fatalf("%v", err)
+	}
+	patch, err := json.Marshal(map[string]any{"operation": map[string]any{
+		"initiatedBy": map[string]any{"username": p4SyncUser},
+		"sync":        map[string]any{"syncOptions": a.Spec.SyncPolicy.SyncOptions},
+	}})
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	start := time.Now().Add(-5 * time.Second)
+	zfsKubectl(c, "-n", "argocd", "patch", "applications.argoproj.io", app, "--type=merge", "-p", string(patch))
+	zfsWait(c, "the lab's sync of Application "+app, 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
+		var s struct {
+			Operation json.RawMessage `json:"operation"`
+			Status    struct {
+				OperationState struct {
+					Operation struct {
+						InitiatedBy struct {
+							Username string `json:"username"`
+						} `json:"initiatedBy"`
+					} `json:"operation"`
+					Phase     string    `json:"phase"`
+					Message   string    `json:"message"`
+					StartedAt time.Time `json:"startedAt"`
+				} `json:"operationState"`
+			} `json:"status"`
+		}
+		if err := zfsKubeJSON(ctx, l, &s, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+			return err
+		}
+		op := s.Status.OperationState
+		if (len(s.Operation) > 0 && string(s.Operation) != "null") || op.Operation.InitiatedBy.Username != p4SyncUser || !op.StartedAt.After(start) {
+			return fmt.Errorf("Argo CD has not finished the sync yet (last operation by %q, started %s: %s)", op.Operation.InitiatedBy.Username, op.StartedAt.Format(time.RFC3339), op.Phase)
+		}
+		if op.Phase != "Succeeded" {
+			return fmt.Errorf("the sync is %s: %s", op.Phase, op.Message)
+		}
+		return nil
+	})
 }
 
 // p4Bind creates claim (class "" for the default class) with a pod of the

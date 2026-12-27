@@ -385,6 +385,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `phase1/node-health-failed-units` | Install-layout acceptance (B13, §5): node2's health report, from the node-health script `bootyctl join` installs, lists a failed unit and is empty once the unit is reset. |
 | `phase2/watchdog-history-admin` | The admin side of the A1 probe: an admin can read the deploy watchdog's history route under OIDC. |
 | `phase2/watchdog-history-notify-token` | A1: the deploy watchdog calls the same route with the notify token, which must keep working under OIDC. |
+| `phase4/reclaim-class-change` | Z5: `platform storage --reclaim-policy Retain` and then `Delete` recreate both StorageClasses with the new policy, their Applications return to Synced and Healthy, and a sync that changes nothing keeps class `zfs-dataset`. |
 | `phase8/baseline` | Setup: records the image of fleet `bluefin` from phase 6, so phase 8 can put it back. |
 | `phase8/restore` | Teardown: deletes the probe fleet, turns image checks off, and puts fleet `bluefin` back on its image. |
 | `shadow/clean-start` | Shadow check 1 (spec §6.3): `/healthz` is OK, the logs and the data-dir changes are on the allow-list. |
