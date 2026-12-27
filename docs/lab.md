@@ -71,7 +71,7 @@ Phase N covers section N of the checklist:
 | 7 | telemetry | B | node1, ws1, ws2 |
 | 8 | image-checks | B | node1, ws1, ws2 |
 
-The first item of phase 6, `phase6/wave-b`, cordons, drains and shuts down node2, then starts ws1 and ws2, so the lab never runs all four VMs at once. Before it starts them it checks `MemAvailable` again and stops when it is below ws1's and ws2's 8.5 GiB. Phase 6 ends by decommissioning ws2 (while F16 is open the decommission gets 403 and ws2 stays enrolled); phases 7 and 8 use ws1.
+The first item of phase 6, `phase6/wave-b`, cordons, drains and shuts down node2, then starts ws1 and ws2, so the lab never runs all four VMs at once. Before it starts them it checks `MemAvailable` again and stops when it is below ws1's and ws2's 8.5 GiB. Phase 6 ends by decommissioning ws2; phases 7 and 8 use ws1.
 
 After each passing phase the lab takes a checkpoint into `checkpoints/phase<N>`. It shuts the VMs down cleanly, freezes their disks, and copies their NVRAM and TPM state, the lab Booty data dir, the registry and MinIO. The run stops at the first failed phase, so the newest checkpoint is the place to resume from with `run --from`. A resumed run is useful while fixing things, but it does not count for sign-off.
 
@@ -245,9 +245,7 @@ The current entries:
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
 | `phase6/deny-ws2` | F15 | `bootyctl fleet enrollments deny` sends an approval with `approved: false`, which Flight Control 1.4.1 ignores, so the request stays Pending while bootyctl prints `denied`. |
-| `phase6/rendered-resume` | F16 | Booty's Flight Control service identity may not resume devices, so `devices resume` gets 403. The drift check runs before it. |
 | `phase6/console` | F17 | With `--notty` Booty gives the console session no command, so the agent's `sudo` prints its usage and exits 1. |
-| `phase6/decommission-ws2` | F16 | Booty's Flight Control service identity may not decommission devices, so `devices decommission` gets 403 and ws2 stays enrolled. |
 | `phase7/enable-telemetry` | F18 | The collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. The item records F18 and commits the gate's opt-out. |
 | `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item also records F20 and applies the lab's own telemetry provider, which sends to port 443. |
 | `phase7/otel-cert` | F19 | Booty's certificate request is not in the agent's certs.d schema either, and the agent reads certs.d only at start, on SIGHUP and hourly. The item reloads the agent. |
@@ -269,7 +267,6 @@ The defects the lab tracks, and the items they fail:
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
   - F15: Flight Control ignores the approval `enrollments deny` sends. `phase6/deny-ws2`.
-  - F16: Booty's Flight Control service identity may not resume or decommission devices. `phase6/rendered-resume`, `phase6/decommission-ws2`.
   - F17: a `--notty` console session gets no command. `phase6/console`.
   - F18: the collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. `phase7/enable-telemetry`, which commits the gate's opt-out.
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
@@ -347,9 +344,9 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 89 | `bootyctl fleet enrollments` shows ws1. Run `approve <name> --fleet bluefin --ring canary`. | `phase6/approve-ws1`<br>`phase6/deny-ws2`<br>`phase6/reenroll-ws2` | ws2 is the second VM. It is denied, then enrolls again for the rollout. F15: the deny is ignored. |
 | 91 | `bootyctl fleet fleets apply -f bluefin.yaml` with 2+ devices. `rollout bluefin` shows per-batch progress. | `phase6/fleet-apply-first`<br>`phase6/rollout-v2`<br>`phase6/v3-bad-suspends`<br>`phase6/resume` | F1: the fleet is applied before any device enrolls. The bad image is v3. |
 | 93 | `bootyctl fleet fleets rollback bluefin --to <v> --confirm bluefin`. Expected: devices return to the old image. *Risk: a bricked fleet.* | `phase6/rollback-v1` |  |
-| 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` | F16: `devices resume` gets 403. |
+| 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` |  |
 | 95 | `bootyctl fleet console <device> --reason test`. Expected: an interactive shell, an audit entry with user and reason, and a cross-Origin WebSocket is rejected. | `phase6/console`<br>`phase6/console-cross-origin` | F17: a `--notty` console gets no shell. |
-| 96 | **DESTRUCTIVE (ws1 only)**: `bootyctl fleet devices decommission <name> --confirm <name>`. | `phase6/decommission-ws2` | The lab decommissions ws2, not ws1: phases 7 and 8 need ws1. F16: the decommission gets 403. |
+| 96 | **DESTRUCTIVE (ws1 only)**: `bootyctl fleet devices decommission <name> --confirm <name>`. | `phase6/decommission-ws2` | The lab decommissions ws2, not ws1: phases 7 and 8 need ws1. |
 | 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | The lab works around F18, F19, F20 and F21 and notes each (see [Defects](#defects)). |
 | 102 | `bootyctl fleet health <device>` and the web device panel show live data. | `phase7/fleet-health`<br>`phase7/web-device-panel` | Playwright. |
 | 103 | Stop ws1 or break an update. Expected: the workstation alerts (e.g. BootcUpdateFailing) fire and resolve. | `phase7/hot-textfile`<br>`phase7/hot-alert-fires`<br>`phase7/hot-alert-resolves`<br>`phase7/promtool-rules` | WorkstationHot fires and resolves live from a node_exporter textfile on ws1. promtool unit tests cover the rules whose `for` is too long to wait for, BootcUpdateFailing among them. |

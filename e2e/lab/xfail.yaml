@@ -58,18 +58,10 @@
   defect: F15
   issue: https://github.com/jeefy/booty/issues/130
   reason: bootyctl fleet enrollments deny (POST /api/fleet/enrollmentrequests/<name>/deny, pkg/server/fleet_api.go fleetDecide) sends Flight Control's PUT /api/v1/enrollmentrequests/<name>/approval with approved false, and Flight Control 1.4.1 acts only on approved true (internal/service/enrollmentrequest/handler.go ApproveEnrollmentRequest), so it stores nothing and answers 200 with the request's empty approval (null); bootyctl prints "denied <name>" while the request stays Pending, with no status.approval and no Denied condition, and `enrollments list --state denied` (pkg/fleet/resources.go State) never shows it
-- id: phase6/rendered-resume
-  defect: F16
-  issue: https://github.com/jeefy/booty/issues/131
-  reason: Booty calls Flight Control as its service identity (Dex client_credentials, pkg/platform/fleet.go renderDexFleetClient), whose only groups are flightctl-operator and flightctl-installer (FleetServiceRoleGroup, FleetInstallerRoleGroup), and in Flight Control 1.4.1's static authorization (internal/auth/authz/static.go) neither role grants update on devices/resume, so `bootyctl fleet devices resume` (POST /api/v1/deviceactions/resume, pkg/fleet/devices.go ResumeDevice) gets 403 Forbidden; the item's `devices rendered` drift check runs before the resume
 - id: phase6/console
   defect: F17
   issue: https://github.com/jeefy/booty/issues/132
   reason: with --notty, `bootyctl fleet console` asks for tty=false, and Booty gives the console session no command (pkg/server/fleet_console.go consoleMetadata never sets Command), so the flightctl agent (1.4.1 and 1.4.2, internal/agent/device/console/session.go buildBashCommand) runs `sudo -u <user> --non-interactive` with nothing to run, which prints sudo's usage and exits 1; a scripted, non-TTY console never gets a shell, and the item's console.start audit check is not reached
-- id: phase6/decommission-ws2
-  defect: F16
-  issue: https://github.com/jeefy/booty/issues/131
-  reason: Booty calls Flight Control as its service identity (Dex client_credentials, pkg/platform/fleet.go renderDexFleetClient), whose only groups are flightctl-operator and flightctl-installer (FleetServiceRoleGroup, FleetInstallerRoleGroup), and in Flight Control 1.4.1's static authorization (internal/auth/authz/static.go) neither role grants update on devices/decommission, so `bootyctl fleet devices decommission` (PUT /api/v1/devices/<name>/decommission, pkg/fleet/devices.go DecommissionDevice) gets 403 Forbidden and ws2 stays enrolled in fleet bluefin
 - id: phase7/enable-telemetry
   defect: F18
   issue: https://github.com/jeefy/booty/issues/148

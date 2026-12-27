@@ -21,8 +21,8 @@ import (
 )
 
 // EnrollmentSigner is flightctl's signer for agent enrollment certificates.
-// The API signs CSRs for it as soon as an authorised user (admin or the
-// flightctl-installer role) creates them.
+// The API signs CSRs for it as soon as an authorised user (the admin,
+// org-admin or installer role) creates them.
 const EnrollmentSigner = "flightctl.io/enrollment"
 
 // Enrollment bundle validity bounds.
@@ -166,7 +166,7 @@ func (c *Client) CreateEnrollmentBundle(ctx context.Context, o BundleOptions) (*
 			}
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("CSR %s was not signed within %s (does Booty's identity have the flightctl-installer role?)", name, o.PollTimeout)
+			return nil, fmt.Errorf("CSR %s was not signed within %s (does Booty's identity have the flightctl-org-admin role?)", name, o.PollTimeout)
 		}
 		select {
 		case <-ctx.Done():

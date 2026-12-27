@@ -48,6 +48,15 @@ type Server struct {
 	Decommissions map[string]string
 	// Consoles records console sessions (see console.go).
 	Consoles []ConsoleSession
+	// Groups, when not nil, go into the tokens the issuer mints, and the
+	// API checks every request against Flight Control 1.4.1's roles for
+	// the token's groups (authz.go), answering 403 "Forbidden" as Flight
+	// Control does. With nil Groups the token "idt" may do everything.
+	Groups []string
+	// Tokens counts the tokens the issuer has minted.
+	Tokens int
+	// tokenGroups holds the groups of each token minted with Groups set.
+	tokenGroups map[string][]string
 }
 
 // CAPEM is the server certificate, for fleet.Config.CAPEM/IssuerCAPEM.
@@ -66,7 +75,7 @@ func New() *Server {
 		ERs: map[string]*fleet.EnrollmentRequest{}, Devices: map[string]*fleet.Device{},
 		Fleets: map[string]*fleet.Fleet{}, TVs: map[string][]fleet.TemplateVersion{},
 		RSs: map[string]*fleet.ResourceSync{}, Repos: map[string]*fleet.Repository{}, CSRs: map[string]map[string]any{}, Approvals: map[string]fleet.Approval{},
-		Rendered: map[string]json.RawMessage{}, Decommissions: map[string]string{},
+		Rendered: map[string]json.RawMessage{}, Decommissions: map[string]string{}, tokenGroups: map[string][]string{},
 	}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	return s
@@ -283,11 +292,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"issuer": s.URL, "token_endpoint": s.URL + "/token", "authorization_endpoint": s.URL + "/auth", "jwks_uri": s.URL + "/keys"})
 		return
 	case "/token":
-		write(w, 200, map[string]any{"access_token": "at", "id_token": "idt", "token_type": "bearer", "expires_in": 3600})
+		write(w, 200, map[string]any{"access_token": "at", "id_token": s.mint(), "token_type": "bearer", "expires_in": 3600})
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer idt" {
-		write(w, 401, map[string]any{"message": "unauthorized"})
+	if code := s.authorize(r); code != http.StatusOK {
+		msg := map[int]string{http.StatusUnauthorized: "unauthorized", http.StatusForbidden: "Forbidden"}[code]
+		write(w, code, map[string]any{"code": code, "message": msg})
 		return
 	}
 	if strings.HasPrefix(p, "/ws/v1/devices/") && strings.HasSuffix(p, "/console") {
@@ -502,6 +512,39 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		notFound(w)
 	}
+}
+
+// mint issues a token: "idt" while Groups is nil, else a new token
+// bound to the current Groups.
+func (s *Server) mint() string {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	s.Tokens++
+	if s.Groups == nil {
+		return "idt"
+	}
+	tok := "idt-" + strconv.Itoa(s.Tokens)
+	s.tokenGroups[tok] = append([]string{}, s.Groups...)
+	return tok
+}
+
+// authorize is 401 for an unknown token, 403 when the token's groups lack
+// the role r needs, else 200.
+func (s *Server) authorize(r *http.Request) int {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "idt" {
+		return http.StatusOK
+	}
+	s.Mu.Lock()
+	groups, ok := s.tokenGroups[tok]
+	s.Mu.Unlock()
+	if !ok {
+		return http.StatusUnauthorized
+	}
+	if res, verb := permission(r); res != "" && !allowed(groups, res, verb) {
+		return http.StatusForbidden
+	}
+	return http.StatusOK
 }
 
 var (

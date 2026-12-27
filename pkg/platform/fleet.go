@@ -43,6 +43,11 @@ const (
 	// FleetInstallerRoleGroup lets Booty create enrollment certificates
 	// (certificatesigningrequests create), which flightctl-operator lacks.
 	FleetInstallerRoleGroup = "flightctl-installer"
+	// FleetOrgAdminRoleGroup is Flight Control's org-admin role: every
+	// resource in the organization. Booty resumes and decommissions
+	// devices, which flightctl-operator and flightctl-installer may not
+	// do (F16).
+	FleetOrgAdminRoleGroup = "flightctl-org-admin"
 	// FleetClientSecretName (namespace flightctl, keys clientID and
 	// clientSecret) is the OIDC client Booty uses (client_credentials).
 	FleetClientSecretName = "booty-fleet-client"
@@ -211,7 +216,8 @@ global:
         type: static
         organizationName: %s
       usernameClaim: ["preferred_username"]
-      # Group names flightctl-admin|operator|viewer|installer become roles.
+      # Group names flightctl-admin|org-admin|operator|viewer|installer
+      # become roles.
       roleAssignment:
         type: dynamic
         claimPath: ["groups"]
@@ -479,7 +485,8 @@ var (
 
 // renderDexFleetClient adds the flightctl static client to the bundled Dex:
 // confidential, client_credentials for Booty's service identity (tokens
-// carry the flightctl-operator and flightctl-installer groups).
+// carry the flightctl-org-admin, flightctl-operator and flightctl-installer
+// groups).
 func renderDexFleetClient(st State) string {
 	return fmt.Sprintf(`    - id: %s
       name: Flight Control
@@ -488,7 +495,8 @@ func renderDexFleetClient(st State) string {
         groups:
           - %s
           - %s
-`, yamlQuote(st.FleetClientID()), FleetServiceRoleGroup, FleetInstallerRoleGroup)
+          - %s
+`, yamlQuote(st.FleetClientID()), FleetOrgAdminRoleGroup, FleetServiceRoleGroup, FleetInstallerRoleGroup)
 }
 
 // FleetSecretsInput are the credentials SyncFleetSecrets stores.
