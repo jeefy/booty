@@ -265,7 +265,8 @@ Enable with `bootyctl platform fleet --telemetry` (requires `monitoring: prometh
 Path: device otelcol → `telemetry.<fleet domain>:443` (TLS passthrough, device mTLS)
 → flightctl telemetry gateway → in-cluster OTel collector (`fleet-telemetry` ns)
 → Prometheus exporter scraped by a ServiceMonitor. Metrics only; journald logs
-are not collected because no log store exists.
+are not collected because no log store exists. Turning telemetry on or off
+restarts the telemetry gateway, which reads its forward only at start.
 
 Add the config provider to a fleet with `bootyctl fleet telemetry <fleet>`
 (`--off` removes it) or the "Workstation telemetry" toggle in the fleet editor.

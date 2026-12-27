@@ -123,3 +123,67 @@ func TestTelemetryEndpointOnFleetListener(t *testing.T) {
 	}
 	t.Errorf("devices send telemetry to %s:%s, but homelab-gateway serves %s over TLS only on ports %v", host, port, host, ports)
 }
+
+// F21: while telemetry is on, Booty's flightctl values set an env on the
+// telemetry gateway that names the forward, and drop it when telemetry is
+// off, so the toggle changes the gateway's pod template (no helm needed).
+func TestTelemetryForwardEnv(t *testing.T) {
+	forwardEnv := func(st State) []any {
+		t.Helper()
+		var v struct {
+			TelemetryGateway struct {
+				ExtraEnvs []struct {
+					Name  string `yaml:"name"`
+					Value string `yaml:"value"`
+				} `yaml:"extraEnvs"`
+			} `yaml:"telemetryGateway"`
+		}
+		if err := yaml.Unmarshal(RenderAddonFiles("http://git/r.git", st)["flightctl/values.yaml"], &v); err != nil {
+			t.Fatal(err)
+		}
+		var vals []any
+		for _, e := range v.TelemetryGateway.ExtraEnvs {
+			if e.Name == TelemetryForwardEnv {
+				vals = append(vals, e.Value)
+			}
+		}
+		return vals
+	}
+	on := telemetryState(t)
+	off := on
+	off.Addons.Fleet.Telemetry = false
+	if got := forwardEnv(on); !slices.Equal(got, []any{TelemetryCollectorOTLP}) {
+		t.Errorf("telemetry on: telemetryGateway.extraEnvs %s = %v, want [%s]", TelemetryForwardEnv, got, TelemetryCollectorOTLP)
+	}
+	if got := forwardEnv(off); len(got) != 0 {
+		t.Errorf("telemetry off: telemetryGateway.extraEnvs %s = %v, want none", TelemetryForwardEnv, got)
+	}
+}
+
+// F21: the flightctl telemetry gateway reads its ConfigMap only at start, and
+// chart 1.4.1's Deployment carries no checksum of it. Turning telemetry on or
+// off must change the gateway's pod template, or the running gateway keeps
+// the forward it started with.
+func TestTelemetryToggleRestartsGateway(t *testing.T) {
+	podTemplate := func(st State) string {
+		t.Helper()
+		values := string(RenderAddonFiles("http://git/r.git", st)["flightctl/values.yaml"])
+		docs := helmTemplate(t, "flightctl", FleetNamespace, "oci://quay.io/flightctl/charts/flightctl", "", FleetChartVersion, values)
+		d := findObject(docs, "Deployment", "flightctl-telemetry-gateway")
+		if d == nil {
+			t.Fatal("no Deployment flightctl-telemetry-gateway")
+		}
+		spec, _ := d["spec"].(map[string]any)
+		b, err := yaml.Marshal(spec["template"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	on := telemetryState(t)
+	off := on
+	off.Addons.Fleet.Telemetry = false
+	if podTemplate(on) == podTemplate(off) {
+		t.Error("the flightctl-telemetry-gateway pod template is the same with telemetry on and off, so a toggle leaves the running gateway on its old forward")
+	}
+}

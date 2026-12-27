@@ -5,6 +5,7 @@ package lab_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -191,7 +192,7 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 
 	l.Item(t, "otlp-in-prometheus", 25*time.Minute, func(c *labtest.C) {
 		dev := p7Device(c)
-		p7GatewayF21(c)
+		p7GatewayForward(c)
 		if err := p7WaitSeries(c, 15*time.Minute,
 			fmt.Sprintf(`system_uptime_seconds{device_id=%q}`, dev),
 			fmt.Sprintf(`booty:workstation_last_report_timestamp{device_id=%q}`, dev),
@@ -350,56 +351,32 @@ func p7DropGoneNode(c *labtest.C, m labenv.Machine) {
 	l.Note("phase 7: deleted the Node of %s, shut off since wave B, so Argo CD can finish monitoring syncs", m.Name)
 }
 
-// p7GatewayF21 restarts the telemetry gateway when it runs without the
-// forward its ConfigMap has (F21) and waits for it to log that forward.
-func p7GatewayF21(c *labtest.C) {
+// p7GatewayForward waits for the telemetry gateway to log the forward to the
+// in-cluster collector. The gateway reads it only at start; the env Booty
+// sets with it (platform.TelemetryForwardEnv) rolls the gateway when
+// telemetry is turned on.
+func p7GatewayForward(c *labtest.C) {
 	l := c.Lab()
 	ns := platform.FleetNamespace
-	cm, err := l.Node1.Kubectl(c.Ctx(), "-n", ns, "get", "configmap", telemetrylab.TelemetryGatewayConfig, "-o", `jsonpath={.data.config\.yaml}`)
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	if !strings.Contains(cm, platform.TelemetryCollectorOTLP) {
-		c.Logf("ConfigMap %s/%s does not forward to %s; not checking F21", ns, telemetrylab.TelemetryGatewayConfig, platform.TelemetryCollectorOTLP)
-		return
-	}
-	forward := func(ctx context.Context) (string, bool, error) {
+	err := labenv.Eventually(c.Ctx(), 5*time.Minute, 10*time.Second, func(ctx context.Context) error {
 		log, err := l.Node1.Kubectl(ctx, "-n", ns, "logs", "deploy/"+telemetrylab.TelemetryGateway, "--limit-bytes=65536")
-		if err != nil {
-			return "", false, err
-		}
-		return telemetrylab.GatewayForward(log)
-	}
-	got, found, err := forward(c.Ctx())
-	switch {
-	case err != nil:
-		c.Fatalf("the telemetry gateway's config: %v", err)
-	case !found:
-		c.Logf("the telemetry gateway's log has no config line; not checking F21")
-		return
-	case got == platform.TelemetryCollectorOTLP:
-		return
-	}
-	c.Errorf("F21: ConfigMap %s/%s forwards to %s, but the running %s started with forward %q and nothing restarts it; the lab deletes its pod",
-		ns, telemetrylab.TelemetryGatewayConfig, platform.TelemetryCollectorOTLP, telemetrylab.TelemetryGateway, got)
-	if _, err := l.Node1.Kubectl(c.Ctx(), "-n", ns, "delete", "pod", "-l", telemetrylab.TelemetryGatewayPods, "--wait=true", "--timeout=2m"); err != nil {
-		c.Fatalf("restart %s: %v", telemetrylab.TelemetryGateway, err)
-	}
-	err = labenv.Eventually(c.Ctx(), 5*time.Minute, 10*time.Second, func(ctx context.Context) error {
-		got, _, err := forward(ctx)
 		if err != nil {
 			return err
 		}
-		if got != platform.TelemetryCollectorOTLP {
-			return fmt.Errorf("%s forwards to %q", telemetrylab.TelemetryGateway, got)
+		got, found, err := telemetrylab.GatewayForward(log)
+		switch {
+		case err != nil:
+			return err
+		case !found:
+			return errors.New("its log has no config line")
+		case got != platform.TelemetryCollectorOTLP:
+			return fmt.Errorf("it runs with forward %q", got)
 		}
 		return nil
 	})
 	if err != nil {
-		c.Fatalf("the restarted %s: %v", telemetrylab.TelemetryGateway, err)
+		c.Fatalf("%s/%s does not forward to %s: %v", ns, telemetrylab.TelemetryGateway, platform.TelemetryCollectorOTLP, err)
 	}
-	c.Logf("F21 workaround: restarted %s, which now forwards to %s", telemetrylab.TelemetryGateway, platform.TelemetryCollectorOTLP)
-	l.Note("phase 7 (F21): restarted %s so it forwards to the in-cluster collector", telemetrylab.TelemetryGateway)
 }
 
 // p7WaitSeries waits until every query returns at least one sample.

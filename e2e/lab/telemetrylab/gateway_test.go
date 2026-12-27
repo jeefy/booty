@@ -26,7 +26,7 @@ func TestGatewayForward(t *testing.T) {
 		found           bool
 	}{
 		{"forwarding", start + withForward + listening, platform.TelemetryCollectorOTLP, true},
-		{"F21: started before the forward", start + noForward + listening, "", true},
+		{"started before the forward", start + noForward + listening, "", true},
 		{"empty forward", start + gatewayLine(`{"forward":{"endpoint":""}}`), "", true},
 		{"the last config wins", noForward + withForward, platform.TelemetryCollectorOTLP, true},
 		{"no config line", start + listening, "", false},

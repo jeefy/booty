@@ -204,6 +204,13 @@ template:
 `, imagecheck.PodTemplateName, imagecheck.Namespace, imagecheck.DefaultTrivyImage, imagecheck.DefaultCosignImage)
 }
 
+// TelemetryForwardEnv is set on the flightctl telemetry gateway to its
+// forward endpoint while telemetry is on. The gateway reads its ConfigMap
+// only at start, and the chart's Deployment carries no checksum of it, so
+// this env is what changes the pod template, and restarts the gateway, when
+// telemetry is turned on or off.
+const TelemetryForwardEnv = "BOOTY_TELEMETRY_FORWARD"
+
 // telemetryGatewayValues forwards the flightctl telemetry gateway to the
 // in-cluster collector when telemetry is on.
 func telemetryGatewayValues(st State) string {
@@ -215,7 +222,12 @@ func telemetryGatewayValues(st State) string {
 # Plain OTLP/HTTP inside the cluster (an http:// URL selects the gateway's
 # otlphttp exporter without TLS).
 telemetryGateway:
+  # The gateway reads the forward only at start: this env restarts it when
+  # telemetry is turned on or off.
+  extraEnvs:
+    - name: %s
+      value: %s
   forward:
     endpoint: %s
-`, TelemetryCollectorOTLP)
+`, TelemetryForwardEnv, yamlQuote(TelemetryCollectorOTLP), TelemetryCollectorOTLP)
 }

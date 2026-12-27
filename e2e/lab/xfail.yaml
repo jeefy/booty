@@ -54,7 +54,3 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase7/otlp-in-prometheus
-  defect: F21
-  issue: https://github.com/jeefy/booty/issues/135
-  reason: '`platform fleet --telemetry` sets the flightctl telemetry gateway''s forward to the in-cluster collector only in the flightctl values (pkg/platform/telemetry.go telemetryGatewayValues), which the chart turns into ConfigMap flightctl-telemetry-gateway-config; the gateway reads it at start and its Deployment carries no checksum of it, so the running gateway keeps the config it started with, logs no forward, and drops what devices send, and none of ws1''s OTLP series reach Prometheus. The item records F21, deletes the gateway''s pod and waits for it to log the forward before it waits for the series'

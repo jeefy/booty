@@ -9,20 +9,11 @@ import (
 	"strings"
 )
 
-// F21: `bootyctl platform fleet --telemetry` sets the telemetry gateway's
-// forward to the in-cluster collector (platform.TelemetryCollectorOTLP) in
-// its ConfigMap only. The gateway reads that file at start, and its
-// Deployment carries no checksum of it, so the running gateway keeps
-// dropping what devices send until something restarts it.
-const (
-	// TelemetryGateway is the gateway's Deployment in
-	// platform.FleetNamespace.
-	TelemetryGateway = "flightctl-telemetry-gateway"
-	// TelemetryGatewayConfig is its ConfigMap, with key config.yaml.
-	TelemetryGatewayConfig = "flightctl-telemetry-gateway-config"
-	// TelemetryGatewayPods selects its pods.
-	TelemetryGatewayPods = "flightctl.service=flightctl-telemetry-gateway"
-)
+// TelemetryGateway is the flightctl telemetry gateway's Deployment in
+// platform.FleetNamespace. `bootyctl platform fleet --telemetry` sets its
+// forward to the in-cluster collector (platform.TelemetryCollectorOTLP), and
+// the gateway logs the config it started with.
+const TelemetryGateway = "flightctl-telemetry-gateway"
 
 const usingConfig = "Using config: "
 
