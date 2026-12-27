@@ -31,16 +31,16 @@ func valueAt(t *testing.T, values string, path ...string) (any, bool) {
 // distribution is k0s, as in State.KubeletDir.
 func TestRenderSpegelValuesK0sPaths(t *testing.T) {
 	for _, tc := range []struct {
-		name, distribution, sock, content string
+		name, distribution, sock, content, registry string
 	}{
-		{"k0s", DistributionK0s, "/run/k0s/containerd.sock", "/var/lib/k0s/containerd/io.containerd.content.v1.content"},
-		{"empty is k0s", "", "/run/k0s/containerd.sock", "/var/lib/k0s/containerd/io.containerd.content.v1.content"},
-		{"kubeadm keeps the chart defaults", DistributionKubeadm, "", ""},
+		{"k0s", DistributionK0s, "/run/k0s/containerd.sock", "/var/lib/k0s/containerd/io.containerd.content.v1.content", "/etc/containerd/certs.d"},
+		{"empty is k0s", "", "/run/k0s/containerd.sock", "/var/lib/k0s/containerd/io.containerd.content.v1.content", "/etc/containerd/certs.d"},
+		{"kubeadm keeps the chart defaults", DistributionKubeadm, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := State{ClusterDistribution: tc.distribution}
 			values := renderSpegelValues(st, st.Addons.Spegel)
-			for key, want := range map[string]string{"containerdSock": tc.sock, "containerdContentPath": tc.content} {
+			for key, want := range map[string]string{"containerdSock": tc.sock, "containerdContentPath": tc.content, "containerdRegistryConfigPath": tc.registry} {
 				got, ok := valueAt(t, values, "spegel", key)
 				switch {
 				case want == "" && ok:
@@ -48,9 +48,6 @@ func TestRenderSpegelValuesK0sPaths(t *testing.T) {
 				case want != "" && got != want:
 					t.Errorf("spegel.%s = %v, want %q", key, got, want)
 				}
-			}
-			if got, ok := valueAt(t, values, "spegel", "containerdRegistryConfigPath"); ok {
-				t.Errorf("spegel.containerdRegistryConfigPath = %v, want it unset: containerd's default config_path already reads /etc/containerd/certs.d", got)
 			}
 		})
 	}

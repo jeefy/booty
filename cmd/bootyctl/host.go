@@ -184,6 +184,8 @@ func newUpCmd() *cobra.Command {
 					dataDir, endpoint, cniName, k0sVersion, monitoring, exposure)
 				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", platform.DefaultEnvFile, envContent)
 				_, _ = fmt.Fprintf(out, "\n--- /etc/systemd/system/%s ---\n%s", k0s.ControllerUnit, k0sUnit)
+				drop := k0s.ContainerdRegistryFile()
+				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", drop.Path, drop.Contents)
 				_, _ = fmt.Fprintf(out, "\n--- /etc/systemd/system/%s ---\n%s", platform.BootyServiceUnit, bootyUnit)
 				return nil
 			}
@@ -258,6 +260,9 @@ func newUpCmd() *cobra.Command {
 				return fmt.Errorf("rendering k0s.yaml: %w", err)
 			}
 			if err := writeFileMode(k0s.ConfigPath, k0sYAML, 0o600); err != nil {
+				return err
+			}
+			if err := writeK0sFile(out, k0s.ContainerdRegistryFile()); err != nil {
 				return err
 			}
 			secretsYAML, err := renderK0sBootstrapSecrets(tokStore)
@@ -375,7 +380,7 @@ func newUpCmd() *cobra.Command {
 	cmd.Flags().StringVar(&dataDir, "data-dir", platform.DefaultDataDir, "Booty data directory")
 	cmd.Flags().IntVar(&httpPort, "http-port", 8080, "HTTP port for booty.service")
 	cmd.Flags().StringVar(&cniName, "cni", cni.Cilium, "CNI plugin (cilium, calico, flannel, none)")
-	cmd.Flags().StringVar(&k0sVersion, "k0s-version", k0s.DefaultVersion, "Pinned k0s version to install")
+	cmd.Flags().StringVar(&k0sVersion, "k0s-version", k0s.DefaultVersion, "Pinned k0s version to install (v1.36 or later)")
 	cmd.Flags().StringVar(&bootyBin, "booty-bin", "", bootyBinUsage)
 	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
 	cmd.Flags().StringVar(&monitoring, "monitoring", string(platform.MonitoringLite), "Monitoring profile: 'lite' (default) or 'prometheus'")
@@ -454,8 +459,8 @@ func newJoinCmd() *cobra.Command {
 			}
 
 			if dryRun {
-				_, _ = fmt.Fprintf(out, "[dry-run] Would enroll %s (%s, arch=%s) against %s, install k0s to %s, and start %s\n",
-					hostname, macAddr, k0s.NormalizeArch(runtime.GOARCH), bootyURL, k0sBin, k0s.WorkerUnit)
+				_, _ = fmt.Fprintf(out, "[dry-run] Would enroll %s (%s, arch=%s) against %s, install k0s to %s, write %s, and start %s\n",
+					hostname, macAddr, k0s.NormalizeArch(runtime.GOARCH), bootyURL, k0sBin, k0s.ContainerdRegistryDropIn, k0s.WorkerUnit)
 				return nil
 			}
 
@@ -499,6 +504,9 @@ func newJoinCmd() *cobra.Command {
 				return fmt.Errorf("downloading k0s: %w", err)
 			}
 			if err := writeFileMode(k0s.TokenPath, []byte(enrolled.JoinToken+"\n"), 0o600); err != nil {
+				return err
+			}
+			if err := writeK0sFile(out, k0s.ContainerdRegistryFile()); err != nil {
 				return err
 			}
 			if err := writeFileMode(filepath.Join("/etc/systemd/system", k0s.WorkerUnit), []byte(workerUnit), 0o644); err != nil {
@@ -663,6 +671,21 @@ func writeFileMode(path string, data []byte, mode os.FileMode) error {
 		return fmt.Errorf("mkdir %s: %w", filepath.Dir(path), err)
 	}
 	return config.WriteFileAtomic(path, data, mode)
+}
+
+// writeK0sFile writes a file k0s.Render also puts on PXE and Bluefin nodes.
+// It leaves a file that already has f's contents and mode alone: k0s
+// restarts containerd on every write in its containerd.d directory, even one
+// with the same bytes, so a re-run of up or join would restart it (B24).
+func writeK0sFile(out io.Writer, f k0s.File) error {
+	mode := os.FileMode(f.Mode)
+	if fi, err := os.Stat(f.Path); err == nil && fi.Mode() == mode {
+		if old, err := os.ReadFile(f.Path); err == nil && string(old) == f.Contents {
+			_, _ = fmt.Fprintf(out, "Keeping %s (unchanged)\n", f.Path)
+			return nil
+		}
+	}
+	return writeFileMode(f.Path, []byte(f.Contents), mode)
 }
 
 func runSystemctl(ctx context.Context, args ...string) error {

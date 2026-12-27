@@ -87,7 +87,9 @@ func TestReleasePins(t *testing.T) {
 	if got := ChecksumsURL(DefaultVersion); got != "https://github.com/k0sproject/k0s/releases/download/v1.36.4%2Bk0s.0/sha256sums.txt" {
 		t.Fatalf("checksums URL: %s", got)
 	}
-	for v, ok := range map[string]bool{DefaultVersion: true, "v1.36.5+k0s.1": true, "1.36.4": false, "v1.36.4": false, "v1.36.4+k0s.0; rm": false, "": false} {
+	for v, ok := range map[string]bool{DefaultVersion: true, "v1.36.5+k0s.1": true, "v1.36.0+k0s.0": true, "v1.40.0+k0s.0": true, "v2.0.0+k0s.0": true,
+		"v1.35.9+k0s.0": false, "v1.9.0+k0s.0": false, "v0.99.0+k0s.0": false, "v1.99999999999999999999.0+k0s.0": false,
+		"1.36.4": false, "v1.36.4": false, "v1.36.4+k0s.0; rm": false, "": false} {
 		if err := ValidateVersion(v); (err == nil) != ok {
 			t.Errorf("ValidateVersion(%q)=%v", v, err)
 		}
@@ -237,10 +239,14 @@ func TestRenderWorker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(n.Files) != 1 || n.Files[0].Path != TokenPath || n.Files[0].Mode != 0o600 || n.Files[0].Contents != o.WorkerToken+"\n" {
-			t.Fatalf("%s: worker files: %+v", os, n.paths())
+		if got, want := strings.Join(n.paths(), ","), ContainerdRegistryDropIn+","+TokenPath; got != want {
+			t.Fatalf("%s: worker files %s, want %s", os, got, want)
 		}
-		join, err := token.ParseK0s(strings.TrimSpace(n.Files[0].Contents))
+		tf := n.file(t, TokenPath)
+		if tf.Mode != 0o600 || tf.Contents != o.WorkerToken+"\n" {
+			t.Fatalf("%s: token file %+v", os, tf)
+		}
+		join, err := token.ParseK0s(strings.TrimSpace(tf.Contents))
 		if err != nil || join.Server != "https://10.77.0.40:6443" || join.Role != Worker || join.Token != bootstrapToken {
 			t.Fatalf("%s: token decodes to %+v (%v)", os, join, err)
 		}

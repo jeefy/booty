@@ -13,6 +13,7 @@ func TestUpDestinations(t *testing.T) {
 	base := []string{
 		"/var/lib/booty/bin",
 		"/etc/k0s",
+		"/etc/k0s/containerd.d",
 		"/var/lib/k0s/pki",
 		"/var/lib/k0s/manifests/booty",
 		"/etc/booty",
@@ -40,8 +41,8 @@ func TestJoinDestinations(t *testing.T) {
 		l    platform.Layout
 		want []string
 	}{
-		{platform.UsrLocal, []string{"/usr/local/bin", "/etc/k0s", "/etc/systemd/system", "/usr/local/lib/booty"}},
-		{platform.VarLib, []string{"/var/lib/booty/bin", "/etc/k0s", "/etc/systemd/system", "/var/lib/booty/libexec"}},
+		{platform.UsrLocal, []string{"/usr/local/bin", "/etc/k0s", "/etc/k0s/containerd.d", "/etc/systemd/system", "/usr/local/lib/booty"}},
+		{platform.VarLib, []string{"/var/lib/booty/bin", "/etc/k0s", "/etc/k0s/containerd.d", "/etc/systemd/system", "/var/lib/booty/libexec"}},
 	} {
 		if got := joinDestinations(tc.l.K0sBin(), tc.l); !slices.Equal(got, tc.want) {
 			t.Errorf("joinDestinations(%s) = %q, want %q", tc.l.Name, got, tc.want)

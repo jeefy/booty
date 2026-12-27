@@ -19,6 +19,7 @@ func upDestinations(k0sBin, dataDir, cniName string) []string {
 	dirs := []string{
 		filepath.Dir(k0sBin),
 		k0s.ConfigDir,
+		k0s.ContainerdDropInDir,
 		k0s.PKIDir,
 		k0s.ManifestsDir,
 		filepath.Dir(platform.DefaultEnvFile),
@@ -36,6 +37,7 @@ func joinDestinations(k0sBin string, l platform.Layout) []string {
 	return []string{
 		filepath.Dir(k0sBin),
 		k0s.ConfigDir,
+		k0s.ContainerdDropInDir,
 		systemdUnitDir,
 		filepath.Dir(l.HealthScript),
 	}

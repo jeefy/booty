@@ -160,8 +160,9 @@ func firewallScript() string {
 // containerdFiles are the files that make k0s's containerd pull the #104
 // image from the lab registry and docker.io images through the lab cache
 // (spec §4.4). They are hosts.toml files only. k0s's containerd reads
-// /etc/containerd/certs.d through containerd's default config_path, as on
-// a user's host, so phase1/spegel-mirror tests that default (B5).
+// /etc/containerd/certs.d through the drop-in `bootyctl up` and `join`
+// write, as on a user's host, so phase1/dockerio-cache and
+// phase1/spegel-mirror test that drop-in (B24).
 func containerdFiles() map[string]string {
 	ca := fmt.Sprintf("  ca = %q\n", NodeCAPath)
 	return map[string]string{
@@ -173,10 +174,10 @@ func containerdFiles() map[string]string {
 }
 
 // StaleContainerdDropIn is the k0s containerd drop-in that ProvisionNode
-// wrote before B5's fix. It set config_path to /etc/containerd/certs.d
-// itself, so pulls read certs.d whatever containerd's default is. A phase 0
-// checkpoint taken before the fix still has it, so phase 1 removes it from
-// each node before k0s first starts there.
+// wrote before B5's fix. It set config_path to /etc/containerd/certs.d,
+// as Booty's own drop-in now does (B24). A phase 0 checkpoint taken before
+// B5's fix still has it, so phase 1 removes it from each node before k0s
+// first starts there, and the run tests Booty's drop-in alone.
 const StaleContainerdDropIn = "/etc/k0s/containerd.d/booty-lab-registry.toml"
 
 // writeScript writes stdin to path with mode 0644, creating the parent

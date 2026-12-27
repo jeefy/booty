@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,16 @@ const (
 	// /var/lib/containerd/io.containerd.content.v1.content.
 	ContainerdSocket     = "/run/k0s/containerd.sock"
 	ContainerdContentDir = ContainerdDir + "/io.containerd.content.v1.content"
+
+	// ContainerdDropInDir is where k0s's containerd.toml imports extra
+	// containerd config from; k0s restarts containerd when a file there
+	// changes. ContainerdRegistryDropIn is Booty's file in it.
+	ContainerdDropInDir      = ConfigDir + "/containerd.d"
+	ContainerdRegistryDropIn = ContainerdDropInDir + "/booty-registry.toml"
+	// RegistryConfigDir is the registry host directory (hosts.toml per
+	// registry) containerd reads on every k0s node, and the one Spegel
+	// writes its mirror config into.
+	RegistryConfigDir = "/etc/containerd/certs.d"
 
 	ScriptDir          = "/opt/booty"
 	ClusterReadyScript = ScriptDir + "/cluster-ready.sh"
@@ -110,12 +121,20 @@ const (
 )
 
 // VersionPattern is what --k0sVersion must look like: a k0s release tag.
-var VersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+\+k0s\.[0-9]+$`)
+var VersionPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.[0-9]+\+k0s\.[0-9]+$`)
 
-// ValidateVersion rejects anything but a k0s release tag.
+// ValidateVersion rejects anything but a k0s release tag of v1.36 or
+// later. Older k0s releases bundle containerd 1.7, which refuses to start
+// with the version 3 config in ContainerdRegistryFile.
 func ValidateVersion(v string) error {
-	if !VersionPattern.MatchString(v) {
+	m := VersionPattern.FindStringSubmatch(v)
+	if m == nil {
 		return fmt.Errorf("invalid --%s %q: must be a k0s release tag such as %s", config.K0sVersion, v, DefaultVersion)
+	}
+	major, errMajor := strconv.Atoi(m[1])
+	minor, errMinor := strconv.Atoi(m[2])
+	if errMajor != nil || errMinor != nil || major < 1 || major == 1 && minor < 36 {
+		return fmt.Errorf("unsupported --%s %q: Booty needs k0s v1.36 or later, the first with containerd 2", config.K0sVersion, v)
 	}
 	return nil
 }
@@ -280,8 +299,29 @@ func Render(o Options) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	n.Files = append(n.Files, ContainerdRegistryFile())
 	sort.Slice(n.Files, func(i, j int) bool { return n.Files[i].Path < n.Files[j].Path })
 	return n, nil
+}
+
+// containerdRegistryDropIn sets the CRI registry config_path to the single
+// directory RegistryConfigDir. containerd 2.x defaults config_path to
+// "/etc/containerd/certs.d:/etc/docker/certs.d", but the transfer service
+// it pulls images with since 2.1 treats config_path as one directory, so
+// with the default no hosts.toml applies and every pull goes straight to
+// the upstream registry (containerd#14747). version = 3 matches k0s's own
+// containerd.toml; k0s refuses to start with an older-version drop-in.
+const containerdRegistryDropIn = `version = 3
+
+[plugins."io.containerd.cri.v1.images".registry]
+  config_path = "` + RegistryConfigDir + `"
+`
+
+// ContainerdRegistryFile is the containerd drop-in every k0s node gets,
+// written before k0s starts so that containerd's first pull already reads
+// RegistryConfigDir.
+func ContainerdRegistryFile() File {
+	return File{Path: ContainerdRegistryDropIn, Mode: 0o644, Contents: containerdRegistryDropIn}
 }
 
 func (n *Node) worker(o Options, p platform) error {

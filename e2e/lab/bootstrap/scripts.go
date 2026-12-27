@@ -47,7 +47,7 @@ func ApplyScript(manifest string) string {
 
 // SpegelHostsFile is the mirror config Spegel writes for docker.io on each
 // node, in /etc/containerd/certs.d: the directory the chart mounts and the
-// first one containerd's default config_path names. Phase 0 writes the same
+// one Booty's containerd drop-in sets as config_path. Phase 0 writes the same
 // file first (infra.ProvisionNode points docker.io at the lab cache), and
 // Spegel, with prependExisting, puts its own hosts in front of the lab
 // cache's, so the file exists whether or not Spegel wrote to it. Only

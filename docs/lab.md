@@ -409,13 +409,14 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 
 | Report id | Why it is not on the checklist |
 |---|---|
+| `phase1/dockerio-cache` | B24: in solo, before any Spegel, a docker.io pull on node1 must appear in the lab cache's access log. Phase 0 points docker.io at the cache in `/etc/containerd/certs.d`, which k0s's containerd reads only through Booty's drop-in, `/etc/k0s/containerd.d/booty-registry.toml`. `phase1/up` and `phase1/join-node2` check the drop-in's contents. |
 | `phase1/k0s-var-lib` | Install-layout acceptance (B12, [install-layout spec](superpowers/specs/2026-12-22-bootyctl-install-layout-design.md) §5): `bootyctl up` runs k0s from `/var/lib/booty/bin/k0s` on Bluefin Server, with no `/usr/local` shim. |
 | `phase1/data-bin-404` | Install-layout acceptance (§5): Booty's `/data/` route answers 404 for the k0s binary it keeps under its default data dir. |
 | `phase1/spegel-solo-off` | B23: Spegel is Ready only with a peer on another node, so Booty renders it only in fleet mode. Before `fleet promote`, node1 has no spegel Application, no DaemonSet in namespace `spegel`, and no Spegel mirror in `/etc/containerd/certs.d/docker.io/hosts.toml`. |
 | `phase1/descheduler-runs` | B20: one run of the descheduler CronJob succeeds and evicts no pod in namespace `velero`. Before the fix every run failed on a DefaultEvictor arg descheduler v0.37.0 does not know. The log is the item's `descheduler.log` artifact. |
 | `phase1/control-plane-alerts` | B18: on k0s, `KubeSchedulerDown` and `KubeControllerManagerDown` stay out of Prometheus and `GET /alerts/active`, pending or firing, because Booty turns off the monitoring of the control-plane components that k0s runs inside its controller. |
 | `phase1/no-kured-uncordon` | B17: Booty renders no kured-uncordon safety-net CronJob, so `kube-system` has none. kured uncordons the nodes it reboots itself. |
-| `phase1/spegel-mirror` | B5: neither Booty nor the lab sets containerd's `config_path` on k0s (phase 1 removes the drop-in older lab builds wrote), so a pull on node1 must reach Spegel through containerd's default `config_path`, which reads the mirror config Spegel writes to `/etc/containerd/certs.d`. |
+| `phase1/spegel-mirror` | B24: a pull on node1 must reach Spegel's registry through the mirror config Spegel writes to `/etc/containerd/certs.d`, which k0s's containerd reads through Booty's drop-in. Without it containerd 2.3 uses its default `config_path`, a two-directory list its image pulls never read (containerd#14747). Phase 1 still removes the drop-in older lab builds wrote, so the run tests Booty's alone. |
 | `phase1/node-health-failed-units` | Install-layout acceptance (B13, §5): node2's health report, from the node-health script `bootyctl join` installs, lists a failed unit and is empty once the unit is reset. |
 | `phase2/watchdog-history-admin` | The admin side of the A1 probe: an admin can read the deploy watchdog's history route under OIDC. |
 | `phase2/watchdog-history-notify-token` | A1: the deploy watchdog calls the same route with the notify token, which must keep working under OIDC. |

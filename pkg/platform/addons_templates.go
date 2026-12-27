@@ -599,12 +599,15 @@ func renderSpegelValues(st State, cfg SpegelConfig) string {
 		}
 	}
 	// The chart's hostPaths default to stock containerd's socket and
-	// content store; k0s runs its own. The registry config path stays at
-	// the chart's /etc/containerd/certs.d, which k0s's containerd reads by
-	// default (config_path /etc/containerd/certs.d:/etc/docker/certs.d).
+	// content store; k0s runs its own. The registry config path is the
+	// chart's default too, but it is set explicitly because Booty's
+	// containerd drop-in (k0s.ContainerdRegistryFile) points k0s's
+	// containerd at exactly this directory: containerd's own default
+	// config_path is a two-directory list its image pulls ignore.
 	containerd := ""
 	if st.onK0s() {
-		containerd = fmt.Sprintf("  containerdSock: %s\n  containerdContentPath: %s\n", k0s.ContainerdSocket, k0s.ContainerdContentDir)
+		containerd = fmt.Sprintf("  containerdSock: %s\n  containerdContentPath: %s\n  containerdRegistryConfigPath: %s\n",
+			k0s.ContainerdSocket, k0s.ContainerdContentDir, k0s.RegistryConfigDir)
 	}
 	return fmt.Sprintf(`spegel:
   mirroredRegistries:

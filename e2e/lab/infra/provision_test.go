@@ -114,8 +114,9 @@ func TestContainerdFiles(t *testing.T) {
 			t.Errorf("%s =\n%s\nwant\n%s", path, got[path], body)
 		}
 	}
-	// B5: the lab pulls with the containerd config a user's host has, so
-	// that phase1/spegel-mirror tests containerd's default config_path.
+	// B24: the lab pulls with the containerd config a user's host has, so
+	// that phase1/dockerio-cache and phase1/spegel-mirror test the drop-in
+	// Booty writes.
 	for path := range got {
 		if strings.HasPrefix(path, "/etc/k0s/") {
 			t.Errorf("containerdFiles writes %s: the lab must leave k0s's containerd config as `bootyctl up` writes it", path)

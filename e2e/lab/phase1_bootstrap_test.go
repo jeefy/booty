@@ -67,9 +67,9 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 	var joinURL, joinToken string
 
 	l.Item(t, "up", p1UpTimeout+5*time.Minute, func(c *labtest.C) {
-		// B5: a phase 0 checkpoint taken before B5's fix has the lab's old
-		// containerd drop-in. Without it, k0s's containerd reads certs.d
-		// through containerd's default config_path, as on a user's host.
+		// B24: a phase 0 checkpoint taken before B5's fix still has the
+		// lab's old containerd drop-in, which sets the same config_path as
+		// Booty's. Remove it so that the run tests Booty's drop-in alone.
 		if _, err := l.Node1.Run(c.Ctx(), labenv.ShellQuote("rm", "-f", infra.StaleContainerdDropIn)); err != nil {
 			c.Fatalf("remove %s on node1: %v", infra.StaleContainerdDropIn, err)
 		}
@@ -87,6 +87,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if !strings.Contains(out, "platform bootstrap --watch") {
 			c.Errorf("bootyctl up's summary does not name `platform bootstrap --watch` (B1); see up.log")
 		}
+		p1CheckContainerdDropIn(c, l.Node1)
 		p1WaitNodes(c, 10*time.Minute, "", labenv.Node1.Name)
 		err = labenv.Eventually(c.Ctx(), 5*time.Minute, p1Poll, func(ctx context.Context) error {
 			return p1Get(ctx, l.HTTP(), labenv.Node1Booty+"/healthz")
@@ -95,6 +96,32 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("Booty on node1: %v", err)
 		}
 		passed["up"] = true
+	})
+
+	// B24: phase 0 points docker.io at the lab cache in
+	// /etc/containerd/certs.d, which k0s's containerd reads only through
+	// Booty's drop-in. Solo renders no Spegel, so a docker.io pull on node1
+	// must reach the cache directly, and its access log must show it.
+	l.Item(t, "dockerio-cache", 10*time.Minute, func(c *labtest.C) {
+		need(c, "up")
+		since := time.Now().Add(-10 * time.Second)
+		cleanup := p1PullOnNode1(c, l, "lab-cache-pull")
+		defer cleanup()
+		name, tag, _ := strings.Cut(platform.LocalPathHelperImage, ":")
+		path := "/v2/library/" + name + "/manifests/" + tag
+		err := labenv.Eventually(c.Ctx(), 2*time.Minute, p1Poll, func(ctx context.Context) error {
+			log, err := infra.CacheLog(ctx, l.Env, since)
+			if err != nil {
+				return err
+			}
+			if !infra.CacheServed(log, labenv.Node1.IP, path) {
+				return fmt.Errorf("%s logged no request from %s for %s", infra.CacheContainer, labenv.Node1.IP, path)
+			}
+			return nil
+		})
+		if err != nil {
+			c.Errorf("B24: node1 pulled %s without the lab cache, so k0s's containerd does not read %s: %v", platform.LocalPathHelperImage, bootstrap.SpegelHostsFile, err)
+		}
 	})
 
 	// Install-layout spec §5: `bootyctl up` with default flags runs k0s from
@@ -932,7 +959,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 
 	l.Item(t, "join-node2", 30*time.Minute, func(c *labtest.C) {
 		need(c, "fleet-promote")
-		// B5: as on node1 before `up`.
+		// B24: as on node1 before `up`.
 		if _, err := l.Node2.Run(c.Ctx(), labenv.ShellQuote("rm", "-f", infra.StaleContainerdDropIn)); err != nil {
 			c.Fatalf("remove %s on node2: %v", infra.StaleContainerdDropIn, err)
 		}
@@ -946,6 +973,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if !strings.Contains(out, "Joined fleet at") {
 			c.Fatalf("bootyctl join did not print \"Joined fleet at\"; see join.log")
 		}
+		p1CheckContainerdDropIn(c, l.Node2)
 		p1WaitNodes(c, 15*time.Minute, "", labenv.Node1.Name, labenv.Node2.Name)
 		var h hardware.Host
 		api := bootstrap.API{Base: labenv.Node1Booty, Client: l.HTTP()}
@@ -975,12 +1003,12 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		passed["spegel-healthy"] = true
 	})
 
-	// B5: neither Booty nor the lab sets containerd's config_path on k0s
-	// (the up item removes infra.StaleContainerdDropIn), because the
-	// containerd k0s runs (2.3) reads /etc/containerd/certs.d, where Spegel
-	// writes its mirror config, by default. containerd 2.x leaves the CRI
-	// image config out of `crictl info`, so the item checks the default by
-	// use: a pull on node1 must reach Spegel's registry.
+	// B24: Booty's containerd drop-in sets config_path to
+	// /etc/containerd/certs.d, where Spegel writes its mirror config. The
+	// default config_path, a two-directory list, reaches no hosts.toml in
+	// containerd 2.3, which leaves the CRI image config out of `crictl
+	// info`, so the item checks the drop-in by use: a pull on node1 must
+	// reach Spegel's registry.
 	l.Item(t, "spegel-mirror", 10*time.Minute, func(c *labtest.C) {
 		need(c, "spegel-healthy")
 		ctx := c.Ctx()
@@ -995,30 +1023,8 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if err != nil {
 			c.Fatalf("%v", err)
 		}
-		pod := "lab-spegel-pull-" + strconv.FormatInt(time.Now().Unix(), 10)
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if _, err := l.Node1.Kubectl(ctx, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false"); err != nil {
-				c.Errorf("clean up pod %s: %v", pod, err)
-			}
-		}()
-		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.PullPod(pod, labenv.Node1.Name, platform.LocalPathHelperImage))); err != nil {
-			c.Fatalf("create pod %s: %v", pod, err)
-		}
-		err = labenv.Eventually(ctx, 5*time.Minute, p1Poll, func(ctx context.Context) error {
-			phase, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase}")
-			if err != nil {
-				return err
-			}
-			if phase != "Succeeded" {
-				return fmt.Errorf("pod %s is %q", pod, phase)
-			}
-			return nil
-		})
-		if err != nil {
-			c.Fatalf("pull %s on node1: %v", platform.LocalPathHelperImage, err)
-		}
+		cleanup := p1PullOnNode1(c, l, "lab-spegel-pull")
+		defer cleanup()
 		err = labenv.Eventually(ctx, 3*time.Minute, p1Poll, func(ctx context.Context) error {
 			after, err := p1SpegelRequests(ctx, l)
 			if err != nil {
@@ -1030,7 +1036,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			return nil
 		})
 		if err != nil {
-			c.Errorf("B5: containerd on node1 pulled %s without asking Spegel, so it does not read %s: %v", platform.LocalPathHelperImage, bootstrap.SpegelHostsFile, err)
+			c.Errorf("B24: containerd on node1 pulled %s without asking Spegel, so it does not read %s: %v", platform.LocalPathHelperImage, bootstrap.SpegelHostsFile, err)
 		}
 	})
 
@@ -1251,6 +1257,53 @@ func p1SpegelRequests(ctx context.Context, l *labtest.Lab) (float64, error) {
 		n += s.Value
 	}
 	return n, nil
+}
+
+// p1CheckContainerdDropIn checks that `bootyctl up` or `join` left Booty's
+// containerd drop-in on node (B24).
+func p1CheckContainerdDropIn(c *labtest.C, node labenv.Remote) {
+	want := k0s.ContainerdRegistryFile()
+	got, err := node.Run(c.Ctx(), labenv.ShellQuote("cat", want.Path))
+	if err != nil {
+		c.Errorf("B24: %v", err)
+		return
+	}
+	if got != want.Contents {
+		c.Errorf("B24: %s on %s is %q, want %q", want.Path, node.Machine.Name, got, want.Contents)
+	}
+}
+
+// p1PullOnNode1 runs a pod on node1 that pulls platform.LocalPathHelperImage
+// from docker.io even when node1 has it, and waits until the pod is done.
+// The returned func deletes the pod.
+func p1PullOnNode1(c *labtest.C, l *labtest.Lab, prefix string) func() {
+	pod := prefix + "-" + strconv.FormatInt(time.Now().Unix(), 10)
+	cleanup := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := l.Node1.Kubectl(ctx, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false"); err != nil {
+			c.Errorf("clean up pod %s: %v", pod, err)
+		}
+	}
+	if _, err := l.Node1.Run(c.Ctx(), bootstrap.ApplyScript(bootstrap.PullPod(pod, labenv.Node1.Name, platform.LocalPathHelperImage))); err != nil {
+		cleanup()
+		c.Fatalf("create pod %s: %v", pod, err)
+	}
+	err := labenv.Eventually(c.Ctx(), 5*time.Minute, p1Poll, func(ctx context.Context) error {
+		phase, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+		if err != nil {
+			return err
+		}
+		if phase != "Succeeded" {
+			return fmt.Errorf("pod %s is %q", pod, phase)
+		}
+		return nil
+	})
+	if err != nil {
+		cleanup()
+		c.Fatalf("pull %s on node1: %v", platform.LocalPathHelperImage, err)
+	}
+	return cleanup
 }
 
 // p1UIDs snapshots the UIDs of the objects Argo CD adoption must not replace.

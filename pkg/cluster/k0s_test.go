@@ -3,6 +3,7 @@ package cluster
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,10 +78,10 @@ func TestK0sNodeFilesManaged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", mac, err)
 		}
-		if n.Role != k0s.Worker || len(n.Files) != 1 || n.Files[0].Path != k0s.TokenPath {
+		if n.Role != k0s.Worker || len(n.Files) != 2 || k0sToken(n) == "" {
 			t.Fatalf("%s: %+v", mac, n)
 		}
-		join, err := token.ParseK0s(strings.TrimSpace(n.Files[0].Contents))
+		join, err := token.ParseK0s(strings.TrimSpace(k0sToken(n)))
 		w, _ := m.Tokens.Peek(token.PurposeK0sWorker)
 		if err != nil || join.Server != "https://10.77.0.40:6443" || join.Token != w.Token || string(join.CACert) != string(m.PKI.CACert()) {
 			t.Fatalf("%s: token %+v %v", mac, join, err)
@@ -93,7 +94,7 @@ func TestK0sNodeFilesManaged(t *testing.T) {
 	}
 	a, _ := m.K0sNodeFiles(t.Context(), k0sHosts, k0sHosts["52:54:00:aa:00:44"], "s", false)
 	b, _ := m.K0sNodeFiles(t.Context(), k0sHosts, k0sHosts["52:54:00:aa:00:44"], "s", false)
-	if len(a.Files) != len(b.Files) || a.Files[0] != b.Files[0] || a.Units[0] != b.Units[0] {
+	if !reflect.DeepEqual(a.Files, b.Files) || a.Units[0] != b.Units[0] {
 		t.Fatal("renders are deterministic")
 	}
 }
@@ -140,7 +141,7 @@ func TestK0sNodeFilesExternal(t *testing.T) {
 	m.Settings.K0sTokenFile = tokenFile
 	for _, mac := range []string{"52:54:00:aa:00:41", "52:54:00:aa:00:43"} {
 		n, err := m.K0sNodeFiles(t.Context(), k0sHosts, k0sHosts[mac], "s", false)
-		if err != nil || n == nil || n.Role != k0s.Worker || n.Files[0].Contents != tok+"\n" {
+		if err != nil || n == nil || n.Role != k0s.Worker || k0sToken(n) != tok+"\n" {
 			t.Fatalf("%s: external worker gets the file's token: %+v %v", mac, n, err)
 		}
 	}
@@ -167,4 +168,14 @@ func TestNodeLabels(t *testing.T) {
 	if got := NodeLabels(&hardware.Host{}); got != nil {
 		t.Errorf("got %v", got)
 	}
+}
+
+// k0sToken returns the contents of n's /etc/k0s/token, or "" without one.
+func k0sToken(n *k0s.Node) string {
+	for _, f := range n.Files {
+		if f.Path == k0s.TokenPath {
+			return f.Contents
+		}
+	}
+	return ""
 }
