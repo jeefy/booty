@@ -116,7 +116,7 @@ func TestCreateJobConfirmation(t *testing.T) {
 	if !strings.Contains(res.Preview.CLI, "zpool scrub tank") {
 		t.Errorf("cli: %q", res.Preview.CLI)
 	}
-	// dry-run needs no confirmation
+	// a dry run of a non-destructive action needs no confirmation
 	if _, err := s.CreateJob(ctx, JobRequest{Action: "pool.scrub", TargetRef: tref("ZFSPool", "tank"), DryRun: true}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -211,3 +211,28 @@ func TestWatchDeltas(t *testing.T) {
 }
 
 func tref(kind, name string) zfsv1.TargetRef { return zfsv1.TargetRef{Kind: kind, Name: name} }
+
+func TestCreateJobDestructiveDryRunNeedsConfirm(t *testing.T) {
+	s, k, _ := fixture()
+	ctx := context.Background()
+	// The agent checks spec.confirm before it stops a dry run, so Booty
+	// refuses a destructive dry run without the typed confirmation itself.
+	for _, confirm := range []string{"", "wrong"} {
+		_, err := s.CreateJob(ctx, JobRequest{Action: "pool.export", TargetRef: tref("ZFSPool", "tank"), DryRun: true, Confirm: confirm}, "")
+		var pe *PreviewError
+		if !errors.Is(err, ErrConfirmation) || !errors.As(err, &pe) || !pe.Preview.Destructive || pe.Preview.ConfirmName != "tank" {
+			t.Errorf("destructive dry run with confirm %q: err=%v, want %v with the preview", confirm, err, ErrConfirmation)
+		}
+	}
+	if len(k.created) != 0 {
+		t.Fatalf("created %d ZFSJobs for refused dry runs", len(k.created))
+	}
+	res, err := s.CreateJob(ctx, JobRequest{Action: "pool.export", TargetRef: tref("ZFSPool", "tank"), DryRun: true, Confirm: "tank"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := res.Job["spec"].(map[string]any)
+	if spec["dryRun"] != true || spec["confirm"] != "tank" {
+		t.Errorf("spec = %v, want dryRun true and confirm tank for the agent's check", spec)
+	}
+}

@@ -290,7 +290,7 @@ func newZFSJobCmd(opts *cliOptions) *cobra.Command {
 	)
 	create := &cobra.Command{
 		Use:   "create <action> --target <Kind>/<name> --confirm <name>",
-		Short: "Create a ZFSJob (preview with --dry-run; real runs need the typed confirmation)",
+		Short: "Create a ZFSJob (every real run needs --confirm, and so does --dry-run of a destructive action)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind, name, ok := strings.Cut(target, "/")

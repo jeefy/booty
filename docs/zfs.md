@@ -347,9 +347,11 @@ Mutations re-run the preview on the server: Block findings refuse with 422
 (the body carries the preview), and `confirm` must equal the preview's
 `confirmName` (pool name, dataset path, device path or object name).
 Destructive jobs also get `spec.confirm`, so the agent checks again.
-Dry-run jobs need no confirmation. Guardrail facts come from the target
-node's ZFSBlockDevice/ZFSPool status; the dedup RAM check runs only on the
-agent.
+Dry-run jobs are created even when blocked (the agent reports the
+findings) and need `confirm` only for destructive actions, whose
+`spec.confirm` the agent checks before it stops. Guardrail facts come
+from the target node's ZFSBlockDevice/ZFSPool status; the dedup RAM
+check runs only on the agent.
 
 GitOps: objects an Argo CD Application manages are never applied
 directly. Booty finds the owner by the `argocd.argoproj.io/tracking-id`
@@ -378,7 +380,7 @@ bootyctl zfs get jobs booty-zfs pool-scrub-x7k2b
 bootyctl zfs preview -f pool.yaml
 bootyctl zfs apply -f dataset.yaml --confirm tank/data [--gitops] [--dry-run]
 bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank
-bootyctl zfs job create dataset.rollback --target ZFSDataset/tank-data --param snapshot=daily --dry-run
+bootyctl zfs job create dataset.rollback --target ZFSDataset/tank-data --param snapshot=daily --confirm tank/data --dry-run
 bootyctl zfs snapshots list tank/data
 bootyctl zfs snapshots browse tank/data daily /etc
 bootyctl zfs snapshots download tank/data daily /etc/hosts -o hosts

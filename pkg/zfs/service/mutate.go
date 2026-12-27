@@ -39,7 +39,8 @@ type JobRequest struct {
 	Parameters map[string]string `json:"parameters,omitempty"`
 	DryRun     bool              `json:"dryRun,omitempty"`
 	// Confirm is the typed confirmation: the preview's confirmName.
-	// Required unless DryRun.
+	// Required for every real run, and for a dry run of a destructive
+	// action.
 	Confirm string `json:"confirm,omitempty"`
 }
 
@@ -78,22 +79,23 @@ func JobObject(req JobRequest, actor string) Object {
 }
 
 // CreateJob previews req and, unless guardrails block it or the typed
-// confirmation is wrong, creates the ZFSJob for actor. Destructive jobs
-// carry the confirmation in spec.confirm for the agent's own check.
-// Dry-run jobs need no confirmation and are created even when blocked:
-// the agent reports the findings in their status.
+// confirmation is wrong, creates the ZFSJob for actor. Every real run
+// needs the typed confirmation. A dry run needs it only for a destructive
+// action: the agent checks spec.confirm before it stops a dry run, so
+// Booty refuses here rather than create a job that ends Failed.
+// Destructive jobs carry the confirmation in spec.confirm for the agent's
+// own check. Dry runs are created even when blocked: the agent reports
+// the findings in their status.
 func (s *Service) CreateJob(ctx context.Context, req JobRequest, actor string) (JobResult, error) {
 	p, manifest, err := s.preview(ctx, PreviewRequest{Object: JobObject(req, actor)})
 	if err != nil {
 		return JobResult{}, err
 	}
-	if !req.DryRun {
-		if p.Blocked {
-			return JobResult{}, &PreviewError{Err: ErrBlocked, Preview: p}
-		}
-		if req.Confirm != p.ConfirmName {
-			return JobResult{}, &PreviewError{Err: ErrConfirmation, Preview: p}
-		}
+	if p.Blocked && !req.DryRun {
+		return JobResult{}, &PreviewError{Err: ErrBlocked, Preview: p}
+	}
+	if (p.Destructive || !req.DryRun) && req.Confirm != p.ConfirmName {
+		return JobResult{}, &PreviewError{Err: ErrConfirmation, Preview: p}
 	}
 	spec := manifest["spec"].(map[string]any)
 	if p.Destructive && req.Confirm != "" {
