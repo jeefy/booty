@@ -2,9 +2,12 @@
 
 Booty manages ZFS on cluster nodes through `booty-zfs-agent`, a privileged
 DaemonSet (namespace `booty-zfs`) on nodes labelled `booty.dev/zfs=true`.
-The agent runs `zpool`/`zfs`/`smartctl` on the host (`nsenter -t 1 -m`) and
-reconciles the `storage.bluefin.io/v1alpha1` resources below. CRDs live in
-`pkg/platform/manifests/zfs/crds/`.
+The agent runs the host's own `zpool`/`zfs`/`smartctl` in the host mount
+namespace: chrooted into `/proc/1/root` to find them, and through the
+host's `nsenter -t 1 -m`, so what `zfs` mounts is mounted on the host. The
+host needs `/usr/bin/env` and util-linux `nsenter` besides OpenZFS. The
+agent reconciles the `storage.bluefin.io/v1alpha1` resources below. CRDs
+live in `pkg/platform/manifests/zfs/crds/`.
 
 The agent's `/metrics`, `/healthz` and `/readyz` are open; the snapshot
 browse endpoints require the shared token described under
@@ -43,7 +46,11 @@ netbooted host with the `zfs` extension gets the label from its k0s unit.
 Main agent flags: `--node-name`, `--interval` (1m), `--listen` (:9850),
 `--dataset-exclude`, `--max-datasets`, `--no-kube`,
 `--max-download-bytes` (64 MiB), `--ssh-dir` (`/run/booty-zfs-agent/ssh`),
-`--browse-token-file` (`/var/run/booty-zfs-agent/token`).
+`--browse-token-file` (`/var/run/booty-zfs-agent/token`), `--host-root`
+(`/`; the DaemonSet passes `/proc/1/root`, where the host tools are found
+and started) and `--nsenter` (true: the host tools run in the host mount
+namespace through `nsenter -t 1 -m --`, the host's own under
+`--host-root`).
 
 ## Z2: Discovery, metrics, events
 

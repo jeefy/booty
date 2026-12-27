@@ -34,8 +34,8 @@ const (
 	// zfsRemoteDir holds the fixtures, keys and known_hosts files the
 	// phases create on node1 (root's home survives reboots).
 	zfsRemoteDir = "/root/lab-zfs"
-	// zfsHostMount is where the suite mounts tank when the default /tank
-	// cannot be created on Bluefin's read-only /.
+	// zfsHostMount is where the suite mounts tank when a host-side zfs
+	// mount at the default /tank fails.
 	zfsHostMount = "/var/mnt/tank"
 	// zfsK0s is kubectl on node1, for pipelines labenv.Remote.Kubectl
 	// cannot express (labenv/ssh.go:16).
@@ -222,9 +222,9 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 		if len(missing) == 0 {
 			return
 		}
-		c.Errorf("%s not mounted on node1 after the agent created them (Z11, a lab risk: phases 4 and 5 need the mounts): the agent runs zfs chrooted into /proc/1/root "+
-			"(pkg/platform/zfs.go:206, pkg/zfs/exec/runner.go:66-108) without the host mount namespace, and the "+
-			"default mountpoint /tank is on Bluefin's read-only /", strings.Join(missing, " and "))
+		c.Errorf("%s not mounted on node1 after the agent created them (a Z11 regression, and a lab risk: phases 4 and 5 need the mounts): "+
+			"the agent must run zfs in the host mount namespace (pkg/platform/zfs.go --host-root, cmd/booty-zfs-agent hostRunner, "+
+			"pkg/zfs/exec/runner.go HostRunner with Chroot and Nsenter)", strings.Join(missing, " and "))
 		for _, line := range zfsMountOnHost(c, "tank", "tank/data") {
 			c.Logf("%s", line)
 		}
@@ -589,7 +589,7 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 		zfsSh(c, l.Node2, fmt.Sprintf("mkdir -p -m 0700 /root/.ssh && { grep -qxF %[1]s /root/.ssh/authorized_keys 2>/dev/null || printf '%%s\\n' %[1]s >> /root/.ssh/authorized_keys; }",
 			labenv.ShellQuote(pub)))
 		ip := zfsNodeIP(c, labenv.Node2.Name)
-		c.Logf("the agent reaches node2 at its InternalIP %s (pkg/zfs/agent/cluster.go:116-133); docs/zfs.md:130 runs ssh-keyscan against the host name", ip)
+		c.Logf("the agent reaches node2 at its InternalIP %s (pkg/zfs/agent/cluster.go:116-133); docs/zfs.md's replication Secret example runs ssh-keyscan against the host name", ip)
 		line, err := zfslab.HostKeyLine(zfsSh(c, l.Node1, "ssh-keyscan -t ed25519 "+ip+" 2>/dev/null"), ip, "ssh-ed25519")
 		if err != nil {
 			c.Fatalf("%v", err)
@@ -849,8 +849,8 @@ func zfsMountpoint(c *labtest.C, ds string) string {
 
 // zfsMountOnHost mounts, parent first, the datasets that are not mounted
 // on node1, from the host's own mount namespace. When the mount fails it
-// moves tank's mountpoint to zfsHostMount (Bluefin's / is read-only) and
-// tries again. It returns one line per dataset it had to mount.
+// moves tank's mountpoint to zfsHostMount and tries again. It returns one
+// line per dataset it had to mount.
 func zfsMountOnHost(c *labtest.C, datasets ...string) []string {
 	l := c.Lab()
 	var done []string

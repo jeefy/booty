@@ -11,26 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase5/snapshots-browse
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the ZFS agent chroots into /proc/1/root without entering the host mount namespace (pkg/zfs/exec/runner.go), so zfs sees no mounts and snapshot browse answers 409 "is not mounted" (pkg/zfs/agent/browse.go:168-177)
-- id: phase5/snapshots-download
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the chrooted ZFS agent sees every dataset unmounted, so the snapshot file download answers 409 "is not mounted" (pkg/zfs/agent/browse.go:168-177)
-- id: phase5/snapshots-download-413
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the chrooted ZFS agent answers 409 "is not mounted" before it checks the file size, so an oversized download gets 409, not 413
-- id: phase5/snapshots-diff
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: zfs diff refuses the datasets the chrooted ZFS agent sees as unmounted, so the snapshot diff answers 500
-- id: phase5/ui-snapshots-browse
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the web UI's snapshot browse and diff get the agent's 409 and 500 for datasets the chrooted agent sees as unmounted
 - id: phase5/gitops-tracked
   defect: Z8
   issue: https://github.com/jeefy/booty/issues/126
@@ -98,22 +78,10 @@
   defect: Z14
   issue: https://github.com/jeefy/booty/issues/122
   reason: zpool status names a whole-disk vdev by its -part1 link, and the agent's desired-state check matches the pool's leaves to the spec's devices without resolving partitions to their disk (pkg/zfs/agent/desired.go:131-139; Facts records each -part1 leaf as a device of its own, pkg/zfs/agent/jobs.go:312-319), so it finds D1 and D2 missing, plans a zpool add, and the DeviceInPool guard blocks it; tank is ONLINE but stays Reconciled=False/Blocked, never InSync
-- id: phase3/datasets-mounted
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the ZFS agent runs zfs chrooted into /proc/1/root without the host mount namespace (pkg/platform/zfs.go:206, pkg/zfs/exec/runner.go:66-108), so tank and tank/data are not mounted on node1 after it creates them; the item then mounts them from the host so phases 4 and 5 run
-- id: phase3/encryption-setup
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the agent creates tank/secure with zfs chrooted into /proc/1/root without the host mount namespace (pkg/platform/zfs.go:206, pkg/zfs/exec/runner.go:66-108), so it is not mounted on node1 afterwards; the item then mounts it from the host so the marker can be written
 - id: phase3/reboot-pool-imported
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent then tries zpool create again for the pool that is not imported (pkg/zfs/agent/desired.go:113-129) instead of importing it; the item imports tank from the host so the later items run
-- id: phase3/encryption-unlock-job
-  defect: Z11
-  issue: https://github.com/jeefy/booty/issues/124
-  reason: the job's zfs mount tank/secure (pkg/zfs/plan/job.go:430-432) runs chrooted into /proc/1/root without the host mount namespace (pkg/zfs/exec/runner.go:66-108), so it fails with Invalid argument below the host's /tank mount and the job ends Failed after zfs load-key succeeded; the item mounts tank/secure from the host to read the marker
 - id: phase4/snapshot-restore
   defect: Z16
   issue: https://github.com/jeefy/booty/issues/125

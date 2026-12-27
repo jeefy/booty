@@ -1,7 +1,8 @@
 // Command booty-zfs-agent is Booty's per-node ZFS agent. It runs as a
 // privileged DaemonSet pod (hostPID, nodes labelled booty.dev/zfs=true) and
-// executes zpool, zfs and smartctl in the host mount namespace through
-// `nsenter -t 1 -m --`.
+// executes the host's zpool, zfs and smartctl in the host mount namespace:
+// chrooted into --host-root (/proc/1/root) to find the host's binaries, and
+// through the host's `nsenter -t 1 -m --`.
 //
 // Disks, pools and datasets found on the host are adopted into
 // ZFSBlockDevice/ZFSPool/ZFSDataset objects (adopted objects are only
@@ -75,20 +76,16 @@ func newRootCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			r := zexec.HostRunner{Nsenter: o.nsenter}
-			if o.hostRoot != "/" && o.hostRoot != "" {
-				r = zexec.HostRunner{Chroot: o.hostRoot}
-			}
-			return run(ctx, o, r)
+			return run(ctx, o, hostRunner(o))
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.listen, "listen", ":9850", "address for /healthz and /readyz")
 	f.StringVar(&o.nodeName, "node-name", os.Getenv("NODE_NAME"), "Kubernetes node this agent manages (default $NODE_NAME)")
-	f.BoolVar(&o.nsenter, "nsenter", true, "run host tools via `nsenter -t 1 -m --` (needs hostPID and privileged)")
+	f.BoolVar(&o.nsenter, "nsenter", true, "run host tools in the host mount namespace via `nsenter -t 1 -m --` (needs hostPID and privileged; with --host-root it is the host's nsenter)")
 	f.DurationVar(&o.probeTimeout, "probe-timeout", 5*time.Second, "timeout for the /readyz host tool probe")
 	f.BoolVar(&o.debug, "debug", false, "debug logging")
-	f.StringVar(&o.hostRoot, "host-root", "/", "host root as seen by the agent (/proc/1/root in the pod); when not / host tools run chrooted there instead of via nsenter")
+	f.StringVar(&o.hostRoot, "host-root", "/", "host root as seen by the agent (/proc/1/root in the pod); when not / host tools are started chrooted there, through the host's /usr/bin/env")
 	f.DurationVar(&o.interval, "interval", time.Minute, "reconcile interval")
 	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk")
 	f.StringVar(&o.exclude, "dataset-exclude", "", "regexp of dataset names not to adopt")
@@ -99,6 +96,17 @@ func newRootCmd() *cobra.Command {
 	f.StringVar(&o.sshDir, "ssh-dir", agent.DefaultSSHDir, "host directory (tmpfs) where replication ssh keys are staged per transfer")
 	f.StringVar(&o.browseTokenFile, "browse-token-file", agent.DefaultBrowseTokenFile, "file holding the token Booty must send to browse snapshots (browsing is disabled while it is missing)")
 	return cmd
+}
+
+// hostRunner builds the runner for the host tools. --host-root and
+// --nsenter combine: the chroot finds the host's binaries, nsenter puts
+// them in the host mount namespace so zfs sees and makes host mounts.
+func hostRunner(o options) zexec.HostRunner {
+	r := zexec.HostRunner{Nsenter: o.nsenter}
+	if o.hostRoot != "/" && o.hostRoot != "" {
+		r.Chroot = o.hostRoot
+	}
+	return r
 }
 
 func run(ctx context.Context, o options, r zexec.Runner) error {

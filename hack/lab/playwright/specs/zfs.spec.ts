@@ -78,7 +78,6 @@ test('snapshots: the snapshot list of a dataset shows both lab snapshots', async
   }
 });
 
-// Z11: the agent answers browse with 409 "is not mounted" and diff with 500.
 test('snapshots-browse: browse a snapshot and diff two snapshots of a dataset', async ({ page }) => {
   only('snapshots-browse');
   const ds = env('LAB_ZFS_DATASET');

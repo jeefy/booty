@@ -65,7 +65,8 @@ LABEL org.opencontainers.image.source="https://github.com/jeefy/booty" \
 
 COPY --from=build-go /out/booty /booty
 # Per-node ZFS agent (run as a privileged DaemonSet with command
-# /booty-zfs-agent; host tools are executed chrooted into /proc/1/root).
+# /booty-zfs-agent; host tools are executed chrooted into /proc/1/root,
+# through the host's env and nsenter, in the host mount namespace).
 COPY --from=build-go /out/booty-zfs-agent /booty-zfs-agent
 COPY --from=build-go --chown=65532:65532 /out/data /data
 

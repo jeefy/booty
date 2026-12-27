@@ -47,10 +47,13 @@ func (e *ExitError) Error() string {
 
 // HostRunner runs commands with os/exec. With Nsenter set, every command is
 // wrapped in `nsenter -t 1 -m --` so it runs in the host mount namespace
-// (the agent is a privileged pod with hostPID). With Chroot set (e.g.
-// /proc/1/root, the host root as seen through PID 1), the command runs
-// chrooted there through the host's /usr/bin/env, so the container image
-// needs no nsenter and no shell.
+// (the agent is a privileged pod with hostPID): zfs then sees the host's
+// mounts, and what it mounts is mounted on the host. With Chroot set (e.g.
+// /proc/1/root, the host root as seen through PID 1), the command starts
+// chrooted there through the host's /usr/bin/env, so the host's own
+// binaries run, nsenter included, and the container image needs neither.
+// A chroot alone stays in the container's mount namespace, where zfs sees
+// no host mounts and cannot mount below them, so the agent sets both.
 type HostRunner struct {
 	Nsenter bool
 	// NsenterPath defaults to "nsenter".
@@ -59,24 +62,26 @@ type HostRunner struct {
 	Chroot string
 }
 
-// chrootPATH is the search path inside the chroot (Bluefin's sysexts put
-// zpool and zfs in /usr/sbin).
+// chrootPATH is the search path inside the chroot, for nsenter and the
+// command it runs (Bluefin's sysexts put zpool and zfs in /usr/sbin).
 const chrootPATH = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // Command returns the argv HostRunner would execute.
 func (r HostRunner) Command(name string, args ...string) []string {
 	argv := append([]string{name}, args...)
+	if r.Nsenter {
+		ns := r.NsenterPath
+		if ns == "" {
+			ns = "nsenter"
+		}
+		// setns(CLONE_NEWNS) also moves root and cwd to the host's, so
+		// under Chroot the command resolves in the host mount namespace.
+		argv = append([]string{ns, "-t", "1", "-m", "--"}, argv...)
+	}
 	if r.Chroot != "" {
 		return append([]string{"/usr/bin/env", "-i", chrootPATH, "LC_ALL=C"}, argv...)
 	}
-	if !r.Nsenter {
-		return argv
-	}
-	ns := r.NsenterPath
-	if ns == "" {
-		ns = "nsenter"
-	}
-	return append([]string{ns, "-t", "1", "-m", "--"}, argv...)
+	return argv
 }
 
 // Run implements Runner.

@@ -93,6 +93,23 @@ func TestHostRunnerChrootCommand(t *testing.T) {
 	}
 }
 
+// TestHostRunnerChrootEntersHostMountNamespace checks that with Chroot and
+// Nsenter set the command runs through the host's nsenter, found via the
+// chroot PATH, so zfs sees and makes mounts in the host mount namespace
+// (Z11).
+func TestHostRunnerChrootEntersHostMountNamespace(t *testing.T) {
+	got := HostRunner{Chroot: "/proc/1/root", Nsenter: true}.Command("zfs", "mount", "tank/secure")
+	want := []string{"/usr/bin/env", "-i", chrootPATH, "LC_ALL=C", "nsenter", "-t", "1", "-m", "--", "zfs", "mount", "tank/secure"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv = %v, want %v", got, want)
+	}
+	got = HostRunner{Chroot: "/proc/1/root", Nsenter: true, NsenterPath: "/usr/bin/nsenter"}.Command("zpool", "list")
+	want = []string{"/usr/bin/env", "-i", chrootPATH, "LC_ALL=C", "/usr/bin/nsenter", "-t", "1", "-m", "--", "zpool", "list"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv with NsenterPath = %v, want %v", got, want)
+	}
+}
+
 func TestHostRunnerStream(t *testing.T) {
 	rc, err := HostRunner{}.Stream(context.Background(), "printf", "a\nb\n")
 	if err != nil {

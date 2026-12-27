@@ -50,3 +50,45 @@ func TestNodeNameRequired(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// TestHostRunnerKeepsNsenterWithHostRoot checks that --host-root no longer
+// drops --nsenter: the DaemonSet passes --host-root=/proc/1/root and leaves
+// --nsenter at its default (true), so host tools must run chrooted there
+// and in the host mount namespace (Z11).
+func TestHostRunnerKeepsNsenterWithHostRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		o    options
+		want zexec.HostRunner
+	}{
+		{"daemonset", options{hostRoot: "/proc/1/root", nsenter: true}, zexec.HostRunner{Chroot: "/proc/1/root", Nsenter: true}},
+		{"chroot only", options{hostRoot: "/proc/1/root", nsenter: false}, zexec.HostRunner{Chroot: "/proc/1/root"}},
+		{"nsenter only", options{hostRoot: "/", nsenter: true}, zexec.HostRunner{Nsenter: true}},
+		{"plain", options{hostRoot: "", nsenter: false}, zexec.HostRunner{}},
+	} {
+		if got := hostRunner(tc.o); got != tc.want {
+			t.Errorf("%s: hostRunner = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestHostRunnerFlagDefaults checks the defaults hostRunner sees when the
+// DaemonSet passes only --host-root (pkg/platform/zfs.go).
+func TestHostRunnerFlagDefaults(t *testing.T) {
+	cmd := newRootCmd()
+	if err := cmd.Flags().Parse([]string{"--host-root=/proc/1/root"}); err != nil {
+		t.Fatal(err)
+	}
+	nsenter, err := cmd.Flags().GetBool("nsenter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := cmd.Flags().GetString("host-root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := zexec.HostRunner{Chroot: "/proc/1/root", Nsenter: true}
+	if got := hostRunner(options{hostRoot: root, nsenter: nsenter}); got != want {
+		t.Errorf("hostRunner(--host-root=/proc/1/root) = %+v, want %+v", got, want)
+	}
+}
