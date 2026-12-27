@@ -6,8 +6,6 @@ package fleet
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jeefy/booty/pkg/tlsutil"
 	"golang.org/x/oauth2/clientcredentials"
 )
 
@@ -44,30 +43,6 @@ type Client struct {
 	tokExp time.Time
 }
 
-func pool(pem []byte) (*x509.CertPool, error) {
-	if len(pem) == 0 {
-		return nil, nil
-	}
-	p, _ := x509.SystemCertPool()
-	if p == nil {
-		p = x509.NewCertPool()
-	}
-	if !p.AppendCertsFromPEM(pem) {
-		return nil, errors.New("no certificates in CA PEM")
-	}
-	return p, nil
-}
-
-func httpClient(caPEM []byte, timeout time.Duration) (*http.Client, error) {
-	p, err := pool(caPEM)
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{RootCAs: p, MinVersion: tls.VersionTLS12}
-	return &http.Client{Transport: tr, Timeout: timeout}, nil
-}
-
 // New builds a client.
 func New(cfg Config) (*Client, error) {
 	if cfg.APIURL == "" || cfg.Issuer == "" || cfg.ClientID == "" || cfg.ClientSecret == "" {
@@ -76,11 +51,11 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 10 * time.Second
 	}
-	api, err := httpClient(cfg.CAPEM, cfg.Timeout)
+	api, err := tlsutil.HTTPClient(cfg.CAPEM, cfg.Timeout)
 	if err != nil {
 		return nil, fmt.Errorf("flightctl CA: %w", err)
 	}
-	idp, err := httpClient(cfg.IssuerCAPEM, cfg.Timeout)
+	idp, err := tlsutil.HTTPClient(cfg.IssuerCAPEM, cfg.Timeout)
 	if err != nil {
 		return nil, fmt.Errorf("issuer CA: %w", err)
 	}
