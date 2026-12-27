@@ -24,8 +24,8 @@ done`
 
 // ImportPools imports, on each lab node in man.Running, the ZFS pools its
 // disks hold that are not imported, and returns one report note per pool
-// it imported. Call it after WaitReady, whenever a checkpoint has started
-// the VMs again.
+// it imported. WaitBooted calls it once SSH answers and before WaitReady,
+// whenever a checkpoint has started the VMs again.
 //
 // Nothing imports a pool when a node boots (Z15): Bluefin Server's
 // zfs-import-scan.service is skipped once /etc/zfs/zpool.cache is not

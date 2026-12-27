@@ -363,3 +363,128 @@ func TestFleetAPIMatchesPlatform(t *testing.T) {
 		t.Errorf("platform.FleetNamespace = %q, WaitReady looks for flightctl-api in flightctl", platform.FleetNamespace)
 	}
 }
+
+// fakeBootSSH answers like node1 and ws1 after a checkpoint boot with
+// Flight Control enabled: node1 has k0s, no booty.service and, of the
+// Deployments WaitReady asks for, only flightctl-api. Flight Control's
+// database is on zfs-dataset, so its API answers only once tank is
+// imported: the probe fails, as the gateway's reset does, until the fake
+// zpool (fakeZpool) has logged `zpool import -d /dev/disk/by-id/ tank`, or
+// always while $FAKE/fleet.down exists. importPoolsScript runs with bash
+// against that fake zpool. A target with a $FAKE/down.<target> file never
+// answers. Every call is logged to $FAKE/ssh.log.
+const fakeBootSSH = `#!/bin/sh
+while [ $# -gt 1 ] && [ "$2" != -- ]; do shift; done
+echo "$1 $5" >> "$FAKE/ssh.log"
+[ -e "$FAKE/down.$1" ] && exit 255
+case "$5" in
+*"zpool import"*) eval "bash -c $5"; exit ;;
+*readyz*) echo ok ;;
+*conditions*) echo True ;;
+*deployment*flightctl-api*) echo deployment.apps/flightctl-api ;;
+*curl*api.fleet*)
+	[ ! -e "$FAKE/fleet.down" ] && grep -qx "import -d ` + poolDevDir + ` tank" "$FAKE/zpool.log" 2>/dev/null ||
+		{ echo "HTTP 000" >&2; exit 1; } ;;
+*systemctl*) exit 1 ;;
+esac
+exit 0
+`
+
+// tankListing is `zpool import -d /dev/disk/by-id/` on node1 after a cold
+// boot: tank is importable, not imported.
+const tankListing = `   pool: tank
+     id: 11086964320339106158
+  state: ONLINE
+`
+
+// bootFake writes fakeBootSSH and fakeZpool to a new directory and returns
+// it, with an Env whose ssh and zpool are those fakes.
+func bootFake(t *testing.T) (string, labenv.Env) {
+	t.Helper()
+	saved := readyPoll
+	readyPoll = 10 * time.Millisecond
+	t.Cleanup(func() { readyPoll = saved })
+	fake := t.TempDir()
+	for name, script := range map[string]string{"ssh": fakeBootSSH, "zpool": fakeZpool} {
+		if err := os.WriteFile(filepath.Join(fake, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(fake, "listing"), []byte(tankListing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := labenv.NewEnv(labenv.State{Root: t.TempDir()})
+	env.Extra = map[string]string{"PATH": fake + ":" + os.Getenv("PATH"), "FAKE": fake}
+	return fake, env
+}
+
+// TestWaitBootedImportsPoolsFirst: nothing imports node1's tank at boot
+// (Z15), and Flight Control's database is on zfs-dataset, so after a
+// checkpoint boot its API cannot answer until tank is imported. WaitReady
+// alone times out here: so did the checkpoint hook and `run --from` when
+// they called it before ImportPools. WaitBooted imports the pools once SSH
+// answers, before the cluster checks, and returns the import's note.
+func TestWaitBootedImportsPoolsFirst(t *testing.T) {
+	fake, env := bootFake(t)
+	man := Manifest{Phase: 6, Running: []string{labenv.Node1.Domain(), labenv.WS1.Domain()}}
+
+	if err := WaitReady(context.Background(), env, man, 200*time.Millisecond); err == nil || !strings.Contains(err.Error(), nodeFleetAPI) {
+		t.Fatalf("WaitReady before the import = %v, want an error naming %s", err, nodeFleetAPI)
+	}
+	_ = os.Remove(filepath.Join(fake, "ssh.log"))
+
+	notes, err := WaitBooted(context.Background(), env, man, time.Minute)
+	if err != nil {
+		t.Fatalf("WaitBooted = %v", err)
+	}
+	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 6 (Z15: nothing imports a pool at boot), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
+	if !reflect.DeepEqual(notes, []string{wantNote}) {
+		t.Errorf("notes = %q, want %q", notes, []string{wantNote})
+	}
+	log := readFile(t, filepath.Join(fake, "ssh.log"))
+	ssh := strings.Index(log, "root@"+labenv.WS1.IP+" true")
+	imp := strings.Index(log, "zpool import")
+	ready := strings.Index(log, "/readyz")
+	if ssh < 0 || imp < ssh || ready < imp {
+		t.Errorf("ssh log has ws1's SSH check at %d, the import at %d and /readyz at %d, want them in that order:\n%s", ssh, imp, ready, log)
+	}
+
+	// Flight Control's API does not answer even with tank imported:
+	// WaitBooted fails naming it, and still returns the import's note for
+	// the report.
+	if err := os.WriteFile(filepath.Join(fake, "fleet.down"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notes, err = WaitBooted(context.Background(), env, man, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), nodeFleetAPI) {
+		t.Errorf("WaitBooted with Flight Control down = %v, want an error naming %s", err, nodeFleetAPI)
+	}
+	if !reflect.DeepEqual(notes, []string{wantNote}) {
+		t.Errorf("notes with Flight Control down = %q, want %q", notes, []string{wantNote})
+	}
+}
+
+// TestWaitBootedWaitsForSSH: WaitBooted imports no pool until every lab
+// machine in man.Running answers SSH. A machine that never answers fails
+// it, naming its domain, and no zpool command runs on any node.
+func TestWaitBootedWaitsForSSH(t *testing.T) {
+	fake, env := bootFake(t)
+	man := Manifest{Phase: 6, Running: []string{labenv.Node1.Domain(), labenv.WS1.Domain()}}
+	if err := os.WriteFile(filepath.Join(fake, "down.root@"+labenv.WS1.IP), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	notes, err := WaitBooted(context.Background(), env, man, 200*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), labenv.WS1.Domain()) {
+		t.Errorf("WaitBooted with ws1 unreachable = %v, want an error naming %s", err, labenv.WS1.Domain())
+	}
+	if len(notes) != 0 {
+		t.Errorf("WaitBooted with ws1 unreachable returned notes %q", notes)
+	}
+	if log := readFile(t, filepath.Join(fake, "ssh.log")); strings.Contains(log, "zpool") {
+		t.Errorf("WaitBooted ran zpool before ws1 answered SSH:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(fake, "zpool.log")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("zpool ran: %v", err)
+	}
+}

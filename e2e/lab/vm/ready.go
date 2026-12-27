@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,18 +51,12 @@ var readyPoll = 10 * time.Second
 // user's environment.
 var node1Client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
-// WaitReady waits, within timeout, until every lab machine in man.Running
-// answers SSH as root. When node1 runs and has k0s, it also waits for the
-// API server's /readyz, node1's Ready condition, when the cluster has the
-// gitea Deployment, Gitea's /api/healthz on node1's NodePort and, when it
-// has the dex Deployment, the issuer's discovery document as node1 fetches
-// it and, when it has the flightctl-api Deployment, an answer from Flight
-// Control's API through the gateway. When node1 has booty.service, it waits
-// for Booty's /healthz on node1.
-func WaitReady(ctx context.Context, env labenv.Env, man Manifest, timeout time.Duration) error {
+// WaitSSH waits, within timeout, until every lab machine in man.Running
+// answers SSH as root. It skips the other domains, such as the smoke VM,
+// which have no installed system.
+func WaitSSH(ctx context.Context, env labenv.Env, man Manifest, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	node1Running := false
 	for _, d := range man.Running {
 		m, ok := labenv.MachineByName(shortName(d))
 		if !ok {
@@ -70,9 +65,47 @@ func WaitReady(ctx context.Context, env labenv.Env, man Manifest, timeout time.D
 		if err := env.Remote(m).WaitSSH(ctx, timeout); err != nil {
 			return fmt.Errorf("%s: %w", d, err)
 		}
-		node1Running = node1Running || m.Name == labenv.Node1.Name
 	}
-	if !node1Running {
+	return nil
+}
+
+// WaitBooted waits, within timeout, until the VMs that StartRunning
+// booted are ready again: WaitSSH, then ImportPools, then WaitReady. The
+// three steps share one deadline. It returns ImportPools' notes, even when
+// WaitReady fails after them, so the caller can still report them.
+//
+// The pools come first because a readiness check can depend on a volume on
+// a ZFS pool, which cannot mount until the pool is imported: Flight
+// Control's API waits for its database, whose volume is on zfs-dataset.
+func WaitBooted(ctx context.Context, env labenv.Env, man Manifest, timeout time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := WaitSSH(ctx, env, man, timeout); err != nil {
+		return nil, err
+	}
+	notes, err := ImportPools(ctx, env, man)
+	if err != nil {
+		return notes, err
+	}
+	return notes, WaitReady(ctx, env, man, timeout)
+}
+
+// WaitReady waits, within timeout, until every lab machine in man.Running
+// answers SSH as root (WaitSSH). When node1 runs and has k0s, it also waits
+// for the API server's /readyz, node1's Ready condition, when the cluster
+// has the gitea Deployment, Gitea's /api/healthz on node1's NodePort and,
+// when it has the dex Deployment, the issuer's discovery document as node1
+// fetches it and, when it has the flightctl-api Deployment, an answer from
+// Flight Control's API through the gateway. When node1 has booty.service,
+// it waits for Booty's /healthz on node1. After a boot, call WaitBooted
+// instead: it imports the ZFS pools before these checks.
+func WaitReady(ctx context.Context, env labenv.Env, man Manifest, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := WaitSSH(ctx, env, man, timeout); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(man.Running, func(d string) bool { return shortName(d) == labenv.Node1.Name }) {
 		return nil
 	}
 	node1 := env.Remote(labenv.Node1)
