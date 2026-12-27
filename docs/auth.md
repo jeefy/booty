@@ -66,6 +66,7 @@ user credentials, so these stay open (kept in sync with `machinePaths` /
 | `/fleet/enroll`, `/fleet/k0s`, `/fleet/join.sh` | `bootyctl join` (enrollment token checked) |
 | `/fleet/bundle/<id>` | Flight Control enrollment bundle: single use, random 128-bit id, 15 min |
 | `/alerts/notify`, `/alerts/webhook/`, `/monitor/apps` | in-cluster jobs, Alertmanager, deploy-watchdog |
+| `/monitor/apps/<app>/history` | deploy-watchdog with the notify token; a viewer login also works |
 | `/ui/` | static UI assets (its API calls are protected) |
 | `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`, `/auth/config` | the login flow |
 

@@ -13,6 +13,7 @@ import (
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/auth/authtest"
 	"github.com/jeefy/booty/pkg/hardware"
+	"github.com/jeefy/booty/pkg/monitor"
 )
 
 type authRoute struct {
@@ -151,6 +152,13 @@ type authEnv struct {
 
 func newAuthEnv(t *testing.T) *authEnv {
 	t.Helper()
+	return newAuthEnvWith(t, Options{})
+}
+
+// newAuthEnvWith is newAuthEnv with extra handler options (o.WebDir,
+// o.BootFiles and o.Auth are filled in).
+func newAuthEnvWith(t *testing.T, o Options) *authEnv {
+	t.Helper()
 	_, dir := newTestServer(t)
 	p := authtest.New(t)
 	a, err := auth.New(auth.Config{
@@ -164,7 +172,8 @@ func newAuthEnv(t *testing.T) *authEnv {
 	for role, group := range map[auth.Role]string{auth.RoleNone: "nobody", auth.RoleViewer: "viewers", auth.RoleOperator: "ops", auth.RoleAdmin: "admins"} {
 		e.tokens[role] = p.Sign(map[string]any{"iss": p.Issuer(), "sub": group, "aud": "booty", "email": group + "@x", "groups": []string{group}, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
 	}
-	e.srv = httptest.NewServer(NewHandler(Options{WebDir: dir, BootFiles: testBootFiles, Auth: a}))
+	o.WebDir, o.BootFiles, o.Auth = dir, testBootFiles, a
+	e.srv = httptest.NewServer(NewHandler(o))
 	t.Cleanup(e.srv.Close)
 	return e
 }
@@ -263,23 +272,37 @@ func TestZFSActorIsAuthenticatedUser(t *testing.T) {
 	}
 }
 
-func TestMonitorHistoryNeedsViewerOrToken(t *testing.T) {
-	s := &Server{notifyToken: "nt"}
+// TestMonitorHistoryAcceptsNotifyTokenUnderOIDC sends the deploy
+// watchdog's request through the whole handler: the notify token must
+// get past the OIDC middleware, not only the handler's own check (A1).
+func TestMonitorHistoryAcceptsNotifyTokenUnderOIDC(t *testing.T) {
+	e := newAuthEnvWith(t, Options{NotifyToken: "nt", Monitor: monitor.New(nil, nil, nil)})
+	get := func(hdr string) int {
+		t.Helper()
+		req, _ := http.NewRequest("GET", e.srv.URL+"/monitor/apps/x/history", nil)
+		if hdr != "" {
+			req.Header.Set("Authorization", hdr)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
 	for _, c := range []struct {
-		id   *auth.Identity
-		hdr  string
-		want bool
-	}{{nil, "", false}, {nil, "Bearer bad", false}, {nil, "Bearer nt", true}, {&auth.Identity{Role: auth.RoleViewer}, "", true}} {
-		r := httptest.NewRequest("GET", "/monitor/apps/x/history", nil)
-		if c.hdr != "" {
-			r.Header.Set("Authorization", c.hdr)
-		}
-		if c.id != nil {
-			r = r.WithContext(auth.WithIdentity(r.Context(), c.id))
-		}
-		ok := s.notifyAuthorized(r) || (c.id != nil && c.id.Role >= auth.RoleViewer)
-		if ok != c.want {
-			t.Errorf("%+v %q: %v", c.id, c.hdr, ok)
+		name, hdr string
+		want      int
+	}{
+		{"notify token", "Bearer nt", 200},
+		{"notify token, lower-case scheme", "bearer nt", 200},
+		{"wrong token", "Bearer wrong", 401},
+		{"no credentials", "", 401},
+		{"viewer", "Bearer " + e.tokens[auth.RoleViewer], 200},
+		{"role none", "Bearer " + e.tokens[auth.RoleNone], 401},
+	} {
+		if got := get(c.hdr); got != c.want {
+			t.Errorf("%s: GET /monitor/apps/x/history = %d, want %d", c.name, got, c.want)
 		}
 	}
 }

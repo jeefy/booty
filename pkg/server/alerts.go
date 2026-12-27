@@ -375,7 +375,10 @@ func (s *Server) alertmanager() (alertmanagerClient, bool) {
 
 // notifyAuthorized checks the shared bearer token of /alerts/notify (the
 // route is public to the session middleware; jobs present this token).
+// The scheme is case-insensitive, as in auth.Identify.
 func (s *Server) notifyAuthorized(r *http.Request) bool {
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return ok && s.notifyToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.notifyToken)) == 1
+	scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	tok = strings.TrimSpace(tok)
+	return ok && strings.EqualFold(scheme, "Bearer") && s.notifyToken != "" && tok != "" &&
+		subtle.ConstantTimeCompare([]byte(tok), []byte(s.notifyToken)) == 1
 }

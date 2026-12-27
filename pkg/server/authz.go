@@ -29,7 +29,7 @@ var machinePaths = map[string]bool{
 	"/fleet/k0s":             true, // bootyctl join k0s download
 	"/fleet/join.sh":         true, // curl | sh join helper
 	"/alerts/notify":         true, // pr-gate/deploy-watchdog/autopilot jobs
-	"/monitor/apps":          true, // deploy-watchdog (list only; history needs a viewer)
+	"/monitor/apps":          true, // deploy-watchdog (list only; history needs a viewer or the notify token)
 	"/auth/login":            true,
 	"/auth/callback":         true,
 	"/auth/logout":           true,
@@ -74,7 +74,12 @@ func (s *Server) routeRole(r *http.Request) auth.Role {
 		}
 	}
 	if strings.HasPrefix(p, "/monitor/apps/") && strings.HasSuffix(p, "/history") {
-		return auth.Optional // viewer session or the notify token (handler)
+		// The deploy watchdog sends the notify token, which is no OIDC
+		// token: let it past the middleware. The handler checks again.
+		if s.notifyAuthorized(r) {
+			return auth.Public
+		}
+		return auth.Optional // a viewer session or bearer token
 	}
 	if optionalPaths[p] {
 		return auth.Optional

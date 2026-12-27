@@ -19,10 +19,6 @@
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116
   reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
-- id: phase2/watchdog-history-notify-token
-  defect: A1
-  issue: https://github.com/jeefy/booty/issues/117
-  reason: under --auth=oidc the auth middleware treats the notify token as an OIDC bearer token and answers 401 before the handler checks it
 - id: phase2/roles-comma-separated
   defect: A3
   issue: https://github.com/jeefy/booty/issues/118

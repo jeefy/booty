@@ -699,7 +699,7 @@ func (p *phase2) watchdogHistoryAdmin(c *labtest.C) {
 	p.historyOK = true
 }
 
-// watchdogHistoryNotifyToken: the deploy watchdog's call (xfail A1).
+// watchdogHistoryNotifyToken: the deploy watchdog's call (A1).
 func (p *phase2) watchdogHistoryNotifyToken(c *labtest.C) {
 	p.requireOIDC(c)
 	if !p.historyOK {

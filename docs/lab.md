@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
-| `phase2/watchdog-history-notify-token` | A1 | Under `--auth=oidc` the notify token is checked as an OIDC token and gets 401. |
 | `phase2/roles-comma-separated` | A3 | `BOOTY_AUTHADMINS` is split on whitespace only. |
 | `phase2/role-none-hides-actions` | A5 | The UI hides actions only from the viewer and operator roles. |
 | `phase2/logout` | A2 | Log out sends GET `/auth/logout`, which answers 405. |
@@ -303,7 +302,6 @@ The defects the lab tracks, and the items they fail:
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Auth:**
-  - A1: the deploy watchdog's notify token gets 401 under OIDC. `phase2/watchdog-history-notify-token`.
   - A2: Log out sends GET. `phase2/logout`.
   - A3: role env vars are split on whitespace only. `phase2/roles-comma-separated`.
   - A5: the UI hides actions only from the viewer and operator roles, so role `none` sees them. `phase2/role-none-hides-actions`.
