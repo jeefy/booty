@@ -11,14 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase8/rollback-override
-  defect: F8
-  issue: https://github.com/jeefy/booty/issues/136
-  reason: bootyctl fleet fleets rollback has no --override-image-check, so a rollback to an image the check blocks cannot be overridden from the CLI
-- id: phase8/resume-override
-  defect: F8
-  issue: https://github.com/jeefy/booty/issues/136
-  reason: bootyctl fleet fleets resume has no --override-image-check, although the resume endpoint accepts imageCheckOverride
 - id: phase8/apply-override-check-error
   defect: F12
   issue: https://github.com/jeefy/booty/issues/137

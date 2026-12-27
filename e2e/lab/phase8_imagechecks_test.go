@@ -70,9 +70,9 @@ func (r *p8Run) update(f func(s *p8State)) {
 // phase8ImageChecks pushes a signed, an unsigned and a vulnerable image to
 // ttl.sh, turns on image checks with a throwaway cosign key, and checks
 // that the scan verdicts gate `fleets apply`, that an override goes
-// through and is audited, and (F8) whether rollback and resume take the
-// override from the CLI. It puts image checks off and bluefin on its
-// original image, then disables Flight Control (F22).
+// through and is audited, and that rollback and resume take the override
+// from the CLI. It puts image checks off and bluefin on its original
+// image, then disables Flight Control (F22).
 func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 	r := &p8Run{}
 	t.Cleanup(func() {
@@ -378,7 +378,6 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 	})
 
 	l.Item(t, "rollback-override", 45*time.Minute, func(c *labtest.C) {
-		p8ProbeFlag(c, "rollback")
 		s := p8Ready(c, r, true)
 		if !s.probe {
 			c.Skipf("needs fleet %s from apply-override", imagelab.ProbeFleet)
@@ -445,7 +444,6 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 	})
 
 	l.Item(t, "resume-override", 5*time.Minute, func(c *labtest.C) {
-		p8ProbeFlag(c, "resume")
 		if !r.get().probe {
 			c.Skipf("needs fleet %s from apply-override", imagelab.ProbeFleet)
 		}
@@ -454,7 +452,10 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("fleet %s: found %v, %v", imagelab.ProbeFleet, ok, err)
 		}
 		// The probe fleet has no devices, so its rollout is never suspended:
-		// the server decodes the body, override included, and refuses.
+		// the server decodes the body, override included, and refuses before
+		// the image gate. Resume keeps the OS image, so the gate never sees
+		// the override; this item checks that the CLI takes the flag, and the
+		// bootyctl unit test checks that the body carries it.
 		_, err = l.Node1.Bootyctl(c.Ctx(), "fleet", "fleets", "resume", imagelab.ProbeFleet, "--confirm", imagelab.ProbeFleet,
 			"--override-image-check", f.OSImage)
 		want := "POST /api/fleet/fleets/" + imagelab.ProbeFleet + "/resume (409): rollout cannot be resumed"
@@ -735,18 +736,6 @@ func p8WantBlocked(c *labtest.C, image, out string, err error, want string) {
 	}
 	if !strings.Contains(out, want) {
 		c.Errorf("bootyctl fleet image-check %s -w printed\n%s\nwithout %q", image, out, want)
-	}
-}
-
-// p8ProbeFlag fails the item (xfail F8) unless `bootyctl fleet fleets <sub>`
-// has --override-image-check.
-func p8ProbeFlag(c *labtest.C, sub string) {
-	out, err := c.Lab().Node1.Bootyctl(c.Ctx(), "fleet", "fleets", sub, "--help")
-	if err != nil {
-		c.Fatalf("bootyctl fleet fleets %s --help: %v", sub, err)
-	}
-	if !strings.Contains(out, "--override-image-check") {
-		c.Fatalf("F8: bootyctl fleet fleets %s has no --override-image-check, so an image the check blocks cannot be overridden from the CLI", sub)
 	}
 }
 

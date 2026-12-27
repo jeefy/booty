@@ -46,6 +46,8 @@ func stubFlightctlServer(t *testing.T) (*httptest.Server, map[string]string) {
 			_, _ = w.Write([]byte(`{"state":"Suspended","templateVersion":"v2","devices":2,"upToDate":1,"batches":[{"name":"batch 1","state":"Suspended","selector":"ring=canary","successThreshold":"90%","matching":2,"updated":1}]}`))
 		case "POST /api/fleet/fleets/bluefin/rollback":
 			_, _ = w.Write([]byte(`{"mode":"patch","gitops":{"resourceSync":"rs","repositoryURL":"https://git.example/f","path":"/f","patch":"spec:\n  x: 1\n","message":"commit this"}}`))
+		case "POST /api/fleet/fleets/bluefin/resume":
+			_, _ = w.Write([]byte(`{"mode":"applied","fleet":{"metadata":{"name":"bluefin"}}}`))
 		case "GET /api/fleet/events":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"creationTimestamp":"2026-12-01T10:00:00Z"},"involvedObject":{"kind":"Device","name":"ws1"},"reason":"DeviceConnected","type":"Normal","message":"hi"}]}`))
 		default:
@@ -122,5 +124,40 @@ func TestFleetFlightctlCLI(t *testing.T) {
 	}
 	if out := run("events", "--device", "ws1", "--since", "1h"); !strings.Contains(out, "DeviceConnected") || !strings.Contains(got["/api/fleet/events?"], "device=ws1") {
 		t.Fatalf("events:\n%s", out)
+	}
+}
+
+// TestFleetsRollbackResumeOverrideImageCheck checks that rollback and
+// resume send --override-image-check as imageCheckOverride, as apply does
+// (F8), and send none without the flag.
+func TestFleetsRollbackResumeOverrideImageCheck(t *testing.T) {
+	srv, got := stubFlightctlServer(t)
+	for _, tc := range []struct {
+		sub  string
+		args []string
+		want string
+	}{
+		{"rollback", []string{"bluefin", "--to", "v1", "--confirm", "bluefin"}, "git.example"},
+		{"resume", []string{"bluefin", "--confirm", "bluefin"}, "resumed bluefin"},
+	} {
+		key := "POST /api/fleet/fleets/bluefin/" + tc.sub
+		base := append([]string{"--server", srv.URL, "fleet", "fleets", tc.sub}, tc.args...)
+		out, err := runCLI(t, "", base...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", tc.sub, err, out)
+		}
+		if strings.Contains(got[key], "imageCheckOverride") {
+			t.Errorf("%s without --override-image-check sent %s", tc.sub, got[key])
+		}
+		out, err = runCLI(t, "", append(base, "--override-image-check", "quay.io/x:1")...)
+		if err != nil {
+			t.Fatalf("%s --override-image-check: %v\n%s", tc.sub, err, out)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("%s --override-image-check printed %q, want %q", tc.sub, out, tc.want)
+		}
+		if !strings.Contains(got[key], `"imageCheckOverride":"quay.io/x:1"`) {
+			t.Errorf("%s body %s, want imageCheckOverride quay.io/x:1", key, got[key])
+		}
 	}
 }

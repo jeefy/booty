@@ -192,8 +192,11 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 	resume := &cobra.Command{
 		Use: "resume <name> --confirm <name>", Short: "Continue a suspended rollout by lowering the fleet success threshold", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/fleets/"+url.PathEscape(args[0])+"/resume",
-				map[string]any{"confirm": confirm, "successThreshold": threshold}, nil)
+			body := map[string]any{"confirm": confirm, "successThreshold": threshold}
+			if override != "" {
+				body["imageCheckOverride"] = override
+			}
+			raw, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/fleets/"+url.PathEscape(args[0])+"/resume", body, nil)
 			if err != nil {
 				return err
 			}
@@ -202,13 +205,17 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 	}
 	resume.Flags().StringVar(&confirm, "confirm", "", "Repeat the fleet name")
 	resume.Flags().StringVar(&threshold, "success-threshold", "", "New fleet successThreshold (default: the last batch's success)")
+	resume.Flags().StringVar(&override, "override-image-check", "", "Sent as imageCheckOverride, as apply and rollback do; resume keeps the OS image, so the image check does not gate it")
 
 	var to string
 	rollback := &cobra.Command{
 		Use: "rollback <name> --to <version> --confirm <name>", Short: "Set the fleet template back to an earlier template version", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/fleets/"+url.PathEscape(args[0])+"/rollback",
-				map[string]any{"confirm": confirm, "templateVersion": to}, nil)
+			body := map[string]any{"confirm": confirm, "templateVersion": to}
+			if override != "" {
+				body["imageCheckOverride"] = override
+			}
+			raw, err := opts.client().doJSON(cmd.Context(), http.MethodPost, "/api/fleet/fleets/"+url.PathEscape(args[0])+"/rollback", body, nil)
 			if err != nil {
 				return err
 			}
@@ -217,6 +224,7 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 	}
 	rollback.Flags().StringVar(&confirm, "confirm", "", "Repeat the fleet name")
 	rollback.Flags().StringVar(&to, "to", "", "Template version to restore (see versions)")
+	rollback.Flags().StringVar(&override, "override-image-check", "", "Roll out an image the image check blocked: type the image reference (audited)")
 	_ = rollback.MarkFlagRequired("to")
 
 	cmd.AddCommand(ls, get, apply, del, versions, rollout, resume, rollback)
