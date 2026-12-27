@@ -122,9 +122,30 @@ kubectl -n cert-manager get secret booty-local-ca-secret -o jsonpath='{.data.ca\
 ```
 
 Static Dex users have no groups. An upstream connector (GitHub, Google, LDAP,
-...) is set with `POST /platform/config` `addons.dex.connector`; its client
-secret comes from `BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret
-`dex/dex-connector`.
+...) is set with `POST /platform/config` `addons.dex.connector`. Its `config`
+takes the connector's [Dex settings](https://dexidp.io/docs/connectors/) with
+their JSON types, lists and bools included. `redirectURI` is Dex's issuer
+followed by `/callback`:
+
+```json
+{"addons": {"dex": {"connector": {
+  "type": "github", "id": "github", "name": "GitHub",
+  "config": {
+    "clientID": "Iv1.0123456789abcdef",
+    "redirectURI": "https://dex.home.lan/callback",
+    "orgs": [{"name": "my-org", "teams": ["admins"]}],
+    "loadAllGroups": false
+  }
+}}}}
+```
+
+Only the connector's `clientSecret` stays out of `config`: it comes from
+`BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret `dex/dex-connector`.
+Other secret settings, such as LDAP's `bindPW`, are stored with the rest of
+the config in Booty's state and in Git. Dex expands environment variables
+(`$NAME`) in every string of the connector config, which is how it reads
+`clientSecret`, so a value with a literal `$`, such as an LDAP filter, is
+changed too.
 
 A Dex login can be an admin login, so under OIDC only an admin may set the
 static user, the connector and the two secrets. An operator may still enable

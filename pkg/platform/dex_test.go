@@ -1,6 +1,9 @@
 package platform
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -34,7 +37,7 @@ func TestDexRenderAndValidate(t *testing.T) {
 		t.Fatal("plain password accepted")
 	}
 	st.Addons.Dex.AdminPasswordHash = testHash
-	st.Addons.Dex.Connector = &DexConnector{Type: "github", ID: "github", Name: "GitHub", Config: map[string]string{"clientID": "x", "orgs": "o"}}
+	st.Addons.Dex.Connector = &DexConnector{Type: "github", ID: "github", Name: "GitHub", Config: DexConnectorConfig{"clientID": "x", "orgs": []any{map[string]any{"name": "o"}}}}
 	if err := validateDex(st.Addons.Dex); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +48,7 @@ func TestDexRenderAndValidate(t *testing.T) {
 			t.Errorf("app missing %q:\n%s", want, app)
 		}
 	}
-	for _, want := range []string{`issuer: "https://dex.home.lan"`, `"https://booty.home.lan/auth/callback"`, "id: bootyctl", "public: true", "device_code", testHash, "$DEX_CONNECTOR_CLIENT_SECRET", `clientID: "x"`} {
+	for _, want := range []string{`issuer: "https://dex.home.lan"`, `"https://booty.home.lan/auth/callback"`, "id: bootyctl", "public: true", "device_code", testHash, "$DEX_CONNECTOR_CLIENT_SECRET", "clientID: x"} {
 		if !strings.Contains(vals, want) {
 			t.Errorf("values missing %q:\n%s", want, vals)
 		}
@@ -66,7 +69,7 @@ func TestDexHelmTemplate(t *testing.T) {
 	st := State{Mode: ModeSolo}
 	st.Networking.Exposure, st.Networking.Domain = ExposureCustom, "home.lan"
 	st.Addons = DefaultAddonsConfig(ModeSolo)
-	st.Addons.Dex = DexConfig{Enabled: true, BootyURL: "https://booty.home.lan", AdminEmail: "a@b.c", AdminPasswordHash: testHash}
+	st.Addons.Dex = DexConfig{Enabled: true, BootyURL: "https://booty.home.lan", AdminEmail: "a@b.c", AdminPasswordHash: testHash, Connector: typedDexConnector(t)}
 	files := RenderAddonFiles("http://git/r.git", st)
 	// Argo CD uses the Application name as the release name.
 	docs := helmTemplate(t, "dex", "dex", "dex", "https://charts.dexidp.io", DexChartVersion, string(files["dex/values.yaml"]))
@@ -91,5 +94,122 @@ func TestDexHelmTemplate(t *testing.T) {
 	sec := findObject(docs, "Secret", "dex")
 	if sec == nil {
 		t.Fatal("no dex config Secret (config key ignored?)")
+	}
+	// Helm re-encodes the values: the connector config must keep its types.
+	data, _ := sec["data"].(map[string]any)
+	enc, _ := data["config.yaml"].(string)
+	raw, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil {
+		t.Fatalf("Secret dex config.yaml: %v", err)
+	}
+	var cfg dexConnectorsYAML
+	if err := yaml.Unmarshal(raw, &cfg); err != nil || len(cfg.Connectors) != 1 {
+		t.Fatalf("Secret dex config.yaml (%v):\n%s", err, raw)
+	}
+	if got := cfg.Connectors[0].Config; !reflect.DeepEqual(got, typedConnectorYAML) {
+		t.Errorf("Dex's connector config = %#v, want %#v", got, typedConnectorYAML)
+	}
+}
+
+// typedConnector is a GitHub connector whose config holds a list of
+// objects, a bool, a string that looks like a number, and two numbers
+// (limit and ratio stand for any numeric setting).
+const typedConnector = `{"type":"github","id":"github","name":"GitHub","config":{"clientID":"123","orgs":[{"name":"o","teams":["t"]}],"loadAllGroups":true,"redirectURI":"https://dex.home.lan/callback","limit":1000000,"ratio":1.5}}`
+
+// typedConnectorYAML is typedConnector's config as Dex must read it.
+var typedConnectorYAML = map[string]any{
+	"clientID":      "123",
+	"clientSecret":  "$DEX_CONNECTOR_CLIENT_SECRET",
+	"orgs":          []any{map[string]any{"name": "o", "teams": []any{"t"}}},
+	"loadAllGroups": true,
+	"redirectURI":   "https://dex.home.lan/callback",
+	"limit":         1000000,
+	"ratio":         1.5,
+}
+
+// dexConnectorsYAML decodes the connectors of a Dex config.
+type dexConnectorsYAML struct {
+	Connectors []struct {
+		Config map[string]any `yaml:"config"`
+	} `yaml:"connectors"`
+}
+
+func typedDexConnector(t *testing.T) *DexConnector {
+	t.Helper()
+	var c DexConnector
+	if err := json.Unmarshal([]byte(typedConnector), &c); err != nil {
+		t.Fatal(err)
+	}
+	return &c
+}
+
+// TestDexConnectorConfigKeepsYAMLTypes: connector settings reach Dex's
+// config with their JSON types. Dex exits when a connector setting has the
+// wrong type, such as a quoted bool or list, so every login breaks (A6).
+func TestDexConnectorConfigKeepsYAMLTypes(t *testing.T) {
+	st := State{Mode: ModeSolo}
+	st.Networking.Exposure, st.Networking.Domain = ExposureCustom, "home.lan"
+	st.Addons = DefaultAddonsConfig(ModeSolo)
+	st.Addons.Dex = DexConfig{Enabled: true, BootyURL: "https://booty.home.lan", Connector: typedDexConnector(t)}
+	if err := validateDex(st.Addons.Dex); err != nil {
+		t.Fatal(err)
+	}
+	var vals struct {
+		Config dexConnectorsYAML `yaml:"config"`
+	}
+	raw := RenderAddonFiles("http://git/r.git", st)["dex/values.yaml"]
+	if err := yaml.Unmarshal(raw, &vals); err != nil {
+		t.Fatalf("dex/values.yaml: %v\n%s", err, raw)
+	}
+	if n := len(vals.Config.Connectors); n != 1 {
+		t.Fatalf("dex/values.yaml has %d connectors, want 1:\n%s", n, raw)
+	}
+	if got := vals.Config.Connectors[0].Config; !reflect.DeepEqual(got, typedConnectorYAML) {
+		t.Errorf("connector config = %#v, want %#v\n%s", got, typedConnectorYAML, raw)
+	}
+	for _, bad := range []string{
+		`{"orgs":[{"name":"o\nx"}]}`,
+		`{"orgs":` + strings.Repeat("[", 12) + strings.Repeat("]", 12) + `}`,
+	} {
+		var c DexConnector
+		if err := json.Unmarshal([]byte(`{"type":"github","id":"github","name":"GitHub","config":`+bad+`}`), &c); err != nil {
+			t.Fatal(err)
+		}
+		st.Addons.Dex.Connector = &c
+		if err := validateDex(st.Addons.Dex); err == nil {
+			t.Errorf("connector config %s accepted", bad)
+		}
+	}
+}
+
+// TestStateCopiesDexConnectorConfig: State() hands out a copy of the
+// connector config, lists and objects included, and state.json keeps the
+// config's types.
+func TestStateCopiesDexConnectorConfig(t *testing.T) {
+	dir := t.TempDir()
+	m, err := Open(dir, ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := typedDexConnector(t)
+	if _, err := m.UpdateConfig(func(st *State) error { st.Addons.Dex.Connector = c; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cp := m.State()
+	orgs, _ := any(cp.Addons.Dex.Connector.Config["orgs"]).([]any)
+	if len(orgs) != 1 {
+		t.Fatalf("orgs = %#v", cp.Addons.Dex.Connector.Config["orgs"])
+	}
+	orgs[0].(map[string]any)["name"] = "changed"
+	wantJSON := `{"clientID":"123","limit":1000000,"loadAllGroups":true,"orgs":[{"name":"o","teams":["t"]}],"ratio":1.5,"redirectURI":"https://dex.home.lan/callback"}`
+	if got, _ := json.Marshal(m.State().Addons.Dex.Connector.Config); string(got) != wantJSON {
+		t.Errorf("after changing a copy the config is %s, want %s", got, wantJSON)
+	}
+	again, err := Open(dir, ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(again.State().Addons.Dex.Connector.Config); string(got) != wantJSON {
+		t.Errorf("reloaded config is %s, want %s", got, wantJSON)
 	}
 }

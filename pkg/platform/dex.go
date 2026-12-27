@@ -1,15 +1,17 @@
 package platform
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"gopkg.in/yaml.v3"
 )
 
 // DexChartVersion is the pinned Dex Helm chart (Renovate bumps the Argo CD
@@ -49,13 +51,126 @@ type DexConfig struct {
 	Connector *DexConnector `json:"connector,omitempty"`
 }
 
-// DexConnector is one Dex connector; Config holds its non-secret settings
-// (clientID, orgs, issuer, ...), rendered as strings.
+// DexConnector is one Dex connector. Config holds its settings other than
+// clientSecret (clientID, orgs, issuer, ...) as JSON values, and Dex's config
+// gets them with their types: a list stays a list, a bool a bool.
 type DexConnector struct {
-	Type   string            `json:"type"`
-	ID     string            `json:"id"`
-	Name   string            `json:"name"`
-	Config map[string]string `json:"config,omitempty"`
+	Type   string             `json:"type"`
+	ID     string             `json:"id"`
+	Name   string             `json:"name"`
+	Config DexConnectorConfig `json:"config,omitempty"`
+}
+
+// DexConnectorConfig is a connector's settings: strings, json.Number, bools,
+// lists ([]any) and objects (map[string]any).
+type DexConnectorConfig map[string]any
+
+// UnmarshalJSON keeps numbers as json.Number, so Dex gets an integer as
+// written, not as a float.
+func (c *DexConnectorConfig) UnmarshalJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var m map[string]any
+	if err := d.Decode(&m); err != nil {
+		return err
+	}
+	*c = m
+	return nil
+}
+
+// clone copies c with every list and object in it.
+func (c DexConnectorConfig) clone() DexConnectorConfig {
+	if c == nil {
+		return nil
+	}
+	out := make(DexConnectorConfig, len(c))
+	for k, v := range c {
+		out[k] = cloneJSONValue(v)
+	}
+	return out
+}
+
+func cloneJSONValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = cloneJSONValue(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = cloneJSONValue(e)
+		}
+		return out
+	}
+	return v
+}
+
+// dexConfigMaxDepth caps how deep lists and objects nest in a connector
+// config.
+const dexConfigMaxDepth = 10
+
+// validateDexConfigValue checks one connector config value at nesting
+// depth: strings and keys have no control characters, and every value is a
+// JSON value.
+func validateDexConfigValue(field string, v any, depth int) error {
+	if depth > dexConfigMaxDepth {
+		return fmt.Errorf("%s nests deeper than %d levels", field, dexConfigMaxDepth)
+	}
+	switch x := v.(type) {
+	case nil, bool, json.Number, float64:
+		return nil
+	case string:
+		return rejectControlChars(field, x)
+	case []any:
+		for i, e := range x {
+			if err := validateDexConfigValue(fmt.Sprintf("%s[%d]", field, i), e, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		for k, e := range x {
+			if err := rejectControlChars(field+" key", k); err != nil {
+				return err
+			}
+			if err := validateDexConfigValue(field+"."+k, e, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("%s holds a %T, not a JSON value", field, v)
+}
+
+// dexYAMLValue is v with each json.Number turned into the int64 or float64
+// yaml.v3 renders as that number.
+func dexYAMLValue(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i
+		}
+		if f, err := x.Float64(); err == nil {
+			return f
+		}
+		return x.String()
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = dexYAMLValue(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = dexYAMLValue(e)
+		}
+		return out
+	}
+	return v
 }
 
 var (
@@ -110,7 +225,7 @@ func validateDex(d DexConfig) error {
 			if strings.EqualFold(k, "clientSecret") {
 				return errors.New("dex connector clientSecret goes in Secret dex/dex-connector, not the config")
 			}
-			if err := rejectControlChars("dex.connector."+k, v); err != nil {
+			if err := validateDexConfigValue("dex.connector."+k, v, 1); err != nil {
 				return err
 			}
 		}
@@ -183,17 +298,34 @@ envVars:
 `, yamlQuote(d.AdminEmail), yamlQuote(d.AdminPasswordHash))
 	}
 	if c := d.Connector; c != nil {
-		fmt.Fprintf(&b, "  connectors:\n    - type: %s\n      id: %s\n      name: %s\n      config:\n        clientSecret: $DEX_CONNECTOR_CLIENT_SECRET\n", c.Type, c.ID, yamlQuote(c.Name))
-		keys := make([]string, 0, len(c.Config))
-		for k := range c.Config {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&b, "        %s: %s\n", k, yamlQuote(c.Config[k]))
-		}
+		fmt.Fprintf(&b, "  connectors:\n    - type: %s\n      id: %s\n      name: %s\n      config:\n", c.Type, c.ID, yamlQuote(c.Name))
+		b.WriteString(renderDexConnectorConfig(c.Config))
 	}
 	return b.String()
+}
+
+// renderDexConnectorConfig renders a connector's config, with clientSecret
+// read from the connector Secret, as YAML indented under "config:". yaml.v3
+// sorts the keys and quotes a string that would read as another type.
+func renderDexConnectorConfig(cfg DexConnectorConfig) string {
+	m := map[string]any{"clientSecret": "$DEX_CONNECTOR_CLIENT_SECRET"}
+	for k, v := range cfg {
+		if k != "clientSecret" {
+			m[k] = dexYAMLValue(v)
+		}
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	// The map holds only strings, numbers, bools, nil, lists and maps,
+	// which always encode.
+	_ = enc.Encode(m)
+	_ = enc.Close()
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		b.WriteString("        " + line)
+	}
+	return b.String() + "\n"
 }
 
 func renderDexFiles(repoURL string, st State) map[string][]byte {

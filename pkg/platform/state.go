@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -751,7 +750,7 @@ func (m *Manager) State() State {
 	}
 	if c := m.state.Addons.Dex.Connector; c != nil {
 		cc := *c
-		cc.Config = maps.Clone(c.Config)
+		cc.Config = c.Config.clone()
 		cp.Addons.Dex.Connector = &cc
 	}
 	if len(m.state.Addons.DNS.Upstreams) > 0 {
