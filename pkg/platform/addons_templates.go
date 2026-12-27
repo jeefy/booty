@@ -2,7 +2,9 @@ package platform
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/jeefy/booty/pkg/cluster/k0s"
@@ -114,9 +116,26 @@ func SpegelDeployed(st State) bool {
 	return spegelRendered(st, addons)
 }
 
+// deleteHookFiles lists, for each Argo CD Application whose chart has a
+// Helm post-delete hook, the GitOps files its sources read. Argo CD runs
+// that hook when it deletes the Application and renders the sources again
+// to do so, so pruning these files in the commit that removes the
+// Application leaves it stuck deleting (F22). flightctl 1.4.1 has a
+// cleanup Job, spegel 0.7.4 a cleanup DaemonSet; the other charts Booty
+// installs have no delete hooks.
+var deleteHookFiles = map[string][]string{
+	"flightctl": {"flightctl/values.yaml", "flightctl/extra/ca-bundle-hook.yaml"},
+	"spegel":    {"spegel/values.yaml"},
+}
+
+// AppGone reports whether the Argo CD Application app no longer exists.
+type AppGone func(app string) bool
+
 // DisabledAddonDeletePaths returns GitOps file paths that should be pruned
-// from homelab/homelab when their owning addon is disabled.
-func DisabledAddonDeletePaths(st State) []string {
+// from homelab/homelab when their owning addon is disabled. The files an
+// Application's delete hook needs (deleteHookFiles) stay until appGone
+// reports the Application gone; a nil appGone keeps them.
+func DisabledAddonDeletePaths(st State, appGone AppGone) []string {
 	addons := st.Addons
 	if !addons.Initialized {
 		addons = DefaultAddonsConfig(st.Mode)
@@ -142,7 +161,7 @@ func DisabledAddonDeletePaths(st State) []string {
 		deletes = append(deletes, dexFiles...)
 	}
 	if !addons.Fleet.Enabled {
-		deletes = append(deletes, fleetFiles...)
+		deletes = append(deletes, afterAppGone("flightctl", fleetFiles, appGone)...)
 	}
 	if !addons.Fleet.Enabled || !addons.Fleet.Telemetry {
 		deletes = append(deletes, TelemetryFiles...)
@@ -158,10 +177,10 @@ func DisabledAddonDeletePaths(st State) []string {
 	}
 	switch {
 	case !addons.Spegel.Enabled:
-		deletes = append(deletes,
+		deletes = append(deletes, afterAppGone("spegel", []string{
 			"argocd-apps/spegel.yaml",
 			"spegel/values.yaml",
-		)
+		}, appGone)...)
 	case !spegelRendered(st, addons):
 		// Enabled outside fleet mode: prune the Application only. Its chart's
 		// PostDelete cleanup, which restores /etc/containerd/certs.d on each
@@ -187,6 +206,31 @@ func DisabledAddonDeletePaths(st State) []string {
 		deletes = append(deletes, "argocd-apps/democratic-csi-zvol.yaml", "storage/values-zvol.yaml")
 	}
 	return deletes
+}
+
+// afterAppGone returns files without the ones deleteHookFiles lists for
+// app, unless appGone reports app gone.
+func afterAppGone(app string, files []string, appGone AppGone) []string {
+	if appGone != nil && appGone(app) {
+		return files
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+		return slices.Contains(deleteHookFiles[app], f)
+	})
+}
+
+// AwaitingAppDeletion returns, sorted, the Applications of disabled addons
+// whose deleteHookFiles DisabledAddonDeletePaths keeps because appGone
+// does not report them gone.
+func AwaitingAppDeletion(st State, appGone AppGone) []string {
+	all := DisabledAddonDeletePaths(st, func(string) bool { return true })
+	var apps []string
+	for _, app := range slices.Sorted(maps.Keys(deleteHookFiles)) {
+		if slices.Contains(all, deleteHookFiles[app][0]) && (appGone == nil || !appGone(app)) {
+			apps = append(apps, app)
+		}
+	}
+	return apps
 }
 
 // --- Velero (Configurable Backups) ---

@@ -22,7 +22,7 @@ func TestDexRenderAndValidate(t *testing.T) {
 		t.Fatal("dex rendered while disabled")
 	}
 	found := false
-	for _, p := range DisabledAddonDeletePaths(st) {
+	for _, p := range DisabledAddonDeletePaths(st, nil) {
 		found = found || p == "dex/values.yaml"
 	}
 	if !found {

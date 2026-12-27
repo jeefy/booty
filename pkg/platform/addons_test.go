@@ -214,7 +214,7 @@ func TestAddonsValidationAndDeletePaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateConfig disable addons: %v", err)
 	}
-	deletes := strings.Join(DisabledAddonDeletePaths(st), ",")
+	deletes := strings.Join(DisabledAddonDeletePaths(st, nil), ",")
 	for _, want := range []string{
 		"argocd-apps/kured.yaml",
 		"kured/kured.yaml",
@@ -232,6 +232,8 @@ func TestAddonsValidationAndDeletePaths(t *testing.T) {
 // Spegel's /readyz needs a peer, so it renders only in fleet mode (#184).
 // An enabled Spegel in solo prunes its Application but keeps its values
 // file: the chart's PostDelete cleanup hook renders from Git and needs it.
+// A disabled Spegel keeps it too until its Application is gone (F22), which
+// a nil AppGone never reports.
 func TestSpegelRendersOnlyInFleetMode(t *testing.T) {
 	const app, values = "argocd-apps/spegel.yaml", "spegel/values.yaml"
 	for _, tc := range []struct {
@@ -244,10 +246,10 @@ func TestSpegelRendersOnlyInFleetMode(t *testing.T) {
 	}{
 		{"solo default", ModeSolo, false, true, false, []string{app}},
 		{"solo enabled", ModeSolo, true, true, false, []string{app}},
-		{"solo disabled", ModeSolo, true, false, false, []string{app, values}},
+		{"solo disabled", ModeSolo, true, false, false, []string{app}},
 		{"fleet default", ModeFleet, false, true, true, nil},
 		{"fleet enabled", ModeFleet, true, true, true, nil},
-		{"fleet disabled", ModeFleet, true, false, false, []string{app, values}},
+		{"fleet disabled", ModeFleet, true, false, false, []string{app}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := DefaultState(tc.mode, "192.0.2.10")
@@ -265,7 +267,7 @@ func TestSpegelRendersOnlyInFleetMode(t *testing.T) {
 				t.Errorf("SpegelDeployed = %v, want %v", got, tc.rendered)
 			}
 			var got []string
-			for _, p := range DisabledAddonDeletePaths(st) {
+			for _, p := range DisabledAddonDeletePaths(st, nil) {
 				if p == app || p == values {
 					got = append(got, p)
 				}

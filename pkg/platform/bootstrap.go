@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s"
@@ -485,6 +486,9 @@ func argoControllerPresent(ctx context.Context, cfg BootstrapConfig) error {
 	return nil
 }
 
+// gitopsSyncMu serializes SyncConfigToGitOps.
+var gitopsSyncMu sync.Mutex
+
 // SyncConfigToGitOps re-renders the platform GitOps manifests after a config
 // change (e.g. toggling monitoring lite<->prometheus or ingress simple<->custom)
 // and commits added/updated/removed files to homelab/homelab in Gitea.
@@ -492,6 +496,11 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 	if cfg.Manager == nil {
 		return errors.New("platform manager is nil")
 	}
+	// PruneAfterAppDeletion syncs in the background, next to the syncs of
+	// config requests: one at a time, so each reads the baseline the last
+	// one saved.
+	gitopsSyncMu.Lock()
+	defer gitopsSyncMu.Unlock()
 	tok := cfg.Manager.GiteaToken()
 	if tok == "" {
 		return nil // repo not seeded yet; state persisted locally for bootstrap
@@ -547,12 +556,48 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 			"gitea/db-cluster.yaml",
 		)
 	}
-	deletes = append(deletes, DisabledAddonDeletePaths(st)...)
+	deletes = append(deletes, DisabledAddonDeletePaths(st, ArgoAppGone(ctx, cfg.K8s))...)
 	if commitMsg == "" {
 		commitMsg = "chore(booty): update platform configuration"
 	}
 	gc := gitea.New(cfg.GiteaExternalURL, tok)
 	return syncManagedGitOps(ctx, cfg.Manager, gc, cfg.Repo, commitMsg, files, deletes)
+}
+
+// ArgoAppGone returns an AppGone that asks the cluster for the Argo CD
+// Application. Only a 404 counts as gone, so an unreachable cluster keeps
+// the files; nil for a nil client.
+func ArgoAppGone(ctx context.Context, c *k8s.Client) AppGone {
+	if c == nil {
+		return nil
+	}
+	return func(app string) bool {
+		var obj struct{}
+		err := c.GetResource(ctx, "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/"+app, &obj)
+		return k8s.IsNotFound(err)
+	}
+}
+
+// PruneAfterAppDeletion waits, polling every interval for up to timeout,
+// until AwaitingAppDeletion is empty, then runs SyncConfigToGitOps once so
+// the files the Applications' delete hooks needed are pruned (F22).
+func PruneAfterAppDeletion(ctx context.Context, cfg BootstrapConfig, interval, timeout time.Duration) error {
+	if cfg.Manager == nil {
+		return errors.New("platform manager is nil")
+	}
+	gone := ArgoAppGone(ctx, cfg.K8s)
+	if gone == nil {
+		return errors.New("kubernetes client unavailable")
+	}
+	if err := pollUntil(ctx, timeout, interval, func() error {
+		if apps := AwaitingAppDeletion(cfg.Manager.State(), gone); len(apps) > 0 {
+			return fmt.Errorf("still waiting for Argo CD to delete %s", strings.Join(apps, ", "))
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return SyncConfigToGitOps(ctx, cfg, "chore(booty): prune the files of deleted addons")
 }
 
 // syncManagedGitOps commits platform-rendered files three-way against the

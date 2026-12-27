@@ -149,6 +149,10 @@ type Server struct {
 	ctx context.Context
 	// bootstrapRunning single-flights POST /platform/bootstrap.
 	bootstrapRunning atomic.Bool
+	// pruneWaiting single-flights the background PruneAfterAppDeletion.
+	pruneWaiting atomic.Bool
+	// pruneWait overrides how that waiter waits and prunes (tests only).
+	pruneWait func(context.Context, platform.BootstrapConfig) error
 	// amDo overrides the Alertmanager transport (tests only).
 	amDo amDoer
 	// promDo overrides the Prometheus transport (tests only).

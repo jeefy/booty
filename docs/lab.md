@@ -268,7 +268,6 @@ The defects the lab tracks, and the items they fail:
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
   - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443. No entry of its own: `phase7/fleet-telemetry` records it, and the lab's provider sends to port 443.
   - F21: nothing restarts the telemetry gateway when its ConfigMap changes. `phase7/otlp-in-prometheus`.
-  - F22: `bootyctl platform fleet --disable` leaves the flightctl Application stuck deleting. No item: no item disables fleet.
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Provisioning:**
   - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries. No item.
@@ -280,7 +279,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F20 is open but fails no item of its own, and F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F20 is open but fails no item of its own, and F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 

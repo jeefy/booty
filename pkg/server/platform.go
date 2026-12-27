@@ -110,15 +110,16 @@ func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	slog.Info("Platform promoted from solo to fleet", "endpoint", res.State.ControlPlaneEndpoint, "monitoring", res.State.Monitoring)
+	client, _ := s.k8sClient()
 	if err := platform.SyncConfigToGitOps(r.Context(), platform.BootstrapConfig{
 		Manager:          s.platformManager,
+		K8s:              client,
 		GiteaExternalURL: serverGiteaURL(),
 		BootyURL:         persistedBootyURL(),
 	}, "chore(booty): promote platform from solo to fleet"); err != nil {
 		slog.Warn("GitOps sync after fleet promotion failed", "error", err)
 	}
 	if s.alertsManager != nil {
-		client, _ := s.k8sClient()
 		if err := s.alertsManager.SyncAlertmanager(r.Context(), client); err != nil {
 			slog.Warn("Alertmanager sync after fleet promotion failed", "error", err)
 		}
@@ -754,16 +755,20 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 	// settings are saved either way; sync failures are reported as warnings
 	// so clients do not claim the cluster was updated.
 	var warnings []string
-	if err := platform.SyncConfigToGitOps(r.Context(), platform.BootstrapConfig{
+	client, _ := s.k8sClient()
+	gitops := platform.BootstrapConfig{
 		Manager:          s.platformManager,
+		K8s:              client,
 		GiteaExternalURL: serverGiteaURL(),
 		BootyURL:         persistedBootyURL(),
-	}, "chore(booty): update platform settings"); err != nil {
+	}
+	if err := platform.SyncConfigToGitOps(r.Context(), gitops, "chore(booty): update platform settings"); err != nil {
 		slog.Warn("GitOps sync after platform config update failed", "error", err)
 		warnings = append(warnings, "committing to the GitOps repo failed: "+err.Error())
+	} else {
+		s.pruneAfterAppDeletion(gitops)
 	}
 	if s.alertsManager != nil {
-		client, _ := s.k8sClient()
 		if err := s.alertsManager.SyncAlertmanager(r.Context(), client); err != nil {
 			slog.Warn("Alertmanager sync after platform config update failed", "error", err)
 			warnings = append(warnings, "syncing Alertmanager failed: "+err.Error())
@@ -1086,6 +1091,36 @@ func (s *Server) kubeconfigClient() (*k8s.Client, error) {
 		return nil, fmt.Errorf("parsing --kubeconfig %s: %w", kcPath, err)
 	}
 	return k8s.New(kubeadm.NewClient(cfg)), nil
+}
+
+// pruneAfterAppDeletion runs platform.PruneAfterAppDeletion in the
+// background when the Argo CD Application of a disabled addon still exists,
+// so the files its post-delete hook needs leave Git once Argo CD has
+// deleted it (F22). One waiter at a time; it gives up after 20 minutes,
+// and the next config sync prunes what is left.
+func (s *Server) pruneAfterAppDeletion(cfg platform.BootstrapConfig) {
+	if cfg.Manager == nil || cfg.Manager.GiteaToken() == "" {
+		return // nothing in Git yet
+	}
+	gone := platform.ArgoAppGone(s.ctx, cfg.K8s)
+	if gone == nil || len(platform.AwaitingAppDeletion(cfg.Manager.State(), gone)) == 0 {
+		return
+	}
+	if !s.pruneWaiting.CompareAndSwap(false, true) {
+		return
+	}
+	wait := s.pruneWait
+	if wait == nil {
+		wait = func(ctx context.Context, bc platform.BootstrapConfig) error {
+			return platform.PruneAfterAppDeletion(ctx, bc, 15*time.Second, 20*time.Minute)
+		}
+	}
+	go func() {
+		defer s.pruneWaiting.Store(false)
+		if err := wait(s.ctx, cfg); err != nil {
+			slog.Warn("Pruning the GitOps files of deleted addons failed", "error", err)
+		}
+	}()
 }
 
 func (s *Server) k8sClient() (*k8s.Client, error) {

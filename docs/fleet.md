@@ -7,6 +7,23 @@ Booty can deploy [Flight Control](https://github.com/flightctl/flightctl)
 bootyctl platform fleet --enable [--domain fleet.home.lan] [--db-size 20Gi]
 ```
 
+`bootyctl platform fleet --disable` removes it. Booty first deletes
+`argocd-apps/flightctl.yaml` and the routes from Gitea, and Argo CD
+deletes the Application. That runs the chart's `flightctl-cleanup` Job, a
+post-delete hook, which Argo CD renders from `flightctl/values.yaml` and
+`flightctl/extra/`. Booty keeps those files until the Application is gone,
+then prunes them: it checks every 15 seconds for 20 minutes, and again on
+every later `bootyctl platform` config change. Disabling spegel works the
+same way.
+
+Earlier builds pruned the values in the same commit as the Application.
+Such an Application stays deleting, with a `DeletionError` that names the
+missing `flightctl/values.yaml`. Put the file back in Gitea (from the
+repository history) and the deletion finishes. Or remove the finalizers
+that start with `post-delete-finalizer.argocd.argoproj.io` from the
+Application (`kubectl -n argocd edit application flightctl`), which skips
+the cleanup Job.
+
 ## What gets deployed
 
 - `argocd-apps/flightctl.yaml`: the `oci://quay.io/flightctl/charts/flightctl`

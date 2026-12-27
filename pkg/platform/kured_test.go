@@ -115,7 +115,7 @@ func TestKuredSafetyNetDropped(t *testing.T) {
 	if !st.Addons.Kured.Enabled {
 		t.Fatal("kured is off by default; the prune check needs it on")
 	}
-	if !slices.Contains(DisabledAddonDeletePaths(st), path) {
-		t.Errorf("DisabledAddonDeletePaths with kured on does not prune %s: %q", path, DisabledAddonDeletePaths(st))
+	if !slices.Contains(DisabledAddonDeletePaths(st, nil), path) {
+		t.Errorf("DisabledAddonDeletePaths with kured on does not prune %s: %q", path, DisabledAddonDeletePaths(st, nil))
 	}
 }

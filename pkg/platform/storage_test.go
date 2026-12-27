@@ -63,7 +63,7 @@ func TestRenderStorageAddon(t *testing.T) {
 			t.Errorf("%s rendered while storage disabled", p)
 		}
 	}
-	if del := DisabledAddonDeletePaths(st); !slices.Contains(del, "argocd-apps/democratic-csi-dataset.yaml") {
+	if del := DisabledAddonDeletePaths(st, nil); !slices.Contains(del, "argocd-apps/democratic-csi-dataset.yaml") {
 		t.Errorf("disabled storage not pruned: %v", del)
 	}
 
@@ -92,7 +92,7 @@ func TestRenderStorageAddon(t *testing.T) {
 	if _, ok := files["argocd-apps/democratic-csi-zvol.yaml"]; ok {
 		t.Error("zvol app rendered without storage.zvol")
 	}
-	if del := DisabledAddonDeletePaths(st); !slices.Contains(del, "storage/values-zvol.yaml") || slices.Contains(del, "storage/values-dataset.yaml") {
+	if del := DisabledAddonDeletePaths(st, nil); !slices.Contains(del, "storage/values-zvol.yaml") || slices.Contains(del, "storage/values-dataset.yaml") {
 		t.Errorf("deletes = %v", del)
 	}
 

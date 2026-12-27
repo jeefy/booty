@@ -71,8 +71,8 @@ func TestFleetRenderFiles(t *testing.T) {
 	if gw := renderGatewayManifest(st); strings.Contains(gw, "Passthrough") {
 		t.Error("listener rendered while disabled")
 	}
-	if !strings.Contains(strings.Join(DisabledAddonDeletePaths(st), ","), "flightctl/values.yaml") {
-		t.Error("disabled fleet files not pruned")
+	if del := strings.Join(DisabledAddonDeletePaths(st, nil), ","); !strings.Contains(del, "argocd-apps/flightctl.yaml") || strings.Contains(del, "flightctl/values.yaml") {
+		t.Errorf("disabled fleet deletes %s, want the Application but not its values while it may exist", del)
 	}
 	if strings.Contains(string(RenderAddonFiles("x", st)["dex/values.yaml"]), "client_credentials") {
 		t.Error("dex grants client_credentials without fleet")
@@ -179,7 +179,7 @@ func TestFleetTelemetryAndImageChecks(t *testing.T) {
 		t.Error("telemetry accepted without prometheus")
 	}
 	st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled = false, false
-	del := strings.Join(DisabledAddonDeletePaths(st), ",")
+	del := strings.Join(DisabledAddonDeletePaths(st, nil), ",")
 	if !strings.Contains(del, "fleet-telemetry/values.yaml") || !strings.Contains(del, "trivy/values.yaml") {
 		t.Error("disabled telemetry/trivy not pruned")
 	}
