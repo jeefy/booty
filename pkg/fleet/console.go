@@ -19,7 +19,7 @@ func (c *Client) DialConsole(ctx context.Context, name string, meta ConsoleMetad
 	if err != nil {
 		return nil, err
 	}
-	tok, err := c.token(ctx)
+	tok, cached, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -36,6 +36,10 @@ func (c *Client) DialConsole(ctx context.Context, name string, meta ConsoleMetad
 	if err != nil {
 		if resp != nil {
 			defer func() { _ = resp.Body.Close() }()
+			if cached && refused(resp.StatusCode) {
+				// The next dial fetches a new token (see Do).
+				c.forget(tok)
+			}
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			return nil, &APIError{Method: http.MethodGet, Path: "/ws/v1/devices/" + name + "/console", Status: resp.StatusCode, Message: strings.TrimSpace(string(b))}
 		}

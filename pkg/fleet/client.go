@@ -62,16 +62,17 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, api: api, idp: idp}, nil
 }
 
-func (c *Client) token(ctx context.Context) (string, error) {
+// token returns a service token, and whether it came from the cache.
+func (c *Client) token(ctx context.Context) (string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tok != "" && time.Now().Before(c.tokExp) {
-		return c.tok, nil
+		return c.tok, true, nil
 	}
 	ctx = oidc.ClientContext(ctx, c.idp)
 	p, err := oidc.NewProvider(ctx, c.cfg.Issuer)
 	if err != nil {
-		return "", fmt.Errorf("discovering %s: %w", c.cfg.Issuer, err)
+		return "", false, fmt.Errorf("discovering %s: %w", c.cfg.Issuer, err)
 	}
 	cc := clientcredentials.Config{
 		ClientID: c.cfg.ClientID, ClientSecret: c.cfg.ClientSecret,
@@ -79,7 +80,7 @@ func (c *Client) token(ctx context.Context) (string, error) {
 	}
 	tok, err := cc.Token(ctx)
 	if err != nil {
-		return "", fmt.Errorf("client_credentials token: %w", err)
+		return "", false, fmt.Errorf("client_credentials token: %w", err)
 	}
 	// flightctl verifies an ID token (audience = its client ID).
 	out := tok.AccessToken
@@ -91,7 +92,23 @@ func (c *Client) token(ctx context.Context) (string, error) {
 	if !tok.Expiry.IsZero() {
 		c.tok, c.tokExp = out, tok.Expiry.Add(-time.Minute)
 	}
-	return out, nil
+	return out, false, nil
+}
+
+// forget drops tok from the cache after flightctl refused it (401 or
+// 403). Roles come from the token's groups, so a role the issuer grants
+// after the token was minted (F16) needs a new token.
+func (c *Client) forget(tok string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tok == tok {
+		c.tok = ""
+	}
+}
+
+// refused is true for the statuses after which a new token may help.
+func refused(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
 // APIError is a non-2xx answer from flightctl.
@@ -106,19 +123,39 @@ func (e *APIError) Error() string {
 }
 
 // Do sends method <APIURL><path> with an optional JSON body (contentType
-// defaults to application/json) and decodes a 2xx answer into dst.
+// defaults to application/json) and decodes a 2xx answer into dst. A
+// cached token that gets 401 or 403 is dropped and the request is sent
+// once more with a new token. A new token that gets 401 or 403 stays
+// cached: it carries the issuer's current groups, so another token would
+// be refused too, and it still serves the calls its role allows.
 func (c *Client) Do(ctx context.Context, method, path, contentType string, body, dst any) error {
-	tok, err := c.token(ctx)
-	if err != nil {
-		return err
-	}
-	var rd io.Reader
+	var raw []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rd = bytes.NewReader(b)
+		raw = b
+	}
+	for {
+		tok, cached, err := c.token(ctx)
+		if err != nil {
+			return err
+		}
+		err = c.send(ctx, tok, method, path, contentType, raw, dst)
+		var ae *APIError
+		if !cached || !errors.As(err, &ae) || !refused(ae.Status) {
+			return err
+		}
+		c.forget(tok)
+	}
+}
+
+// send makes one request of Do with tok.
+func (c *Client) send(ctx context.Context, tok, method, path, contentType string, raw []byte, dst any) error {
+	var rd io.Reader
+	if raw != nil {
+		rd = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.cfg.APIURL, "/")+path, rd)
 	if err != nil {
@@ -126,7 +163,7 @@ func (c *Client) Do(ctx context.Context, method, path, contentType string, body,
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if raw != nil {
 		if contentType == "" {
 			contentType = "application/json"
 		}
