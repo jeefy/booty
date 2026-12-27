@@ -561,10 +561,14 @@ const arcHitRatio = computed(() => {
         <h2 class="h6">Replication pipelines</h2>
         <table class="table table-sm">
           <tbody>
-            <tr v-for="p in objects.pipelines" :key="p.metadata.namespace + p.metadata.name">
+            <tr
+              v-for="p in objects.pipelines"
+              :key="p.metadata.namespace + p.metadata.name"
+              data-test="zfs-pipeline"
+            >
               <td>{{ p.metadata.namespace }}/{{ p.metadata.name }}</td>
-              <td>{{ st(p, 'phase') || '-' }}</td>
-              <td>{{ st(p, 'lastSuccessfulSync') || '-' }}</td>
+              <td>{{ st(p, 'state') || '-' }}</td>
+              <td>{{ st(p, 'lastSyncTime') || '-' }}</td>
               <td>
                 <button
                   data-requires="operator"

@@ -266,7 +266,6 @@ The defects the lab tracks, and the items they fail:
 - **ZFS:**
   - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
-  - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
@@ -291,7 +290,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14 and F20 are open but fail no item of their own, and Z17, F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F14 and F20 are open but fail no item of their own, and F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 

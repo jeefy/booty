@@ -130,6 +130,37 @@ describe('ZFSView', () => {
     expect(progress).toEqual(['42.50%', ''])
   })
 
+  it('shows each replication pipeline state and last sync', async () => {
+    mockFetch((url) => {
+      if (url === '/api/zfs/pipelines') {
+        return jsonResponse({
+          items: [
+            {
+              metadata: { name: 'offsite', namespace: 'booty-zfs' },
+              spec: { source: { nodeName: 'n1', dataset: 'tank/data' } },
+              status: { state: 'Idle', lastSyncTime: '2026-12-01T00:00:00Z' }
+            },
+            { metadata: { name: 'fresh', namespace: 'booty-zfs' }, spec: {} }
+          ]
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+    const w = mount(ZFSView)
+    await flushPromises()
+    await w.find('[data-test="tab-protection"]').trigger('click')
+    const rows = w.findAll('[data-test="zfs-pipeline"]').map((r) =>
+      r
+        .findAll('td')
+        .slice(0, 3)
+        .map((td) => td.text())
+    )
+    expect(rows).toEqual([
+      ['booty-zfs/offsite', 'Idle', '2026-12-01T00:00:00Z'],
+      ['booty-zfs/fresh', '-', '-']
+    ])
+  })
+
   it('hides the confirm control for blocked previews', async () => {
     mockFetch((url) => {
       if (url === '/api/zfs/preview') {
