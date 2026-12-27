@@ -71,7 +71,7 @@ Phase N covers section N of the checklist:
 | 7 | telemetry | B | node1, ws1, ws2 |
 | 8 | image-checks | B | node1, ws1, ws2 |
 
-The first item of phase 6, `phase6/wave-b`, cordons, drains and shuts down node2, then starts ws1 and ws2, so the lab never runs all four VMs at once. Before it starts them it checks `MemAvailable` again and stops when it is below ws1's and ws2's 8.5 GiB. Phase 6 ends by decommissioning ws2; phases 7 and 8 use ws1.
+The first item of phase 6, `phase6/wave-b`, cordons, drains and shuts down node2, then starts ws1 and ws2, so the lab never runs all four VMs at once. Before it starts them it checks `MemAvailable` again and stops when it is below ws1's and ws2's 8.5 GiB. Phase 6 ends by decommissioning ws2; phases 7 and 8 use ws1. Phase 8 ends by disabling Flight Control (`phase8/fleet-disable`), which is safe because no `run --from` restores the checkpoint after phase 8.
 
 After each passing phase the lab takes a checkpoint into `checkpoints/phase<N>`. It shuts the VMs down cleanly, freezes their disks, and copies their NVRAM and TPM state, the lab Booty data dir, the registry and MinIO. The run stops at the first failed phase, so the newest checkpoint is the place to resume from with `run --from`. A resumed run is useful while fixing things, but it does not count for sign-off.
 
@@ -369,6 +369,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `phase4/default-class-change` | Z5: `platform storage --default-class zvol` and then `dataset` move the default: the new default class has `is-default-class` `"true"`, the other `"false"`, each switch recreates both StorageClasses (each gets a new UID), and both Applications return to Synced and Healthy. It checks only the two zfs classes, because `local-path` may be a default class too. |
 | `phase8/baseline` | Setup: records the image of fleet `bluefin` from phase 6, so phase 8 can put it back. |
 | `phase8/restore` | Teardown: deletes the probe fleet, turns image checks off, and puts fleet `bluefin` back on its image. |
+| `phase8/fleet-disable` | F22 acceptance, the run's last item: after `bootyctl platform fleet --disable` the flightctl Application is gone within 10 minutes with no `DeletionError`, the chart's `flightctl-cleanup` Job has completed, and Booty prunes `flightctl/` from Git only once the Application is gone. |
 | `shadow/clean-start` | Shadow check 1 (spec §6.3): `/healthz` is OK, the logs and the data-dir changes are on the allow-list. |
 | `shadow/no-auth-platform-off` | Shadow check 1: no `auth/` secrets appear with `--platform=off` (S1). |
 | `shadow/renders-identical` | Shadow check 2: every render for every production MAC matches v1.1.0, or `e2e/lab/shadow-allow.yaml` lists the difference. |

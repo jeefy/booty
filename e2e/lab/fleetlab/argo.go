@@ -21,6 +21,11 @@ type App struct {
 	// is asked for until Argo CD finishes it.
 	Requested bool
 	Resources []AppResource
+	// Deleting is true once .metadata.deletionTimestamp is set.
+	Deleting bool
+	// Conditions maps the types of .status.conditions (DeletionError,
+	// ComparisonError, ...) to their messages.
+	Conditions map[string]string
 }
 
 // AppResource is one entry of .status.resources.
@@ -32,8 +37,15 @@ type AppResource struct {
 // ParseApp decodes `kubectl get applications.argoproj.io <name> -o json`.
 func ParseApp(raw []byte) (App, error) {
 	var a struct {
+		Metadata struct {
+			DeletionTimestamp *time.Time `json:"deletionTimestamp"`
+		} `json:"metadata"`
 		Operation json.RawMessage `json:"operation"`
 		Status    struct {
+			Conditions []struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"conditions"`
 			Sync struct {
 				Status string `json:"status"`
 			} `json:"sync"`
@@ -69,6 +81,13 @@ func ParseApp(raw []byte) (App, error) {
 		Sync:      a.Status.Sync.Status,
 		Health:    a.Status.Health.Status,
 		Requested: len(a.Operation) > 0 && string(a.Operation) != "null",
+		Deleting:  a.Metadata.DeletionTimestamp != nil,
+	}
+	for _, c := range a.Status.Conditions {
+		if app.Conditions == nil {
+			app.Conditions = map[string]string{}
+		}
+		app.Conditions[c.Type] = c.Message
 	}
 	if op := a.Status.OperationState; op != nil {
 		app.OpPhase, app.OpMessage, app.OpStarted = op.Phase, op.Message, op.StartedAt

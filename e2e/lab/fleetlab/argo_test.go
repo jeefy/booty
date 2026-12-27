@@ -31,3 +31,21 @@ func TestParseAppLabSync(t *testing.T) {
 		t.Error("ParseApp accepted broken JSON")
 	}
 }
+
+func TestParseAppDeleting(t *testing.T) {
+	raw := `{"metadata":{"name":"flightctl","deletionTimestamp":"2026-12-25T10:00:00Z",
+	  "finalizers":["resources-finalizer.argocd.argoproj.io","post-delete-finalizer.argocd.argoproj.io"]},
+	  "status":{"sync":{"status":"Unknown"},"health":{"status":"Healthy"},
+	  "conditions":[{"type":"DeletionError","message":"open /tmp/_argocd-repo/flightctl/values.yaml: no such file or directory","lastTransitionTime":"2026-12-25T10:00:05Z"}]}}`
+	a, err := ParseApp([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Deleting || a.Conditions["DeletionError"] != "open /tmp/_argocd-repo/flightctl/values.yaml: no such file or directory" {
+		t.Errorf("ParseApp(deleting) = %+v, want Deleting and the DeletionError message", a)
+	}
+	a, err = ParseApp([]byte(`{"metadata":{"name":"flightctl"},"status":{"sync":{"status":"Synced"}}}`))
+	if err != nil || a.Deleting || len(a.Conditions) != 0 {
+		t.Errorf("ParseApp(live) = %+v, %v, want not Deleting and no conditions", a, err)
+	}
+}

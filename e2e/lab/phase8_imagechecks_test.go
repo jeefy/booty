@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,12 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/e2e/lab/fleetlab"
 	"github.com/jeefy/booty/e2e/lab/imagelab"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
+	"github.com/jeefy/booty/e2e/lab/telemetrylab"
+	"github.com/jeefy/booty/e2e/lab/zfslab"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/gitea"
 	"github.com/jeefy/booty/pkg/imagecheck"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 const (
@@ -65,8 +71,8 @@ func (r *p8Run) update(f func(s *p8State)) {
 // ttl.sh, turns on image checks with a throwaway cosign key, and checks
 // that the scan verdicts gate `fleets apply`, that an override goes
 // through and is audited, and (F8) whether rollback and resume take the
-// override from the CLI. It ends with image checks off and bluefin on its
-// original image.
+// override from the CLI. It puts image checks off and bluefin on its
+// original image, then disables Flight Control (F22).
 func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 	r := &p8Run{}
 	t.Cleanup(func() {
@@ -539,6 +545,87 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 			c.Errorf("remove %s on node1: %v", p8Dir, err)
 		}
 	})
+
+	// F22: the flightctl chart has a post-delete hook, and Argo CD renders
+	// the Application's sources again to run it. Booty keeps flightctl/
+	// in Git until the Application is gone, then prunes it. Phase 8 is the
+	// last phase, and no run resumes from the checkpoint after it.
+	l.Item(t, "fleet-disable", 25*time.Minute, func(c *labtest.C) {
+		repo, err := zfslab.BootstrapRepo([]byte(zfsCtl(c, "platform", "status", "--json")))
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if !slices.Contains(p8RepoTop(c, repo), "flightctl") {
+			c.Fatalf("the GitOps repo %s has no flightctl/ before the disable", repo)
+		}
+		since := time.Now().Add(-2 * time.Minute) // node1's clock may lag
+		if out, err := l.Node1.Bootyctl(c.Ctx(), "platform", "fleet", "--disable"); err != nil {
+			c.Fatalf("bootyctl platform fleet --disable: %v\n%s", err, out)
+		}
+		early := false
+		deletionErrors := map[string]bool{}
+		err = labenv.Eventually(c.Ctx(), 10*time.Minute, 15*time.Second, func(ctx context.Context) error {
+			// The repo first: an Application seen afterwards existed then.
+			inGit := slices.Contains(p8RepoTop(c, repo), "flightctl")
+			raw, err := l.Node1.Kubectl(ctx, "-n", "argocd", "get", "applications.argoproj.io", "flightctl", "--ignore-not-found", "-o", "json")
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(raw) == "" {
+				return nil
+			}
+			app, err := fleetlab.ParseApp([]byte(raw))
+			if err != nil {
+				return err
+			}
+			early = early || !inGit
+			if msg, ok := app.Conditions["DeletionError"]; ok {
+				deletionErrors[msg] = true
+				return fmt.Errorf("argocd application flightctl (deleting: %t) has DeletionError %q", app.Deleting, msg)
+			}
+			return fmt.Errorf("argocd application flightctl still exists (deleting: %t, %s)", app.Deleting, app.State())
+		})
+		if err != nil {
+			c.Fatalf("after the disable: %v", err)
+		}
+		if early {
+			c.Errorf("flightctl/ left the GitOps repo while the Application still existed (F22)")
+		}
+		for msg := range deletionErrors {
+			c.Errorf("the Application had DeletionError %q before it was gone", msg)
+		}
+		ev, err := l.Node1.Kubectl(c.Ctx(), "-n", platform.FleetNamespace, "get", "events",
+			"--field-selector", "involvedObject.kind=Job,involvedObject.name="+fleetlab.CleanupJob, "-o", "json")
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		switch done, reasons, err := fleetlab.JobCompleted([]byte(ev), fleetlab.CleanupJob, since); {
+		case err != nil:
+			c.Errorf("%v", err)
+		case !done:
+			c.Errorf("Job %s/%s has no Completed event since the disable (events %v): the chart's post-delete hook did not run", platform.FleetNamespace, fleetlab.CleanupJob, reasons)
+		}
+		err = labenv.Eventually(c.Ctx(), 3*time.Minute, 15*time.Second, func(context.Context) error {
+			if slices.Contains(p8RepoTop(c, repo), "flightctl") {
+				return errors.New("flightctl/ is still in the GitOps repo")
+			}
+			return nil
+		})
+		if err != nil {
+			c.Errorf("after the Application is gone: %v (Booty checks every 15 s)", err)
+		}
+	})
+}
+
+// p8RepoTop returns the names at the top of the GitOps repo.
+func p8RepoTop(c *labtest.C, repo string) []string {
+	var es []gitea.ContentEntry
+	p5Gitea(c, "/api/v1/repos/"+repo+"/contents?ref="+telemetrylab.GiteaBranch, &es)
+	names := make([]string, 0, len(es))
+	for _, e := range es {
+		names = append(names, e.Name)
+	}
+	return names
 }
 
 // p8Ready returns the phase state. It skips the item unless the images are
