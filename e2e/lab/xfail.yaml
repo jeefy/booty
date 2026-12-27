@@ -54,10 +54,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase6/fleet-enable
-  defect: F13
-  issue: https://github.com/jeefy/booty/issues/129
-  reason: Booty deploys the flightctl 1.4.1 chart through Argo CD (pkg/platform/fleet.go), which runs the chart's Helm hooks on the first sync too; the pre-upgrade migration dry run (PreSync hook Job flightctl-db-migration-1-dryrun, upgradeHooks.databaseMigrationDryRun defaults to true and Booty does not set it) cannot create its pod because its ServiceAccount flightctl-db-migration and the database come from the Sync phase that waits for it, so the first sync never ends; and Secret flightctl-ca-bundle, which flightctl-api, flightctl-remote-access and flightctl-telemetry-gateway mount, is made only by the post-install hook flightctl-ca-bundle-creator, which Argo CD runs as PostSync once those Deployments are healthy. The item records F13 and gets past it (terminate, sync without hooks, make the bundle, sync with hooks)
 - id: phase6/deny-ws2
   defect: F15
   issue: https://github.com/jeefy/booty/issues/130

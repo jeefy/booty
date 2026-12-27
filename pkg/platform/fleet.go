@@ -225,6 +225,15 @@ db:
       size: %s
 kv:
   passwordSecretName: %s
+# F13: Argo CD runs the chart's Helm hooks on every sync, the first one
+# too. The migration dry run is a PreSync hook that needs the Sync phase's
+# ServiceAccount and database, and the scale-to-zero hook decides with
+# lookup(), which is empty under Argo CD, so it would stop the workers on
+# every sync. The migration Job itself still runs in the Sync phase.
+upgradeHooks:
+  databaseMigrationDryRun: false
+  scaleDown:
+    condition: never
 %s# Remote console (F4): flightctl-remote-access relays console sessions;
 # devices dial agent-remote-access.<domain>, derived by the agent from its
 # agent-api URL. On by default in the chart; pinned here so a chart default
@@ -321,8 +330,9 @@ func renderFleetGatewayListener(st State) string {
 
 func renderFleetFiles(repoURL string, st State) map[string][]byte {
 	files := map[string][]byte{
-		"argocd-apps/flightctl.yaml":          []byte(renderMultiSourceApp("flightctl", FleetNamespace, "quay.io/flightctl/charts", "flightctl", FleetChartVersion, repoURL, "flightctl/values.yaml")),
+		"argocd-apps/flightctl.yaml":          []byte(renderMultiSourceWithDirApp("flightctl", FleetNamespace, "quay.io/flightctl/charts", "flightctl", FleetChartVersion, repoURL, "flightctl/values.yaml", "flightctl/extra", "", false)),
 		"flightctl/values.yaml":               []byte(renderFleetValues(st)),
+		"flightctl/extra/ca-bundle-hook.yaml": []byte(renderFleetCABundleHook()),
 		"envoy-gateway/routes/flightctl.yaml": []byte(renderFleetRoutes(st)),
 	}
 	if st.Addons.Fleet.Telemetry {
@@ -338,7 +348,123 @@ func renderFleetFiles(repoURL string, st State) map[string][]byte {
 	return files
 }
 
-var fleetFiles = []string{"argocd-apps/flightctl.yaml", "flightctl/values.yaml", "envoy-gateway/routes/flightctl.yaml"}
+var fleetFiles = []string{"argocd-apps/flightctl.yaml", "flightctl/values.yaml", "flightctl/extra/ca-bundle-hook.yaml", "envoy-gateway/routes/flightctl.yaml"}
+
+// Booty's first-sync CA bundle hook (flightctl/extra/ca-bundle-hook.yaml).
+const (
+	fleetCABundleHook = "booty-ca-bundle"
+	// fleetCLIImage is the chart's clusterCli image at FleetChartVersion
+	// (values.yaml clusterCli.image). TestFleetFirstArgoSync fails when a
+	// chart bump changes it.
+	fleetCLIImage = "quay.io/openshift/origin-cli:4.20.0"
+)
+
+// renderFleetCABundleHook is F13's other half. The API, the remote console
+// and the telemetry gateway mount Secret flightctl-ca-bundle, which the
+// chart makes only in a post-install hook. Argo CD runs that hook as
+// PostSync, once those Deployments are healthy, which they never are
+// without the Secret. This Sync hook makes the same Secret during the
+// sync, from the two CA certificates cert-manager issues in the same wave;
+// the chart's PostSync hook later applies identical data, and renewals
+// still go through cert-manager.
+func renderFleetCABundleHook() string {
+	return fmt.Sprintf(`# Rendered by Booty (addons.fleet). Edits are overwritten on the next sync.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["flightctl-ca", "flightctl-client-signer-ca"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["flightctl-ca-bundle"]
+    verbs: ["get", "patch"]
+  # create cannot be limited to a name.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: %[1]s
+subjects:
+  - kind: ServiceAccount
+    name: %[1]s
+    namespace: %[2]s
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      serviceAccountName: %[1]s
+      restartPolicy: Never
+      containers:
+        - name: ca-bundle
+          image: %[3]s
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              NS=%[2]s
+              # The chart's own choice: oc if the image has it, else kubectl.
+              K=kubectl
+              if command -v oc >/dev/null 2>&1; then K=oc; fi
+              crt() { "$K" get secret -n "$NS" "$1" -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d; }
+              # cert-manager issues both CAs in this sync: wait up to 10 minutes.
+              for i in $(seq 1 120); do
+                if crt flightctl-ca | openssl x509 -noout 2>/dev/null &&
+                  crt flightctl-client-signer-ca | openssl x509 -noout 2>/dev/null; then
+                  break
+                fi
+                if [ "$i" = 120 ]; then
+                  echo "cert-manager has not issued flightctl-ca and flightctl-client-signer-ca" >&2
+                  exit 1
+                fi
+                sleep 5
+              done
+              # The same data as the chart's flightctl-ca-bundle-creator hook.
+              DATA=$(printf "%%s\n%%s" "$(crt flightctl-ca)" "$(crt flightctl-client-signer-ca)" | base64 -w 0)
+              "$K" apply -f - <<EOF
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: flightctl-ca-bundle
+                namespace: $NS
+              data:
+                ca-bundle.crt: $DATA
+              EOF
+`, fleetCABundleHook, FleetNamespace, fleetCLIImage)
+}
 
 // TelemetryFiles and ImageCheckFiles are pruned when their toggle is off.
 var (

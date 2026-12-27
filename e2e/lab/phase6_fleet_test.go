@@ -25,7 +25,6 @@ import (
 	"github.com/jeefy/booty/e2e/lab/vm"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/fleet"
-	"github.com/jeefy/booty/pkg/platform"
 )
 
 const (
@@ -157,21 +156,13 @@ func phase6Fleet(t *testing.T, l *labtest.Lab) {
 		if !fleetlab.HasLine(out, "Flight Control configuration updated.") {
 			c.Errorf("bootyctl platform fleet printed %q, want \"Flight Control configuration updated.\"", out)
 		}
-		unblocked := false
 		err := labenv.Eventually(c.Ctx(), 35*time.Minute, p6Poll, func(ctx context.Context) error {
 			app, err := run.app(ctx)
 			if err != nil {
 				return err
 			}
 			if s := app.State(); s != "Synced/Healthy" {
-				if why := fleetlab.HookDeadlock(app); why != "" && !unblocked {
-					unblocked = true
-					c.Errorf("F13: %s", why)
-					if err := run.unblockF13(ctx, c, app); err != nil {
-						return fmt.Errorf("F13 workaround: %w", err)
-					}
-				}
-				return fmt.Errorf("argocd application flightctl is %s, want Synced/Healthy", s)
+				return fmt.Errorf("argocd application flightctl is %s (%s: %s), want Synced/Healthy", s, app.OpPhase, app.OpMessage)
 			}
 			pods, err := l.Node1.Kubectl(ctx, "-n", "flightctl", "get", "pods", "-o", "json")
 			if err != nil {
@@ -629,113 +620,6 @@ func (r *p6Run) app(ctx context.Context) (fleetlab.App, error) {
 		return fleetlab.App{}, err
 	}
 	return fleetlab.ParseApp([]byte(raw))
-}
-
-// patchApp merge-patches the flightctl Application.
-func (r *p6Run) patchApp(ctx context.Context, patch string) error {
-	_, err := r.l.Node1.Kubectl(ctx, "-n", "argocd", "patch", "applications.argoproj.io", "flightctl", "--type", "merge", "-p", patch)
-	return err
-}
-
-// unblockF13 gets Flight Control past F13 (see fleetlab/argo.go) so that
-// the rest of phase 6 can run. stuck is the Application waiting for the
-// dry-run hook. It ends that sync, syncs once without hooks (which creates
-// the ServiceAccounts, the database and the Deployments), makes the CA
-// bundle the PostSync hook would, then syncs again with hooks: the dry
-// run, the encryption key and, once the Deployments are healthy, the CA
-// bundle Job now run. The caller waits for Synced/Healthy.
-func (r *p6Run) unblockF13(ctx context.Context, c *labtest.C, stuck fleetlab.App) error {
-	if err := r.patchApp(ctx, fleetlab.TerminatePatch); err != nil {
-		return fmt.Errorf("terminate the stuck sync: %w", err)
-	}
-	a := stuck
-	err := labenv.Eventually(ctx, 2*time.Minute, 5*time.Second, func(ctx context.Context) error {
-		var err error
-		if a, err = r.app(ctx); err != nil {
-			return err
-		}
-		if a.Busy() {
-			return fmt.Errorf("the sync is still %s: %s", a.OpPhase, a.OpMessage)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("terminate the stuck sync: %w", err)
-	}
-	c.Logf("F13 workaround: the stuck sync ended (%s: %s)", a.OpPhase, a.OpMessage)
-	if a, err = r.syncApp(ctx, a.OpStarted, "apply", 10*time.Minute); err != nil {
-		return err
-	}
-	c.Logf("F13 workaround: synced without hooks (%s: %s); now %s", a.OpPhase, a.OpMessage, a.State())
-	if err := r.caBundle(ctx, c); err != nil {
-		return err
-	}
-	if a, err = r.syncApp(ctx, a.OpStarted, "hook", 20*time.Minute); err != nil {
-		return err
-	}
-	c.Logf("F13 workaround: synced with hooks (%s: %s); now %s", a.OpPhase, a.OpMessage, a.State())
-	return nil
-}
-
-// syncApp starts a lab sync of the flightctl Application with strategy
-// and waits until it has finished, whatever its result. after is when the
-// operation before it started.
-func (r *p6Run) syncApp(ctx context.Context, after time.Time, strategy string, timeout time.Duration) (fleetlab.App, error) {
-	patch, err := fleetlab.SyncPatch(strategy)
-	if err != nil {
-		return fleetlab.App{}, err
-	}
-	if err := r.patchApp(ctx, patch); err != nil {
-		return fleetlab.App{}, fmt.Errorf("start the %s sync: %w", strategy, err)
-	}
-	var a fleetlab.App
-	err = labenv.Eventually(ctx, timeout, 5*time.Second, func(ctx context.Context) error {
-		var err error
-		if a, err = r.app(ctx); err != nil {
-			return err
-		}
-		if !a.Ran(strategy, after) {
-			return fmt.Errorf("the %s sync has not finished: %s %s", strategy, a.OpPhase, a.OpMessage)
-		}
-		return nil
-	})
-	if err != nil {
-		return a, fmt.Errorf("the %s sync: %w", strategy, err)
-	}
-	return a, nil
-}
-
-// caBundle makes Secret flightctl/flightctl-ca-bundle from cert-manager's
-// CA certificates, as the chart's PostSync hook does, unless it exists.
-func (r *p6Run) caBundle(ctx context.Context, c *labtest.C) error {
-	if _, err := r.l.Node1.Kubectl(ctx, "-n", "flightctl", "get", "secret", fleetlab.CABundleSecret, "-o", "name"); err == nil {
-		c.Logf("F13 workaround: Secret flightctl/%s exists", fleetlab.CABundleSecret)
-		return nil
-	}
-	var m []byte
-	err := labenv.Eventually(ctx, 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
-		var crt [2]string
-		for i, name := range []string{fleetlab.CASecret, fleetlab.SignerSecret} {
-			out, err := r.l.Node1.Kubectl(ctx, "-n", "flightctl", "get", "secret", name, "-o", `jsonpath={.data.tls\.crt}`)
-			if err != nil {
-				return err
-			}
-			crt[i] = out
-		}
-		var err error
-		m, err = fleetlab.CABundle("flightctl", crt[0], crt[1])
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("cert-manager's CA certificates: %w", err)
-	}
-	cmd := r.l.Node1.Command(ctx, labenv.ShellQuote(platform.VarLib.K0sBin(), "kubectl", "apply", "-f", "-"))
-	cmd.Stdin = bytes.NewReader(m)
-	if _, err := labenv.Output(cmd); err != nil {
-		return fmt.Errorf("create Secret flightctl/%s: %w", fleetlab.CABundleSecret, err)
-	}
-	c.Logf("F13 workaround: made Secret flightctl/%s from %s and %s, as the chart's PostSync hook would", fleetlab.CABundleSecret, fleetlab.CASecret, fleetlab.SignerSecret)
-	return nil
 }
 
 // rollout reads `fleets rollout bluefin --json`.
