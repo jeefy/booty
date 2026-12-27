@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -163,7 +164,11 @@ func RunDeployWatchdog(ctx context.Context, cfg WatchdogConfig) (WatchdogResult,
 			continue
 		}
 		samples, err := backend.AppHistory(ctx, appName, WatchdogSustained+2*time.Minute)
-		if err != nil || !isSustainedDegraded(samples, now, WatchdogSustained) {
+		if err != nil {
+			slog.Warn("deploy-watchdog: reading app health history failed; not reverting", "app", appName, "error", err)
+			continue
+		}
+		if !isSustainedDegraded(samples, now, WatchdogSustained) {
 			continue
 		}
 		if hasRecentRevert(commits, appName, now, WatchdogCooldown) {

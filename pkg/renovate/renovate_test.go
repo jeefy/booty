@@ -1,10 +1,13 @@
 package renovate
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"github.com/jeefy/booty/pkg/gitea"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,15 +135,59 @@ func TestPRGateSoakAndHoldFlagging(t *testing.T) {
 }
 
 type fakeHealthBackend struct {
-	apps    []AppHealthSnapshot
-	history map[string][]AppHealthSample
+	apps       []AppHealthSnapshot
+	history    map[string][]AppHealthSample
+	historyErr error
 }
 
 func (f *fakeHealthBackend) ListApps(context.Context) ([]AppHealthSnapshot, error) {
 	return f.apps, nil
 }
 func (f *fakeHealthBackend) AppHistory(_ context.Context, app string, _ time.Duration) ([]AppHealthSample, error) {
+	if f.historyErr != nil {
+		return nil, f.historyErr
+	}
 	return f.history[app], nil
+}
+
+// TestDeployWatchdogLogsHistoryErrors: a history request that fails (for
+// example 401 under OIDC, A1) must be logged, not skipped silently.
+func TestDeployWatchdogLogsHistoryErrors(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	giteaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/homelab/homelab/commits", "/api/v1/repos/homelab/homelab/pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer giteaSrv.Close()
+
+	res, err := RunDeployWatchdog(context.Background(), WatchdogConfig{
+		GiteaURL: giteaSrv.URL,
+		Repo:     "homelab/homelab",
+		Backend: &fakeHealthBackend{
+			apps:       []AppHealthSnapshot{{Name: "jellyfin", Health: "Degraded", Sync: "Synced"}},
+			historyErr: errors.New("monitor history returned 401"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunDeployWatchdog: %v", err)
+	}
+	if len(res.RevertedCommits) != 0 {
+		t.Fatalf("RevertedCommits = %v, want none", res.RevertedCommits)
+	}
+	out := buf.String()
+	for _, want := range []string{"level=WARN", "app=jellyfin", "monitor history returned 401"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
+		}
+	}
 }
 
 func TestDeployWatchdogRevertsSustainedDegradedApp(t *testing.T) {
