@@ -44,9 +44,12 @@ func TestRanOne(t *testing.T) {
 func TestVdevLines(t *testing.T) {
 	vdevs := []zfsv1.Vdev{
 		{Class: "data", Layout: "mirror", Devices: []string{"ata-QEMU_HARDDISK_LABN1D1", "ata-QEMU_HARDDISK_LABN1D2"}},
+		{Devices: []string{"ata-QEMU_HARDDISK_LABN1D3"}},
+		{Class: "special", Layout: "mirror", Devices: []string{"nvme-a", "nvme-b"}},
 		{Class: "cache", Devices: []string{"nvme-cache"}},
 	}
-	want := []string{"mirror: ata-QEMU_HARDDISK_LABN1D1, ata-QEMU_HARDDISK_LABN1D2", "stripe: nvme-cache"}
+	want := []string{"mirror: ata-QEMU_HARDDISK_LABN1D1, ata-QEMU_HARDDISK_LABN1D2", "stripe: ata-QEMU_HARDDISK_LABN1D3",
+		"special mirror: nvme-a, nvme-b", "cache stripe: nvme-cache"}
 	if got := VdevLines(vdevs); !slices.Equal(got, want) {
 		t.Errorf("VdevLines() = %q, want %q", got, want)
 	}

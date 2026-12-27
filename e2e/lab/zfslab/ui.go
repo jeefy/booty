@@ -28,17 +28,22 @@ func RanOne(tests []labtest.PlaywrightTest, name string) error {
 	return nil
 }
 
-// VdevLines are the lines the web UI's pool card should list for vdevs,
-// "<layout>: <device>, <device>" (web/src/views/ZFSView.vue:420-422). An
-// empty layout is the CRD default, stripe (v1alpha1/types.go:131-132).
+// VdevLines are the lines the web UI's pool card should list for vdevs
+// (vdevLine, web/src/views/ZFSView.vue): "<layout>: <device>, <device>"
+// for a data vdev, "<class> <layout>: <device>, ..." for the other
+// classes. An empty class or layout is the CRD default, data or stripe
+// (v1alpha1/types.go:129-132).
 func VdevLines(vdevs []zfsv1.Vdev) []string {
 	out := make([]string, 0, len(vdevs))
 	for _, v := range vdevs {
-		layout := string(v.Layout)
-		if layout == "" {
-			layout = "stripe"
+		head := string(v.Layout)
+		if head == "" {
+			head = "stripe"
 		}
-		out = append(out, layout+": "+strings.Join(v.Devices, ", "))
+		if v.Class != "" && v.Class != "data" {
+			head = string(v.Class) + " " + head
+		}
+		out = append(out, head+": "+strings.Join(v.Devices, ", "))
 	}
 	return out
 }

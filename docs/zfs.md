@@ -365,8 +365,10 @@ removes Argo CD's tracking. The `booty-zfs` Application now syncs `zfs/`
 recursively, so `zfs/crds` and `zfs/resources` are applied.
 
 UI: `/ui/zfs` (tabs for pools, disks, datasets, protection, snapshots,
-jobs with live progress and Events, analytics from agent metrics). Every
-change shows the preview and needs the typed name.
+jobs with live progress and Events, analytics from agent metrics). The
+pool card lists each vdev as `<layout>: <devices>`, with its class in
+front for log, cache, special, dedup and spare vdevs (`log mirror: ...`).
+Every change shows the preview and needs the typed name.
 
 CLI:
 

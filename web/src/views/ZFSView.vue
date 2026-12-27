@@ -138,9 +138,18 @@ function healthClass(h: string): string {
   if (!h) return 'text-bg-secondary'
   return 'text-bg-danger'
 }
-function vdevs(o: ZFSObject): Array<{ type?: string; devices?: string[] }> {
+type Vdev = { class?: string; layout?: string; devices?: string[] }
+function vdevs(o: ZFSObject): Vdev[] {
   const v = o.spec?.vdevs
-  return Array.isArray(v) ? (v as Array<{ type?: string; devices?: string[] }>) : []
+  return Array.isArray(v) ? (v as Vdev[]) : []
+}
+// vdevLine is "<layout>: <devices>" for a data vdev and "<class> <layout>:
+// <devices>" for the others (log, cache, special, dedup, spare). Empty
+// fields are the CRD defaults, class data and layout stripe.
+function vdevLine(v: Vdev): string {
+  const layout = v.layout || 'stripe'
+  const head = v.class && v.class !== 'data' ? `${v.class} ${layout}` : layout
+  return `${head}: ${(v.devices ?? []).join(', ')}`
 }
 const destructiveJob = computed(() => preview.value?.destructive ?? false)
 
@@ -417,9 +426,7 @@ const arcHitRatio = computed(() => {
               {{ formatBytes(n(p, 'allocBytes')) }} / {{ formatBytes(n(p, 'sizeBytes')) }}
             </div>
             <ul class="small mb-0 mt-2">
-              <li v-for="(v, i) in vdevs(p)" :key="i">
-                {{ v.type || 'stripe' }}: {{ (v.devices ?? []).join(', ') }}
-              </li>
+              <li v-for="(v, i) in vdevs(p)" :key="i">{{ vdevLine(v) }}</li>
             </ul>
           </div>
         </div>

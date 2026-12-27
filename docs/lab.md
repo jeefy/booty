@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase5/ui-pool-vdevs` | Z9 | The pool card prints `v.type`; the CRD field is `layout`. |
 | `phase5/ui-job-progress` | Z10 | The jobs table reads `status.progress`; the agent writes `status.progressPct`. |
 | `phase5/cli-job-progress` | Z10 | `bootyctl zfs list jobs` reads `status.progress`; the agent writes `status.progressPct`. |
 | `phase6/fleet-enable` | F13 | Argo CD runs the flightctl chart's Helm hooks on the first sync too. The PreSync migration dry run waits for objects of the Sync phase it holds up, and Secret `flightctl-ca-bundle` comes only from a PostSync hook. The item records F13 and gets past it. |
@@ -267,7 +266,6 @@ The current entries:
 
 The defects the lab tracks, and the items they fail:
 - **ZFS:**
-  - Z9: the UI prints each vdev's `type`, not its `layout`. `phase5/ui-pool-vdevs`.
   - Z10: the UI and `zfs list jobs` read `status.progress`, but the agent writes `progressPct`. `phase5/ui-job-progress`, `phase5/cli-job-progress`.
   - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
@@ -350,7 +348,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 79 | `bootyctl zfs snapshots list\|browse\|download\|diff tank/data <snap>` returns correct data. A download above 64 MiB returns 413. | `phase5/setup`<br>`phase5/snapshots-list`<br>`phase5/snapshots-browse`<br>`phase5/snapshots-download`<br>`phase5/snapshots-download-413`<br>`phase5/snapshots-diff` |  |
 | 80 | `bootyctl zfs job create dataset.rollback ... --dry-run` changes nothing. A typed confirmation mismatch is rejected by both the server and the agent. | `phase5/rollback-dry-run`<br>`phase5/confirm-mismatch-server`<br>`phase5/confirm-mismatch-agent` |  |
 | 81 | `bootyctl zfs apply ... --gitops` makes a commit in Gitea, and Argo applies it. | `phase5/gitops-commit`<br>`phase5/gitops-argo-applied`<br>`phase5/gitops-tracked`<br>`phase5/gitops-apply-not-direct` |  |
-| 82 | Web ZFS section: pools, disks, snapshots and job progress render, and destructive actions require the typed name. | `phase5/ui-pools`<br>`phase5/ui-pool-vdevs`<br>`phase5/ui-disks`<br>`phase5/ui-snapshots`<br>`phase5/ui-snapshots-browse`<br>`phase5/job-progress-pct`<br>`phase5/ui-job-progress`<br>`phase5/job-progress-done`<br>`phase5/ui-destructive-confirm` | Playwright. Z9: vdevs read `stripe`. Z10: the progress cell stays empty. |
+| 82 | Web ZFS section: pools, disks, snapshots and job progress render, and destructive actions require the typed name. | `phase5/ui-pools`<br>`phase5/ui-pool-vdevs`<br>`phase5/ui-disks`<br>`phase5/ui-snapshots`<br>`phase5/ui-snapshots-browse`<br>`phase5/job-progress-pct`<br>`phase5/ui-job-progress`<br>`phase5/job-progress-done`<br>`phase5/ui-destructive-confirm` | Playwright. Z10: the progress cell stays empty. |
 | 86 | `bootyctl platform fleet --enable --domain fleet.<domain>`. All flightctl pods are Ready. The home page shows Flight Control status. | `phase6/fleet-enable`<br>`phase6/fleet-home-status`<br>`phase6/fleet-status-oidc` | The lab adds `--storage-class local-path`, which puts the Flight Control database off zfs-dataset (F14). F13: the first sync never ends, and the item gets past it. |
 | 88 | `bootyctl fleet bundle --ttl 7d -l site=home --format qr` (also try `ignition`). On ws1, use an image with `flightctl-agent` layered in (fleet.md). | `phase6/bundle-ignition`<br>`phase6/enroll-ws1-qr` | The workstation images layer in `flightctl-agent` (`hack/lab/ws`). |
 | 89 | `bootyctl fleet enrollments` shows ws1. Run `approve <name> --fleet bluefin --ring canary`. | `phase6/approve-ws1`<br>`phase6/deny-ws2`<br>`phase6/reenroll-ws2` | ws2 is the second VM. It is denied, then enrolls again for the rollout. F15: the deny is ignored. |

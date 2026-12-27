@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase5/ui-pool-vdevs
-  defect: Z9
-  issue: https://github.com/jeefy/booty/issues/127
-  reason: the pool card prints v.type, which the CRD does not have (the field is layout), so every vdev line reads stripe (web/src/views/ZFSView.vue:421)
 - id: phase5/ui-job-progress
   defect: Z10
   issue: https://github.com/jeefy/booty/issues/128

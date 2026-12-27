@@ -69,6 +69,39 @@ describe('ZFSView', () => {
     expect(w.find('[data-test="zfs-notice"]').text()).toContain('pool-scrub-abc')
   })
 
+  it('prints each vdev layout, with the class for non-data vdevs', async () => {
+    mockFetch((url) => {
+      if (url === '/api/zfs/pools') {
+        return jsonResponse({
+          items: [
+            {
+              metadata: { name: 'tank' },
+              spec: {
+                nodeName: 'n1',
+                poolName: 'tank',
+                vdevs: [
+                  { class: 'data', layout: 'mirror', devices: ['a', 'b'] },
+                  { devices: ['c'] },
+                  { class: 'log', layout: 'mirror', devices: ['d', 'e'] },
+                  { class: 'cache', devices: ['f'] }
+                ]
+              }
+            }
+          ]
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+    const w = mount(ZFSView)
+    await flushPromises()
+    expect(w.findAll('[data-test="zfs-pool"] li').map((li) => li.text())).toEqual([
+      'mirror: a, b',
+      'stripe: c',
+      'log mirror: d, e',
+      'cache stripe: f'
+    ])
+  })
+
   it('hides the confirm control for blocked previews', async () => {
     mockFetch((url) => {
       if (url === '/api/zfs/preview') {

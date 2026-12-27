@@ -50,7 +50,6 @@ test('pools: the pool card shows the pool, its node, health and usage', async ({
   await expect(card.getByRole('progressbar')).toBeVisible();
 });
 
-// Z9: the card prints v.type, but the CRD field is layout.
 test('pool-vdevs: each vdev line of the pool card names its layout and devices', async ({ page }) => {
   only('pool-vdevs');
   const card = poolCard(page, env('LAB_ZFS_POOL'));
