@@ -244,7 +244,7 @@ The web UI has the same form under Platform addons.
 | `enabled` | `false` | |
 | `parentDataset` | none | Required when enabled; a child dataset, not a pool root. Filesystems go under `<parent>/datasets`, zvols under `<parent>/zvols`. |
 | `snapshotParentDataset` | `<parent>-snapshots` | Detached snapshots/clones; must not equal or nest with `parentDataset`. |
-| `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. |
+| `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. Every zfs class carries `is-default-class` `"true"` or `"false"`. A change recreates the StorageClasses. |
 | `zvol` | `false` | Adds the `zfs-local-zvol` release and the `zfs-zvol` class (ext4). |
 | `reclaimPolicy` | `Delete` | `Delete` or `Retain`, for new volumes. A change recreates the StorageClasses; existing PVs keep their own policy (`kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'` changes one). |
 
@@ -277,7 +277,21 @@ chart versions and `helm-values` tracks the driver image):
 A StorageClass's reclaimPolicy cannot be changed in place, so both classes
 carry `argocd.argoproj.io/sync-options: Force=true,Replace=true` and both
 Apps sync with `ApplyOutOfSyncOnly=true`: Argo CD deletes and recreates a
-class when it changes, and leaves it alone on every other sync.
+class when it changes, and leaves it alone on every other sync. Both Apps
+also carry `argocd.argoproj.io/compare-options: ServerSideDiff=false`.
+Without it Argo CD 3.6 diffs them with a server-side apply dry run, which
+the API server rejects for a changed reclaimPolicy: the comparison fails,
+the App shows `Unknown`, and Argo CD never syncs the change
+([argo-cd#29348](https://github.com/argoproj/argo-cd/issues/29348)). The
+Apps still apply server-side.
+
+Because of `Replace=true`, Argo CD creates each class with
+`kubectl create`, not an apply, so neither Argo CD diff knows which
+annotations it set: either one sees a changed value but not an annotation
+that disappears. The chart marks only the default class, so every class
+carries `storageclass.kubernetes.io/is-default-class`, `"true"` or
+`"false"`: a `defaultClass` change is a changed value, and Argo CD
+recreates the classes.
 
 Both drivers run node-local (controller `strategy: node`,
 `WaitForFirstConsumer`, storage capacity tracking) in namespace
@@ -319,10 +333,41 @@ Upgrading a cluster where an older Booty build enabled the addon:
   kubectl label volumesnapshotcontent <content> \
     snapshot.storage.kubernetes.io/managed-by=<node>
   ```
-- Both StorageClasses gain the annotation
-  `argocd.argoproj.io/sync-options: Force=true,Replace=true`, so the first
-  sync deletes and recreates each class once. PersistentVolumes and bound
-  claims are not affected.
+- The next platform settings change (a `bootyctl platform` command or the
+  web UI) re-renders the democratic-csi files. Both Applications gain
+  `argocd.argoproj.io/compare-options: ServerSideDiff=false`, and both
+  StorageClasses gain `argocd.argoproj.io/sync-options: Force=true,Replace=true`
+  and `storageclass.kubernetes.io/is-default-class` set to `"true"` or
+  `"false"`. The first sync then deletes and recreates each class once.
+  PersistentVolumes and bound claims are not affected. While a class is
+  briefly missing, a new claim that names it waits for it, and a new claim
+  without a class gets `local-path`, the other default class.
+
+  If that first change is a `reclaimPolicy` change, an Application can
+  show `Unknown`, with a ComparisonError that ends in `field is immutable`:
+  Argo CD compared it server-side before the annotation reached it. It
+  recovers at the first periodic refresh after `homelab-apps` has applied
+  the annotation to the Application, usually within a few minutes. To see
+  whether both Applications carry it:
+
+  ```sh
+  kubectl -n argocd get applications.argoproj.io democratic-csi-dataset democratic-csi-zvol \
+    -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.annotations.argocd\.argoproj\.io/compare-options}{"\n"}{end}'
+  ```
+
+  Once each line ends in `ServerSideDiff=false`, you can refresh both at
+  once:
+
+  ```sh
+  kubectl -n argocd annotate applications.argoproj.io democratic-csi-dataset democratic-csi-zvol \
+    argocd.argoproj.io/refresh=normal --overwrite
+  ```
+
+  Booty does not overwrite a GitOps file that changed in Git since it last
+  wrote it, such as a Renovate chart bump; its log then says
+  `GitOps sync left externally modified files untouched`. If that names
+  `argocd-apps/democratic-csi-*.yaml` or `storage/values-*.yaml`, add the
+  annotations above to those files by hand.
 
 ## Z6: Booty API, UI and CLI
 
