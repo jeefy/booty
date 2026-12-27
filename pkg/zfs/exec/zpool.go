@@ -3,8 +3,10 @@ package exec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -244,4 +246,37 @@ func ZpoolList(ctx context.Context, r Runner, pools ...string) ([]PoolList, erro
 		return nil, err
 	}
 	return ParseZpoolList(b)
+}
+
+// ParseZpoolImport returns the pool names of a `zpool import` listing, its
+// "pool: <name>" lines, in listing order. zpool import has no JSON output.
+func ParseZpoolImport(b []byte) []string {
+	var names []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "pool: "); ok && strings.TrimSpace(name) != "" {
+			names = append(names, strings.TrimSpace(name))
+		}
+	}
+	return names
+}
+
+// ZpoolImportable runs `zpool import -d dir`, which only lists the pools
+// found on the devices in dir that are not imported, and returns their
+// names. "no pools available to import" is an empty list, not an error;
+// a listing is used even when zpool also exits non-zero.
+func ZpoolImportable(ctx context.Context, r Runner, dir string) ([]string, error) {
+	b, err := r.Run(ctx, "zpool", "import", "-d", dir)
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		switch {
+		case len(ee.Stdout) > 0:
+			b, err = ee.Stdout, nil
+		case strings.Contains(ee.Stderr, "no pools available"):
+			return nil, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ParseZpoolImport(b), nil
 }

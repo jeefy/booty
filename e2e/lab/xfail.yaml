@@ -73,7 +73,7 @@
 - id: phase3/reboot-pool-imported
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
-  reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent then tries zpool create again for the pool that is not imported (pkg/zfs/agent/desired.go:113-129) instead of importing it; the item imports tank from the host so the later items run
+  reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
 - id: phase4/snapshot-restore
   defect: Z16
   issue: https://github.com/jeefy/booty/issues/125

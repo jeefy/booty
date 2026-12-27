@@ -87,7 +87,7 @@ func newRootCmd() *cobra.Command {
 	f.BoolVar(&o.debug, "debug", false, "debug logging")
 	f.StringVar(&o.hostRoot, "host-root", "/", "host root as seen by the agent (/proc/1/root in the pod); when not / host tools are started chrooted there, through the host's /usr/bin/env")
 	f.DurationVar(&o.interval, "interval", time.Minute, "reconcile interval")
-	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk")
+	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk, and the longest a managed pool that stays not imported waits for its next zpool import listing")
 	f.StringVar(&o.exclude, "dataset-exclude", "", "regexp of dataset names not to adopt")
 	f.IntVar(&o.maxDatasets, "max-datasets", 500, "cap on datasets adopted per node (0: none)")
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")

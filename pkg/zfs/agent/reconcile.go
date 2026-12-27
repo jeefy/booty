@@ -56,7 +56,9 @@ type Agent struct {
 	// Now defaults to time.Now.
 	Now func() time.Time
 	// SMARTInterval is how often each disk's SMART data is refreshed
-	// (smartctl -n standby, so sleeping disks are not woken).
+	// (smartctl -n standby, so sleeping disks are not woken). It also
+	// spaces out the zpool import listings for a managed pool that stays
+	// not imported, which do read every disk.
 	SMARTInterval time.Duration
 	// DatasetExclude skips matching dataset names from adoption.
 	DatasetExclude *regexp.Regexp
@@ -87,6 +89,7 @@ type Agent struct {
 	jobs     jobState
 	policies policyState
 	repl     replState
+	imports  importState
 
 	mu    sync.Mutex
 	smart map[string]smartEntry

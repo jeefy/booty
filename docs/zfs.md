@@ -87,6 +87,16 @@ needs `keyRef.tangThumbprint` (the Tang signing key thumbprint from
 an advertisement on first use. Datasets sealed earlier keep unlocking
 without it.
 
+A managed `ZFSPool` that is not imported, but that
+`zpool import -d /dev/disk/by-id` finds on the disks (after a reboot, or
+an export), is never created again: its `Reconciled` condition is False
+with reason `Importable`. The agent does not import it on its own; run a
+`pool.import` job:
+`bootyctl zfs job create pool.import --target ZFSPool/<object> --param dir=/dev/disk/by-id --confirm <pool>`.
+The listing reads the labels of every disk, which wakes disks that are
+spun down, so while the pool stays not imported the agent repeats it at
+most once per `--smart-interval` (30m).
+
 ## Z4: Protection
 
 ### Snapshot policies

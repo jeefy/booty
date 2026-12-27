@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -86,5 +87,121 @@ func TestDesiredPoolPartitionLeavesMatchWholeDisks(t *testing.T) {
 	}
 	if c := reconciled(t, kube, "mine"); c.Reason != "InSync" {
 		t.Errorf("Reconciled = %s/%s %q, want InSync", c.Status, c.Reason, c.Message)
+	}
+}
+
+// TestDesiredPoolDoesNotCreateImportablePool checks that a managed pool
+// that is not imported, but that zpool import finds on the disks, is
+// reported Importable and never re-created over its own disks (Z15).
+func TestDesiredPoolDoesNotCreateImportablePool(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	r.Set("zpool import -d /dev/disk/by-id", []byte("   pool: tank\n     id: 1234567890123456789\n  state: ONLINE\n action: The pool can be imported using its name or numeric identifier.\n config:\n\n\ttank          ONLINE\n\t  mirror-0    ONLINE\n\t    ata-DISK_A  ONLINE\n\t    usb-Bridge_B-0:0  ONLINE\n"), nil)
+	kube.put(KindPool, "n1-tank", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "n1-tank"}, Spec: zfsv1.ZFSPoolSpec{
+		NodeName: "n1", PoolName: "tank",
+		Vdevs: []zfsv1.Vdev{{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_A", "usb-Bridge_B-0:0"}}},
+	}})
+	ctx := context.Background()
+	if err := a.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ReconcileDesired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.CallsSnapshot() {
+		if strings.HasPrefix(c, "zpool create") || strings.HasPrefix(c, "zpool import tank") {
+			t.Errorf("ran %q", c)
+		}
+	}
+	c := reconciled(t, kube, "n1-tank")
+	if c.Status != metav1.ConditionFalse || c.Reason != "Importable" {
+		t.Fatalf("Reconciled = %s/%s %q, want False/Importable", c.Status, c.Reason, c.Message)
+	}
+	for _, want := range []string{"pool tank", "pool.import", "--target ZFSPool/n1-tank", "dir=/dev/disk/by-id", "--confirm tank"} {
+		if !strings.Contains(c.Message, want) {
+			t.Errorf("message %q does not contain %q", c.Message, want)
+		}
+	}
+}
+
+// TestDesiredPoolImportableWithoutVdevs checks that a managed pool with no
+// spec.vdevs (adopted pools have none) gets the same Importable hint when
+// zpool import finds it, not "nothing to create", and that one zpool
+// import does not list still reports NotImported (Z15).
+func TestDesiredPoolImportableWithoutVdevs(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	r.Set("zpool import -d /dev/disk/by-id", []byte("   pool: tank\n     id: 1234567890123456789\n  state: ONLINE\n"), nil)
+	kube.put(KindPool, "n1-tank", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "n1-tank"}, Spec: zfsv1.ZFSPoolSpec{NodeName: "n1", PoolName: "tank"}})
+	kube.put(KindPool, "n1-gone", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "n1-gone"}, Spec: zfsv1.ZFSPoolSpec{NodeName: "n1", PoolName: "gone"}})
+	ctx := context.Background()
+	if err := a.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ReconcileDesired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := reconciled(t, kube, "n1-tank"); c.Status != metav1.ConditionFalse || c.Reason != "Importable" || !strings.Contains(c.Message, "--confirm tank") {
+		t.Errorf("n1-tank: Reconciled = %s/%s %q, want False/Importable with --confirm tank", c.Status, c.Reason, c.Message)
+	}
+	if c := reconciled(t, kube, "n1-gone"); c.Status != metav1.ConditionFalse || c.Reason != "NotImported" {
+		t.Errorf("n1-gone: Reconciled = %s/%s %q, want False/NotImported", c.Status, c.Reason, c.Message)
+	}
+}
+
+// TestDesiredPoolListsImportOncePerInterval checks that a managed pool that
+// stays not imported is looked for with zpool import at most once per
+// SMARTInterval, because the listing reads the labels of every disk and
+// wakes disks that are spun down, and at once again after the pool was
+// seen imported in between (an export after it was imported).
+func TestDesiredPoolListsImportOncePerInterval(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	now := a.Now()
+	a.Now = func() time.Time { return now }
+	r.Set("zpool import -d /dev/disk/by-id", []byte("   pool: tank\n     id: 1234567890123456789\n  state: ONLINE\n"), nil)
+	kube.put(KindPool, "n1-tank", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "n1-tank"}, Spec: zfsv1.ZFSPoolSpec{
+		NodeName: "n1", PoolName: "tank",
+		Vdevs: []zfsv1.Vdev{{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_A", "usb-Bridge_B-0:0"}}},
+	}})
+	ctx := context.Background()
+	round := func() {
+		t.Helper()
+		if err := a.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.ReconcileDesired(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listings := func() int {
+		n := 0
+		for _, c := range r.CallsSnapshot() {
+			if c == "zpool import -d /dev/disk/by-id" {
+				n++
+			}
+		}
+		return n
+	}
+	round()
+	round()
+	if n := listings(); n != 1 {
+		t.Errorf("%d zpool import listings in two reconciles within SMARTInterval, want 1", n)
+	}
+	now = now.Add(a.SMARTInterval)
+	round()
+	if n := listings(); n != 2 {
+		t.Errorf("%d zpool import listings once SMARTInterval passed, want 2", n)
+	}
+	// tank is imported (the fixture's pool renamed), then exported again.
+	status, list := fx(t, "zpool_status.json"), fx(t, "zpool_list.json")
+	r.Set("zpool status -jp", []byte(strings.ReplaceAll(string(status), "bootyfx", "tank")), nil)
+	r.Set("zpool list -jp", []byte(strings.ReplaceAll(string(list), "bootyfx", "tank")), nil)
+	round()
+	r.Set("zpool status -jp", status, nil)
+	r.Set("zpool list -jp", list, nil)
+	round()
+	if n := listings(); n != 3 {
+		t.Errorf("%d zpool import listings after tank was imported and exported again, want 3", n)
+	}
+	if c := reconciled(t, kube, "n1-tank"); c.Reason != "Importable" {
+		t.Errorf("Reconciled = %s/%s %q, want Importable", c.Status, c.Reason, c.Message)
 	}
 }

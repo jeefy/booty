@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -112,6 +114,13 @@ func (a *Agent) desiredPool(ctx context.Context, o *zfsv1.ZFSPool, pools map[str
 	spec := o.Spec
 	obs, exists := pools[spec.PoolName]
 	if !exists {
+		// A pool that is only not imported (after a reboot, or exported)
+		// must not be created again over its own disks. Importing is left
+		// to a pool.import job: the agent never imports on its own. A pool
+		// with no spec.vdevs (adopted pools have none) gets the same hint.
+		if a.importable(ctx, spec.PoolName) {
+			return false, "Importable", fmt.Sprintf("pool %s is not imported, but zpool import finds it in %s; import it with a pool.import ZFSJob (bootyctl zfs job create pool.import --target ZFSPool/%s --param dir=%s --confirm %s)", spec.PoolName, ByIDDir, o.Name, ByIDDir, spec.PoolName)
+		}
 		if len(spec.Vdevs) == 0 {
 			return false, "NotImported", "pool is not imported and spec.vdevs is empty; nothing to create"
 		}
@@ -128,6 +137,8 @@ func (a *Agent) desiredPool(ctx context.Context, o *zfsv1.ZFSPool, pools map[str
 		}
 		return true, "Created", "created: " + plan.Quote(step.Argv)
 	}
+	// Imported: if it is exported again, look for it at once.
+	a.imports.forget(spec.PoolName)
 	// Expand: vdevs none of whose devices are in the pool yet.
 	inPool := map[string]bool{}
 	for _, v := range allLeaves(obs.Status) {
@@ -194,6 +205,51 @@ func (a *Agent) desiredPool(ctx context.Context, o *zfsv1.ZFSPool, pools map[str
 		return true, "InSync", "pool matches spec"
 	}
 	return true, "Updated", strings.Join(done, "; ")
+}
+
+// importState remembers, per pool name, whether the last zpool import
+// listing found a managed pool that is not imported.
+type importState struct {
+	mu   sync.Mutex
+	last map[string]importCheck
+}
+
+type importCheck struct {
+	at         time.Time
+	importable bool
+}
+
+func (s *importState) forget(pool string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.last, pool)
+}
+
+// importable tells whether `zpool import -d ByIDDir` lists the pool. The
+// listing reads the labels of every disk in ByIDDir, which wakes disks that
+// are spun down, so for a pool that stays not imported (a deliberate
+// export) the answer is reused for SMARTInterval. A failed listing counts
+// as not found: zpool create, run without -f, still refuses disks in use.
+func (a *Agent) importable(ctx context.Context, pool string) bool {
+	now := a.now()
+	a.imports.mu.Lock()
+	c, ok := a.imports.last[pool]
+	a.imports.mu.Unlock()
+	if ok && now.Sub(c.at) < a.SMARTInterval {
+		return c.importable
+	}
+	names, err := zexec.ZpoolImportable(ctx, a.Runner, ByIDDir)
+	if err != nil {
+		a.logger().Debug("zpool import listing", "pool", pool, "error", err)
+	}
+	c = importCheck{at: now, importable: slices.Contains(names, pool)}
+	a.imports.mu.Lock()
+	defer a.imports.mu.Unlock()
+	if a.imports.last == nil {
+		a.imports.last = map[string]importCheck{}
+	}
+	a.imports.last[pool] = c
+	return c.importable
 }
 
 func (a *Agent) desiredDatasets(ctx context.Context, snap Snapshot) error {

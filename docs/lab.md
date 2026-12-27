@@ -243,7 +243,7 @@ The current entries:
 | Report id | Defect | Reason |
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
-| `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots, and the agent tries `zpool create` again instead of importing it. The item imports `tank` from the host. |
+| `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
 | `phase4/snapshot-restore` | Z16 | The snapshot-controller runs without `--enable-distributed-snapshotting`, so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent and the zfs-dataset VolumeSnapshot never becomes ready. |
 | `phase4/zvol-snapshot-restore` | Z16 | As in `phase4/snapshot-restore`, the zfs-zvol VolumeSnapshot never becomes ready. |
 | `phase4/reclaim-delete` | Z16 | `phase4/snapshot-restore` never creates the claim `p4-restore`, which this item deletes. |
