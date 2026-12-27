@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase8/apply-override-check-error
-  defect: F12
-  issue: https://github.com/jeefy/booty/issues/137
-  reason: gateImage answers 409 "image check running" before it looks at imageCheckOverride (pkg/server/fleet_imagecheck.go:153), and every write restarts a check that ended in an error, so an image whose check fails cannot be overridden
 - id: shadow/no-auth-platform-off
   defect: S1
   issue: https://github.com/jeefy/booty/issues/138

@@ -464,10 +464,11 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	// F12: gateImage answers "image check running" before it looks at the
-	// override (pkg/server/fleet_imagecheck.go:153), and every write
-	// restarts a check that ended in an error, so an image whose check
-	// fails can never be overridden. refs.Missing is never pushed.
+	// F12: Booty keeps a failed image check for its error TTL instead of
+	// restarting it on the next write, so a write without an override gets
+	// 409 "image check failed" and one with the override goes through and
+	// is audited with the error. refs.Missing is never pushed, so its check
+	// fails.
 	l.Item(t, "apply-override-check-error", 15*time.Minute, func(c *labtest.C) {
 		s := p8Ready(c, r, false)
 		if !s.probe {
@@ -486,20 +487,15 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("the image check of the unpushed %s ended %q, want %q", s.refs.Missing, rep.State, imagecheck.StateError)
 		}
 		path := p8WriteManifest(c, imagelab.NewProbeFleet(), s.refs.Missing)
-		args := []string{"fleet", "fleets", "apply", "-f", path, "--override-image-check", s.refs.Missing}
-		var aerr error
-		werr := labenv.Eventually(c.Ctx(), 5*time.Minute, 15*time.Second, func(ctx context.Context) error {
-			out, aerr = l.Node1.Bootyctl(ctx, args...)
-			if aerr != nil && strings.Contains(aerr.Error(), "image check running for") {
-				return aerr
-			}
-			return nil
-		})
-		if werr != nil {
-			c.Fatalf("F12: bootyctl fleet fleets apply --override-image-check %s still answers 409 after 5 minutes: %v", s.refs.Missing, werr)
+		args := []string{"fleet", "fleets", "apply", "-f", path}
+		_, err = l.Node1.Bootyctl(c.Ctx(), args...)
+		want := "PUT /api/fleet/fleets/" + imagelab.ProbeFleet + " (409): image check failed ("
+		if err == nil || !strings.Contains(err.Error(), want) {
+			c.Fatalf("bootyctl fleet fleets apply of %s with %s: %v; want an error containing %q", imagelab.ProbeFleet, s.refs.Missing, err, want)
 		}
-		if aerr != nil {
-			c.Fatalf("bootyctl fleet fleets apply --override-image-check %s: %v\n%s", s.refs.Missing, aerr, out)
+		out, err = l.Node1.Bootyctl(c.Ctx(), append(args, "--override-image-check", s.refs.Missing)...)
+		if err != nil {
+			c.Fatalf("bootyctl fleet fleets apply --override-image-check %s: %v\n%s", s.refs.Missing, err, out)
 		}
 		if last := p8LastLine(out); last != "replaced "+imagelab.ProbeFleet {
 			c.Errorf("bootyctl fleet fleets apply --override-image-check %s printed %q, want it to end with \"replaced %s\"", s.refs.Missing, out, imagelab.ProbeFleet)
@@ -509,9 +505,10 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("%s on node1 has no %s entry for fleet/%s image %s", imagelab.AuditFile, imagelab.OverrideEvent, imagelab.ProbeFleet, s.refs.Missing)
 		}
 		route := "/api/fleet/fleets/" + imagelab.ProbeFleet
-		if e.Method != "PUT" || e.Route != route || e.Status != 200 || e.Result != "ok" || e.User == "" || e.Role < auth.RoleOperator {
+		if e.Method != "PUT" || e.Route != route || e.Status != 200 || e.Result != "ok" || e.User == "" || e.Role < auth.RoleOperator ||
+			!strings.HasPrefix(e.Reason, "image check failed: ") {
 			b, _ := json.MarshalIndent(e, "", "  ")
-			c.Errorf("override audit entry\n%s\nwant PUT %s, 200 ok, by a named operator or admin", b, route)
+			c.Errorf("override audit entry\n%s\nwant PUT %s, 200 ok, by a named operator or admin, reason \"image check failed: ...\"", b, route)
 		}
 	})
 

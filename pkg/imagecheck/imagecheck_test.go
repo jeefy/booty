@@ -383,3 +383,62 @@ func TestAnchorKeylessIdentity(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceKeepsErrorsForErrorTTL checks that a failed check is reused,
+// by Start and Get alike, for ErrorTTL instead of being replaced by a new
+// running check on every gated write, and that force or the end of
+// ErrorTTL runs a new one (F12).
+func TestServiceKeepsErrorsForErrorTTL(t *testing.T) {
+	const errorTTL = 5 * time.Minute // the default error TTL
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+	sc := &fakeScanner{err: errors.New("registry denied")}
+	calls := func() int {
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return sc.calls
+	}
+	s := &Service{Scanner: sc, Now: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}}
+	p := Policy{SeverityThreshold: "HIGH"}
+	s.Start("img", p, false)
+	if r := waitDone(t, s, "img", p); r.State != StateError || r.Error != "registry denied" {
+		t.Fatalf("first check %+v, want an error", r)
+	}
+	if r := s.Start("img", p, false); r.State != StateError {
+		t.Fatalf("Start replaced the failed check: state %s, want %s", r.State, StateError)
+	}
+	advance(errorTTL - time.Second)
+	if r, ok := s.Get("img", p); !ok || r.State != StateError {
+		t.Fatalf("Get within ErrorTTL: %+v, %v; want the error report", r, ok)
+	}
+	if r := s.Start("img", p, false); r.State != StateError {
+		t.Fatalf("Start within ErrorTTL: state %s, want %s", r.State, StateError)
+	}
+	if n := calls(); n != 1 {
+		t.Fatalf("scanner ran %d times within ErrorTTL, want 1", n)
+	}
+	advance(2 * time.Second)
+	if r, ok := s.Get("img", p); ok {
+		t.Fatalf("Get after ErrorTTL returned %+v; want no report", r)
+	}
+	if r := s.Start("img", p, false); r.State != StateRunning {
+		t.Fatalf("Start after ErrorTTL: state %s, want %s", r.State, StateRunning)
+	}
+	waitDone(t, s, "img", p)
+	if r := s.Start("img", p, true); r.State != StateRunning {
+		t.Fatalf("forced Start on a failed check: state %s, want %s", r.State, StateRunning)
+	}
+	waitDone(t, s, "img", p)
+	if n := calls(); n != 3 {
+		t.Errorf("scanner ran %d times, want 3", n)
+	}
+}

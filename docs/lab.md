@@ -245,7 +245,6 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase8/apply-override-check-error` | F12 | A 409 `image check running` comes before the override is read. |
 | `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
 | `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
 | `shadow/no-notify-token-write` | S2 | #104 PATCHes `renovate/booty-notify-token` also with `--platform=off`. |
@@ -257,7 +256,6 @@ The defects the lab tracks, and the items they fail:
   - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
 - **Fleet:**
-  - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Provisioning:**
   - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries. No item.
@@ -337,7 +335,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 103 | Stop ws1 or break an update. Expected: the workstation alerts (e.g. BootcUpdateFailing) fire and resolve. | `phase7/hot-textfile`<br>`phase7/hot-alert-fires`<br>`phase7/hot-alert-resolves`<br>`phase7/promtool-rules` | WorkstationHot fires and resolves live from a node_exporter textfile on ws1. promtool unit tests cover the rules whose `for` is too long to wait for, BootcUpdateFailing among them. |
 | 107 | `bootyctl platform fleet --image-checks --image-severity CRITICAL`. The Trivy server pod is Ready and its DB downloads. | `phase8/cosign-key`<br>`phase8/enable-image-checks` |  |
 | 108 | `bootyctl fleet image-check <signed-image> -w` passes. The unsigned or vulnerable image fails. | `phase8/push-images`<br>`phase8/sign-images`<br>`phase8/signed-image-passes`<br>`phase8/unsigned-image-fails`<br>`phase8/vuln-image-fails` | When ttl.sh, Rekor or the Sigstore TUF repository is down these items skip with `upstream unavailable`. A skip is not a pass. |
-| 109 | Applying a fleet with the failing image is blocked. `--override-image-check <image>` goes through, and the override is audited. | `phase8/apply-blocked`<br>`phase8/apply-override`<br>`phase8/override-audited`<br>`phase8/apply-override-check-error`<br>`phase8/rollback-override`<br>`phase8/resume-override` | F12: an override is ignored while a check is running. |
+| 109 | Applying a fleet with the failing image is blocked. `--override-image-check <image>` goes through, and the override is audited. | `phase8/apply-blocked`<br>`phase8/apply-override`<br>`phase8/override-audited`<br>`phase8/apply-override-check-error`<br>`phase8/rollback-override`<br>`phase8/resume-override` |  |
 | 114 | The `zfs-integration` job in `.github/workflows` is green on the branch PR (builds OpenZFS 2.4.4 with a cache hit on the rerun). | manual: phase 9 is not a lab item; lab run records the CI checks of #104 in the report notes and ci-checks.json, and the ZFS integration test runs outside the lab | `hack/lab/lab run` notes whether the checks ran on the tested PR SHA and whether `zfs-integration` is `SUCCESS`. The cache hit is checked by hand: in the rerun, the job's `Build OpenZFS` step is `skipped`. Locally: `sudo make test-zfs-integration`. |
 
 ## Items beyond the checklist

@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,5 +187,115 @@ func TestFleetOverrideAuditedOnlyAfterWrite(t *testing.T) {
 	}
 	if n := overrides(audit); n != 0 {
 		t.Fatalf("failed write audited as override: %d", n)
+	}
+}
+
+// gateScanner holds every check until gate is closed, then fails it.
+type gateScanner struct {
+	gate  chan struct{}
+	calls *atomic.Int32
+}
+
+func (g gateScanner) Run(context.Context, string, imagecheck.Policy) (imagecheck.VulnSummary, imagecheck.SignatureResult, error) {
+	<-g.gate
+	g.calls.Add(1)
+	return imagecheck.VulnSummary{}, imagecheck.SignatureResult{}, errors.New("registry denied")
+}
+
+// lastOverride is the newest imagecheck.override audit entry.
+func lastOverride(l *auth.AuditLog) (auth.AuditEntry, bool) {
+	for _, e := range l.Entries(auth.AuditQuery{}) {
+		if e.Event == "imagecheck.override" {
+			return e, true
+		}
+	}
+	return auth.AuditEntry{}, false
+}
+
+// fleetImageBody is a PUT /api/fleet/fleets/<name> body that sets the OS
+// image, with imageCheckOverride when override is set.
+func fleetImageBody(name, image, override string) string {
+	b := `{"fleet":{"metadata":{"name":"` + name + `"},"spec":{"selector":{"matchLabels":{"os":"bf"}},"template":{"spec":{"os":{"image":"` + image + `"}}}}}`
+	if override != "" {
+		b += `,"imageCheckOverride":"` + override + `"`
+	}
+	return b + "}"
+}
+
+// TestFleetApplyOverrideWhileImageCheckRunning checks that a typed
+// override goes through while the image check runs and after it failed,
+// is audited with why the check did not pass, and that the failed check
+// is not restarted by the next write (F12). Without an override both
+// writes still get 409.
+func TestFleetApplyOverrideWhileImageCheckRunning(t *testing.T) {
+	s, fk, audit := gatedServer(t)
+	sc := gateScanner{gate: make(chan struct{}), calls: &atomic.Int32{}}
+	s.imageChecks = &imagecheck.Service{Scanner: sc}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(sc.gate)
+		}
+	}
+	t.Cleanup(release)
+	for _, name := range []string{"bf", "bf2"} {
+		f := fleet.Fleet{APIVersion: "v1beta1", Kind: "Fleet"}
+		f.Metadata.Name = name
+		f.Spec.Selector = &fleet.LabelSelector{MatchLabels: map[string]string{"os": "bf"}}
+		f.Spec.Template.Spec = map[string]any{"os": map[string]any{"image": "quay.io/os:v1"}}
+		fk.PutFleet(f)
+	}
+	const img = "quay.io/os:new"
+
+	// Running: no override is 409, an override goes through.
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf", fleetImageBody("bf", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check running for "+img) {
+		t.Fatalf("write without override while running: %d %s", w.Code, w.Body)
+	}
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf", fleetImageBody("bf", img, img)); w.Code != 200 {
+		t.Fatalf("override while running: %d %s", w.Code, w.Body)
+	}
+	if got := fk.Fleets["bf"].Spec.Template.OSImage(); got != img {
+		t.Errorf("fleet bf rolls out %q, want the typed %s (no digest yet)", got, img)
+	}
+	if e, ok := lastOverride(audit); !ok || e.Reason != "image check still running" {
+		t.Errorf("override audit while running: %+v (found %v), want reason %q", e, ok, "image check still running")
+	}
+
+	// Failed: the error is kept, so no override is 409 "failed" and an
+	// override goes through without a new check.
+	release()
+	waitImageCheck(t, s, img)
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf2", fleetImageBody("bf2", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check failed (registry denied)") {
+		t.Fatalf("write without override after the check failed: %d %s", w.Code, w.Body)
+	}
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf2", fleetImageBody("bf2", img, img)); w.Code != 200 {
+		t.Fatalf("override after the check failed: %d %s", w.Code, w.Body)
+	}
+	if e, ok := lastOverride(audit); !ok || e.Reason != "image check failed: registry denied" {
+		t.Errorf("override audit after the error: %+v (found %v), want reason %q", e, ok, "image check failed: registry denied")
+	}
+	if n := overrides(audit); n != 2 {
+		t.Errorf("override audits: %d, want 2", n)
+	}
+	if n := sc.calls.Load(); n != 1 {
+		t.Errorf("scanner ran %d times, want 1 (the failed check is kept)", n)
+	}
+}
+
+func TestOverrideReason(t *testing.T) {
+	for _, tc := range []struct {
+		rep  imagecheck.Report
+		want string
+	}{
+		{imagecheck.Report{State: imagecheck.StateRunning}, "image check still running"},
+		{imagecheck.Report{State: imagecheck.StateError, Error: "registry denied"}, "image check failed: registry denied"},
+		{imagecheck.Report{State: imagecheck.StateDone, Decision: imagecheck.Decision{Blocked: true, Reasons: []string{"no signature", "2 vulnerabilities at or above CRITICAL"}}}, "no signature; 2 vulnerabilities at or above CRITICAL"},
+		{imagecheck.Report{State: imagecheck.StateDone}, "image check did not resolve a digest"},
+		{imagecheck.Report{State: imagecheck.StateDone, PinnedImage: "quay.io/os@sha256:0123abcd"}, "image check passed"},
+	} {
+		if got := overrideReason(tc.rep); got != tc.want {
+			t.Errorf("overrideReason(%+v) = %q, want %q", tc.rep, got, tc.want)
+		}
 	}
 }

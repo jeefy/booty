@@ -13,8 +13,9 @@ import (
 // Image checks gate fleet rollouts: when a create/replace changes
 // spec.template.spec.os.image, Booty needs a finished, passing Trivy +
 // Cosign check of the new image. A running check answers 409 with the
-// report (retry when done); a blocked one answers 409 unless the request
-// carries imageCheckOverride equal to the image, which is audited.
+// report (retry when done), and a blocked or failed one answers 409. A
+// request carrying imageCheckOverride equal to the image goes through
+// whatever the check says, running and failed included, and is audited.
 // GitOps fleets are never written, so their patch carries the report.
 
 // imageCheckPolicy is the effective policy and whether checks are on.
@@ -135,9 +136,12 @@ func (s *Server) auditOverride(r *http.Request, g imageGate, fleetName string) {
 }
 
 // gateImage checks desired's OS image when it differs from cur's.
-// override is the typed confirmation (must equal the image). A passing
-// check pins the image to the digest it scanned (gate.image), so a tag
-// moved after the check never reaches the devices.
+// override is the typed confirmation (must equal the image); it is read
+// before the check's state, so it also goes through while the check runs
+// (the tag is written unpinned) or after it failed. The check is started
+// either way, so later writes find its report. A passing check pins the
+// image to the digest it scanned (gate.image), so a tag moved after the
+// check never reaches the devices.
 func (s *Server) gateImage(_ *http.Request, cur *fleet.Fleet, desired fleet.Fleet, override string) imageGate {
 	img := desired.Spec.Template.OSImage()
 	if img == "" || (cur != nil && cur.Spec.Template.OSImage() == img) {
@@ -150,10 +154,10 @@ func (s *Server) gateImage(_ *http.Request, cur *fleet.Fleet, desired fleet.Flee
 	rep := s.imageCheckService().Start(img, p, false)
 	g := imageGate{report: &rep, image: rep.PinnedImage}
 	switch {
-	case rep.State == imagecheck.StateRunning:
-		g.stop, g.message = http.StatusConflict, "image check running for "+img+"; retry when it finishes"
 	case override == img:
 		g.overridden = true
+	case rep.State == imagecheck.StateRunning:
+		g.stop, g.message = http.StatusConflict, "image check running for "+img+"; retry when it finishes"
 	case rep.Passed() && rep.PinnedImage == "":
 		g.stop, g.message = http.StatusConflict, "image check did not resolve a digest for "+img+"; type the image as imageCheckOverride to roll out the tag anyway"
 	case rep.Passed():
@@ -171,16 +175,29 @@ func (s *Server) auditImageOverride(r *http.Request, fleetName string, rep image
 	if id == nil {
 		id = auth.Anonymous()
 	}
-	reason := rep.Error
-	if reason == "" {
-		reason = strings.Join(rep.Decision.Reasons, "; ")
-	}
 	e := auth.AuditEntry{
 		Time: s.now().UTC(), User: id.Username, Role: id.Role, Method: r.Method, Route: r.URL.Path,
 		Target: "fleet/" + fleetName + " image " + rep.Image, Status: http.StatusOK, Result: "ok",
-		Remote: r.RemoteAddr, Auth: id.Method, Event: "imagecheck.override", Reason: reason,
+		Remote: r.RemoteAddr, Auth: id.Method, Event: "imagecheck.override", Reason: overrideReason(rep),
 	}
 	if s.auth != nil && s.auth.Audit != nil {
 		s.auth.Audit.Record(e)
+	}
+}
+
+// overrideReason is the audit reason of an override: what the check said
+// when the override was accepted.
+func overrideReason(rep imagecheck.Report) string {
+	switch {
+	case rep.State == imagecheck.StateRunning:
+		return "image check still running"
+	case rep.State == imagecheck.StateError:
+		return "image check failed: " + rep.Error
+	case rep.Decision.Blocked:
+		return strings.Join(rep.Decision.Reasons, "; ")
+	case rep.PinnedImage == "":
+		return "image check did not resolve a digest"
+	default:
+		return "image check passed"
 	}
 }
