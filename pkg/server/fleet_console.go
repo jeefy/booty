@@ -96,6 +96,15 @@ func consoleMetadata(r *http.Request) fleet.ConsoleMetadata {
 	if cols > 0 && rows > 0 {
 		m.InitialDimensions = &fleet.TerminalSize{Width: uint16(cols), Height: uint16(rows)}
 	}
+	if !m.TTY {
+		// With a terminal the agent runs `sudo --login`. Without one it
+		// runs `sudo --non-interactive -- <command>`, and with no command
+		// sudo only prints its usage (F17). A login shell reads stdin.
+		m.Command = &struct {
+			Command string   `json:"command,omitempty"`
+			Args    []string `json:"args,omitempty"`
+		}{Command: "/bin/sh", Args: []string{"-l"}}
+	}
 	return m
 }
 
@@ -149,9 +158,14 @@ func (s *Server) runFleetConsole(w http.ResponseWriter, r *http.Request, name, t
 	if id == nil {
 		id = auth.Anonymous()
 	}
+	meta := consoleMetadata(r)
+	tty := meta.TTY
 	entry := auth.AuditEntry{
 		User: id.Username, Role: id.Role, Method: r.Method, Route: r.URL.Path, Target: target,
-		Remote: r.RemoteAddr, Auth: id.Method, Session: newSessionID(), Reason: reason,
+		Remote: r.RemoteAddr, Auth: id.Method, Session: newSessionID(), Reason: reason, TTY: &tty,
+	}
+	if meta.Command != nil {
+		entry.Command = strings.Join(append([]string{meta.Command.Command}, meta.Command.Args...), " ")
 	}
 	record := func(e auth.AuditEntry) {
 		e.Time = s.now().UTC()
@@ -163,7 +177,7 @@ func (s *Server) runFleetConsole(w http.ResponseWriter, r *http.Request, name, t
 	// Dial flightctl first so failures are plain HTTP errors. flightctl
 	// waits up to a minute for the agent to pick a protocol.
 	dctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
-	up, err := c.DialConsole(dctx, name, consoleMetadata(r))
+	up, err := c.DialConsole(dctx, name, meta)
 	cancel()
 	if err != nil {
 		e := entry

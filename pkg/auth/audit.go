@@ -28,9 +28,13 @@ type AuditEntry struct {
 	// Session fields (remote console): Event is console.start or
 	// console.stop; Reason is the user's stated reason; Bytes are stdin
 	// (in) and stdout/stderr (out) payload bytes; End says why it stopped.
+	// TTY says whether the session has a terminal; Command is what a
+	// session without one runs (a terminal session gets a login shell).
 	Event           string  `json:"event,omitempty"`
 	Session         string  `json:"session,omitempty"`
 	Reason          string  `json:"reason,omitempty"`
+	TTY             *bool   `json:"tty,omitempty"`
+	Command         string  `json:"command,omitempty"`
 	BytesIn         int64   `json:"bytesIn,omitempty"`
 	BytesOut        int64   `json:"bytesOut,omitempty"`
 	DurationSeconds float64 `json:"durationSeconds,omitempty"`
@@ -88,7 +92,11 @@ func (l *AuditLog) push(e AuditEntry) {
 func (l *AuditLog) Record(e AuditEntry) {
 	attrs := []any{"user", e.User, "role", e.Role.String(), "method", e.Method, "route", e.Route, "target", e.Target, "status", e.Status, "result", e.Result, "remote", e.Remote, "auth", e.Auth}
 	if e.Event != "" {
-		attrs = append(attrs, "event", e.Event, "session", e.Session, "reason", e.Reason, "bytesIn", e.BytesIn, "bytesOut", e.BytesOut, "end", e.End)
+		attrs = append(attrs, "event", e.Event, "session", e.Session, "reason", e.Reason)
+		if e.TTY != nil {
+			attrs = append(attrs, "tty", *e.TTY)
+		}
+		attrs = append(attrs, "command", e.Command, "bytesIn", e.BytesIn, "bytesOut", e.BytesOut, "end", e.End)
 	}
 	slog.Info("Audit", attrs...)
 	l.mu.Lock()

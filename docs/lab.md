@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase6/console` | F17 | With `--notty` Booty gives the console session no command, so the agent's `sudo` prints its usage and exits 1. |
 | `phase7/enable-telemetry` | F18 | The collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. The item records F18 and commits the gate's opt-out. |
 | `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item also records F20 and applies the lab's own telemetry provider, which sends to port 443. |
 | `phase7/otel-cert` | F19 | Booty's certificate request is not in the agent's certs.d schema either, and the agent reads certs.d only at start, on SIGHUP and hourly. The item reloads the agent. |
@@ -265,7 +264,6 @@ The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
-  - F17: a `--notty` console session gets no command. `phase6/console`.
   - F18: the collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. `phase7/enable-telemetry`, which commits the gate's opt-out.
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
   - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443. No entry of its own: `phase7/fleet-telemetry` records it, and the lab's provider sends to port 443.
@@ -343,7 +341,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 91 | `bootyctl fleet fleets apply -f bluefin.yaml` with 2+ devices. `rollout bluefin` shows per-batch progress. | `phase6/fleet-apply-first`<br>`phase6/rollout-v2`<br>`phase6/v3-bad-suspends`<br>`phase6/resume` | F1: the fleet is applied before any device enrolls. The bad image is v3. |
 | 93 | `bootyctl fleet fleets rollback bluefin --to <v> --confirm bluefin`. Expected: devices return to the old image. *Risk: a bricked fleet.* | `phase6/rollback-v1` |  |
 | 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` |  |
-| 95 | `bootyctl fleet console <device> --reason test`. Expected: an interactive shell, an audit entry with user and reason, and a cross-Origin WebSocket is rejected. | `phase6/console`<br>`phase6/console-cross-origin` | F17: a `--notty` console gets no shell. |
+| 95 | `bootyctl fleet console <device> --reason test`. Expected: an interactive shell, an audit entry with user and reason, and a cross-Origin WebSocket is rejected. | `phase6/console`<br>`phase6/console-cross-origin` | The lab's session is `--notty`: it pipes its commands to the login shell. |
 | 96 | **DESTRUCTIVE (ws1 only)**: `bootyctl fleet devices decommission <name> --confirm <name>`. | `phase6/decommission-ws2` | The lab decommissions ws2, not ws1: phases 7 and 8 need ws1. |
 | 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | The lab works around F18, F19, F20 and F21 and notes each (see [Defects](#defects)). |
 | 102 | `bootyctl fleet health <device>` and the web device panel show live data. | `phase7/fleet-health`<br>`phase7/web-device-panel` | Playwright. |

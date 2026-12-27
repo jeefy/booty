@@ -54,10 +54,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase6/console
-  defect: F17
-  issue: https://github.com/jeefy/booty/issues/132
-  reason: with --notty, `bootyctl fleet console` asks for tty=false, and Booty gives the console session no command (pkg/server/fleet_console.go consoleMetadata never sets Command), so the flightctl agent (1.4.1 and 1.4.2, internal/agent/device/console/session.go buildBashCommand) runs `sudo -u <user> --non-interactive` with nothing to run, which prints sudo's usage and exits 1; a scripted, non-TTY console never gets a shell, and the item's console.start audit check is not reached
 - id: phase7/enable-telemetry
   defect: F18
   issue: https://github.com/jeefy/booty/issues/148

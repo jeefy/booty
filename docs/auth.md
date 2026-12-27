@@ -72,7 +72,8 @@ method, path, target, status. Admins read it at `GET /auth/audit`.
 WebSocket upgrades get the CSRF (`booty.csrf.<token>` subprotocol for
 cookie sessions) and same-origin checks of a mutation. Remote console
 sessions add `console.start`/`console.stop` entries with `event`,
-`session`, `reason`, `bytesIn`, `bytesOut`, `durationSeconds` and `end`.
+`session`, `reason`, `tty`, `command` (only without a terminal),
+`bytesIn`, `bytesOut`, `durationSeconds` and `end`.
 ZFS requests record the user as `storage.bluefin.io/requested-by`.
 
 ## Machine endpoints

@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +135,33 @@ func TestFleetConsoleRoundTripAndAudit(t *testing.T) {
 		if en.Event == "" {
 			t.Fatalf("unexpected entry %+v", en)
 		}
+	}
+}
+
+func TestConsoleMetadataNoTTYRunsShell(t *testing.T) {
+	m := consoleMetadata(httptest.NewRequest(http.MethodGet, "/api/fleet/devices/ws1/console?tty=false", nil))
+	if m.TTY || m.Command == nil || m.Command.Command != "/bin/sh" || !slices.Equal(m.Command.Args, []string{"-l"}) {
+		t.Errorf("tty=false metadata %+v (command %+v), want no TTY and the command /bin/sh -l: with no command the agent runs a bare sudo, which prints its usage", m, m.Command)
+	}
+	if m := consoleMetadata(httptest.NewRequest(http.MethodGet, "/api/fleet/devices/ws1/console?tty=true", nil)); !m.TTY || m.Command != nil {
+		t.Errorf("tty=true metadata %+v, want a TTY and no command (the agent runs sudo --login)", m)
+	}
+
+	// Through the relay: Flight Control gets the command, and the
+	// console.start entry an admin reads (JSON) records tty and the
+	// command.
+	e := newConsoleEnv(t, time.Minute, time.Hour)
+	conn, st := e.dial(t, "/api/fleet/devices/ws1/console?reason=script&tty=false", bearerHdr(e.tokens[auth.RoleOperator]))
+	if conn == nil {
+		t.Fatalf("dial = %d", st)
+	}
+	start := waitAudit(t, e, "console.start")
+	if sess := e.fk.ConsoleSessions(); len(sess) != 1 || sess[0].Metadata.Command == nil || sess[0].Metadata.Command.Command != "/bin/sh" {
+		t.Errorf("upstream sessions %+v, want one with the command /bin/sh", sess)
+	}
+	b, err := json.Marshal(start)
+	if err != nil || !strings.Contains(string(b), `"tty":false,"command":"/bin/sh -l"`) {
+		t.Errorf("console.start %s (%v), want \"tty\":false,\"command\":\"/bin/sh -l\"", b, err)
 	}
 }
 

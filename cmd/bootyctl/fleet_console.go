@@ -36,7 +36,10 @@ func newFleetConsoleCmd(opts *cliOptions) *cobra.Command {
 The session is recorded in Booty's audit log with your user, the reason,
 its duration and the bytes sent and received. Booty closes it after
 --fleetConsoleIdleTimeout without traffic or --fleetConsoleMaxDuration.
-Type ~. at the start of a line to disconnect.`,
+Type ~. at the start of a line to disconnect.
+
+With --notty, or when stdin is not a terminal, the session has no remote
+terminal: the device runs /bin/sh -l, which reads commands from stdin.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(reason) == "" {
