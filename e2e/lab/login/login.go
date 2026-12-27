@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -48,11 +49,30 @@ const (
 
 	// ClientSecretFile holds the secret of Dex's booty client on node1.
 	ClientSecretFile = "/etc/booty/oidc-client-secret"
-	// AuthEnvFile and DropInFile carry the auth settings past bootyctl
-	// up, which rewrites booty.env (B10).
+	// AuthEnvFile and DropInFile carry the lab's auth settings, so phase 2
+	// switches them without touching booty.env, which bootyctl up manages.
+	// The drop-in also makes LabRootsFile Booty's only trust store: Booty
+	// then trusts Dex only through --oidcCAFile (B10).
 	AuthEnvFile = "/etc/booty/lab-auth.env"
 	DropInFile  = "/etc/systemd/system/booty.service.d/10-lab-auth.conf"
-	DropIn      = "[Service]\nEnvironmentFile=" + AuthEnvFile + "\n"
+	DropIn      = "[Service]\nEnvironmentFile=" + AuthEnvFile + "\n" +
+		"Environment=SSL_CERT_FILE=" + LabRootsFile + "\n" +
+		"Environment=SSL_CERT_DIR=" + NoCertDir + "\n"
+	// TrustBundle is node1's system trust bundle. Phase 1 adds the platform
+	// CA, OIDCCAFile, to it.
+	TrustBundle = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+	// LabRootsFile is TrustBundle without the platform CA (RootsWithout).
+	LabRootsFile = "/etc/booty/lab-roots.pem"
+	// NoCertDir does not exist. With SSL_CERT_DIR naming it Go reads no
+	// certificate directory, and Fedora's /etc/pki/tls/certs holds
+	// TrustBundle again.
+	NoCertDir = "/etc/booty/lab-no-cert-dir"
+	// OIDCCAFile is the platform CA that signs Dex's certificate, where
+	// phase 1 installs it on node1 (bootstrap.PlatformCAPath).
+	OIDCCAFile = "/etc/pki/ca-trust/source/anchors/booty-platform-ca.crt"
+	// DiscoveryFailed starts the warning Booty logs when it cannot reach
+	// the issuer (pkg/auth ClientConfig).
+	DiscoveryFailed = "OIDC discovery failed"
 
 	authEnvHeader = "# Booty auth settings of the lab suite, loaded by " + DropInFile + ".\n"
 	// NoAuthEnv turns authentication off explicitly.
@@ -113,9 +133,64 @@ func AuthEnv(admins, viewers []string) (string, error) {
 		"BOOTY_OIDCCLIENTID=" + WebClientID + "\n" +
 		"BOOTY_OIDCCLIENTSECRETFILE=" + ClientSecretFile + "\n" +
 		"BOOTY_OIDCCLICLIENTID=" + CLIClientID + "\n" +
+		"BOOTY_OIDCCAFILE=" + OIDCCAFile + "\n" +
 		"BOOTY_AUTHPUBLICURL=" + labenv.Node1Booty + "\n" +
 		"BOOTY_AUTHADMINS=" + a + "\n" +
 		"BOOTY_AUTHVIEWERS=" + v + "\n", nil
+}
+
+// RootsWithout returns the certificates of the PEM bundle except those in
+// ca, re-encoded as PEM without the bundle's comments. It fails when ca
+// holds no certificate, when none of them is in the bundle, or when no
+// certificate is left.
+func RootsWithout(bundle, ca string) (string, error) {
+	drop := map[string]bool{}
+	for rest := []byte(ca); ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			break
+		}
+		if b.Type == "CERTIFICATE" {
+			drop[string(b.Bytes)] = true
+		}
+	}
+	if len(drop) == 0 {
+		return "", errors.New("the CA PEM holds no certificate")
+	}
+	var out strings.Builder
+	dropped := 0
+	for rest := []byte(bundle); ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		if drop[string(b.Bytes)] {
+			dropped++
+			continue
+		}
+		out.Write(pem.EncodeToMemory(&pem.Block{Type: b.Type, Bytes: b.Bytes}))
+	}
+	switch {
+	case dropped == 0:
+		return "", errors.New("the bundle does not hold the CA")
+	case out.Len() == 0:
+		return "", errors.New("the bundle holds nothing but the CA")
+	}
+	return out.String(), nil
+}
+
+// HasDiscoveryFailure reports whether journal holds Booty's warning that
+// OIDC discovery failed on the issuer's certificate.
+func HasDiscoveryFailure(journal string) bool {
+	for _, line := range strings.Split(journal, "\n") {
+		if strings.Contains(line, DiscoveryFailed) && strings.Contains(line, "x509:") {
+			return true
+		}
+	}
+	return false
 }
 
 // HasNoAuthWarning reports whether journal holds the --auth=none warning

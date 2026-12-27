@@ -29,7 +29,7 @@ var Keys = []string{
 	SecureBootIPXEShim, SecureBootIPXE, FedoraShimVersion, FedoraGrubVersion,
 	SecureBootTrusted, Platform,
 	Auth, OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCClientSecretFile,
-	OIDCCLIClientID, OIDCScopes, OIDCGroupsClaim, OIDCUsernameClaim,
+	OIDCCAFile, OIDCCLIClientID, OIDCScopes, OIDCGroupsClaim, OIDCUsernameClaim,
 	AuthPublicURL, AuthSessionTTL, AuthAdmins, AuthOperators, AuthViewers,
 	AuthDefaultRole, FleetConsoleIdleTimeout, FleetConsoleMaxDuration,
 }

@@ -72,6 +72,8 @@ type Authenticator struct {
 	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
 	device   string
+	// discoveryErr is the discovery failure ClientConfig logged last.
+	discoveryErr string
 }
 
 // New validates cfg. The issuer is discovered on first use, so Booty
@@ -474,10 +476,19 @@ func (a *Authenticator) ClientConfig(ctx context.Context) ClientConfig {
 	}
 	cc.Issuer, cc.ClientID = a.cfg.Issuer, a.cfg.CLIClientID
 	cc.Scopes = append(slices.Clone(a.cfg.Scopes), oidc.ScopeOfflineAccess)
-	if _, _, err := a.discover(ctx); err == nil {
-		a.mu.Lock()
+	_, _, err := a.discover(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil {
 		cc.DeviceAuthorizationEndpoint = a.device
-		a.mu.Unlock()
+		return cc
+	}
+	// Without this line a wrong CA (see --oidcCAFile) only shows as a
+	// missing device endpoint. The route is public and clients poll it,
+	// so each distinct failure is logged once.
+	if msg := err.Error(); msg != a.discoveryErr {
+		a.discoveryErr = msg
+		slog.Warn("OIDC discovery failed; /auth/config has no device endpoint", "error", err)
 	}
 	return cc
 }

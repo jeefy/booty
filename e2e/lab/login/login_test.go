@@ -2,9 +2,16 @@ package login
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"log/slog"
+	"math/big"
 	"os"
 	"os/exec"
 	"path"
@@ -20,6 +27,7 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jeefy/booty/e2e/lab/bootstrap"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/config"
@@ -43,6 +51,7 @@ func TestConstantsMatchBooty(t *testing.T) {
 		{"DexClientSecret", DexClientSecret, platform.DexClientSecretName},
 		{"NotifyNamespace", NotifyNamespace, server.NotifyTokenNamespace},
 		{"NotifySecret", NotifySecret, server.NotifyTokenSecret},
+		{"OIDCCAFile", OIDCCAFile, bootstrap.PlatformCAPath},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
@@ -91,6 +100,7 @@ func TestAuthEnvReachesBootyConfig(t *testing.T) {
 		{config.OIDCClientSecretFile, ClientSecretFile},
 		{config.OIDCCLIClientID, CLIClientID},
 		{config.AuthPublicURL, labenv.Node1Booty},
+		{config.OIDCCAFile, OIDCCAFile},
 	} {
 		if got := viper.GetString(c.key); got != c.want {
 			t.Errorf("viper %s = %q, want %q", c.key, got, c.want)
@@ -139,11 +149,67 @@ func TestNoAuthEnvAndDropIn(t *testing.T) {
 	if !strings.HasSuffix(NoAuthEnv, "\nBOOTY_AUTH=none\n") {
 		t.Errorf("NoAuthEnv = %q", NoAuthEnv)
 	}
-	if DropIn != "[Service]\nEnvironmentFile="+AuthEnvFile+"\n" {
-		t.Errorf("DropIn = %q", DropIn)
+	want := "[Service]\nEnvironmentFile=" + AuthEnvFile + "\n" +
+		"Environment=SSL_CERT_FILE=" + LabRootsFile + "\n" +
+		"Environment=SSL_CERT_DIR=" + NoCertDir + "\n"
+	if DropIn != want {
+		t.Errorf("DropIn = %q, want %q", DropIn, want)
 	}
 	if path.Dir(DropInFile) != "/etc/systemd/system/"+BootyUnit+".d" {
 		t.Errorf("DropInFile %s is not a drop-in of %s", DropInFile, BootyUnit)
+	}
+}
+
+// selfSigned returns a new self-signed CA certificate as PEM.
+func selfSigned(t *testing.T, cn string) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func TestRootsWithout(t *testing.T) {
+	public, platform := selfSigned(t, "public root"), selfSigned(t, "platform CA")
+	bundle := "# public root\n" + public + "# platform CA\n" + platform
+	got, err := RootsWithout(bundle, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != public {
+		t.Errorf("RootsWithout = %q, want only the public root %q", got, public)
+	}
+	for name, c := range map[string]struct{ bundle, ca string }{
+		"CA not in the bundle": {public, platform},
+		"no CA certificate":    {bundle, "not a certificate"},
+		"nothing left":         {platform, platform},
+	} {
+		if _, err := RootsWithout(c.bundle, c.ca); err == nil {
+			t.Errorf("%s: RootsWithout returned no error", name)
+		}
+	}
+}
+
+func TestHasDiscoveryFailure(t *testing.T) {
+	journal := "time=2026-12-25T10:00:00Z level=INFO msg=\"API authentication enabled\"\n" +
+		"time=2026-12-25T10:00:05Z level=WARN msg=\"OIDC discovery failed; /auth/config has no device endpoint\" " +
+		"error=\"OIDC discovery of https://dex.lab.booty.test: Get \\\"https://dex.lab.booty.test/.well-known/openid-configuration\\\": " +
+		"tls: failed to verify certificate: x509: certificate signed by unknown authority\"\n"
+	if !HasDiscoveryFailure(journal) {
+		t.Errorf("HasDiscoveryFailure missed the x509 failure in:\n%s", journal)
+	}
+	if HasDiscoveryFailure("level=WARN msg=\"OIDC discovery failed; /auth/config has no device endpoint\" error=\"context deadline exceeded\"\n") {
+		t.Error("HasDiscoveryFailure took a timeout for a certificate failure")
 	}
 }
 

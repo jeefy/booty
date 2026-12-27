@@ -3,14 +3,17 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/config"
+	"github.com/jeefy/booty/pkg/tlsutil"
 )
 
 // authMode resolves --auth: empty means oidc when an issuer is set.
@@ -56,6 +59,11 @@ func newAuthenticator() (*auth.Authenticator, error) {
 	if len(scopes) == 0 {
 		scopes = auth.DefaultScopes
 	}
+	caFile := viper.GetString(config.OIDCCAFile)
+	idpClient, err := oidcHTTPClient(caFile)
+	if err != nil {
+		return nil, err
+	}
 	a, err := auth.New(auth.Config{
 		Mode:         mode,
 		Issuer:       viper.GetString(config.OIDCIssuer),
@@ -66,6 +74,7 @@ func newAuthenticator() (*auth.Authenticator, error) {
 		PublicURL:    viper.GetString(config.AuthPublicURL),
 		SessionTTL:   viper.GetDuration(config.AuthSessionTTL),
 		SessionKey:   key,
+		HTTPClient:   idpClient,
 		Mapping: auth.Mapping{
 			Admin:         config.StringList(config.AuthAdmins),
 			Operator:      config.StringList(config.AuthOperators),
@@ -83,6 +92,30 @@ func newAuthenticator() (*auth.Authenticator, error) {
 		slog.Warn("--auth=oidc with no --authAdmins: nobody can read the audit log or download the kubeconfig")
 	}
 	slog.Info("API authentication enabled", "issuer", viper.GetString(config.OIDCIssuer), "clientID", viper.GetString(config.OIDCClientID),
-		"admins", m.Admin, "operators", m.Operator, "viewers", m.Viewer, "defaultRole", m.Default, "scopes", scopes)
+		"caFile", caFile, "admins", m.Admin, "operators", m.Operator, "viewers", m.Viewer, "defaultRole", m.Default, "scopes", scopes)
 	return a, nil
+}
+
+// oidcHTTPClient is the client Booty talks to the issuer with: nil (the
+// system roots) without --oidcCAFile, else one that also trusts the file's
+// certificates, for an issuer behind a private CA such as the bundled
+// Dex's.
+func oidcHTTPClient(caFile string) (*http.Client, error) {
+	if caFile == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("--oidcCAFile: %w", err)
+	}
+	// tlsutil reads an empty PEM as "the system roots only"; a flag that
+	// names a file asks for a CA, so an empty one is an error.
+	if len(pem) == 0 {
+		return nil, fmt.Errorf("--oidcCAFile %s: the file is empty", caFile)
+	}
+	c, err := tlsutil.HTTPClient(pem, 30*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("--oidcCAFile %s: %w", caFile, err)
+	}
+	return c, nil
 }

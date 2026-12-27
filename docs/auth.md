@@ -27,6 +27,11 @@ booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
   and refreshes them before they expire. `bootyctl whoami` and `bootyctl logout`.
   For CI, `BOOTY_TOKEN=<id token>` sends a bearer token directly.
 * Bearer ID tokens are accepted when issued to either client ID.
+* Booty checks the issuer's certificate against the system roots plus
+  `--oidcCAFile` (`BOOTY_OIDCCAFILE`), a PEM file of extra CA certificates,
+  for an issuer behind a private CA. When discovery fails Booty logs
+  `OIDC discovery failed` with the reason, once per reason, and `/auth/config`
+  offers no device endpoint. `bootyctl` uses the workstation's own trust store.
 
 ## Roles
 
@@ -51,7 +56,7 @@ BOOTY_AUTHVIEWERS='*'
 ```
 
 Booty logs the parsed lists at startup:
-`API authentication enabled issuer=... clientID=booty admins="[user:me@home.lan homelab-admins]" operators=[] viewers=[*] defaultRole=none scopes="[openid profile email groups]"`.
+`API authentication enabled issuer=... clientID=booty caFile="" admins="[user:me@home.lan homelab-admins]" operators=[] viewers=[*] defaultRole=none scopes="[openid profile email groups]"`.
 
 Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
 
@@ -105,6 +110,13 @@ bootyctl platform dex --enable --booty-url https://booty.home.lan \
 ```
 
 Then start Booty with `--oidcIssuer=https://dex.<domain> --authAdmins=user:me@home.lan`.
+Dex's certificate comes from the platform's local CA. Unless the host
+already trusts it, save it and add `--oidcCAFile`:
+
+```sh
+kubectl -n cert-manager get secret booty-local-ca-secret -o jsonpath='{.data.ca\.crt}' | base64 -d > /etc/booty/platform-ca.pem
+```
+
 Static Dex users have no groups. An upstream connector (GitHub, Google, LDAP,
 ...) is set with `POST /platform/config` `addons.dex.connector`; its client
 secret comes from `BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret

@@ -142,6 +142,7 @@ func init() {
 	flags.String(config.OIDCClientID, "", "OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)")
 	flags.String(config.OIDCClientSecret, "", "OIDC client secret of the web UI client (prefer --oidcClientSecretFile)")
 	flags.String(config.OIDCClientSecretFile, "", "File holding the OIDC client secret")
+	flags.String(config.OIDCCAFile, "", "PEM file of CA certificates Booty trusts for --oidcIssuer on top of the system roots (an issuer behind a private CA, such as the bundled Dex)")
 	flags.String(config.OIDCCLIClientID, "", "OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two")
 	flags.StringSlice(config.OIDCScopes, nil, "Scopes requested at login (default openid,profile,email,groups)")
 	flags.String(config.OIDCGroupsClaim, "groups", "ID token claim holding the user's groups")

@@ -87,6 +87,7 @@ Flags:
       --kubeletUnitsURL string             Base URL the kubeadm-worker profile fetches kubelet/kubelet.service and kubeadm/10-kubeadm.conf from (pin or mirror it) (default "https://raw.githubusercontent.com/kubernetes/release/master/cmd/krel/templates/latest")
       --ociGC                              No-op kept so an old command line still starts (default true) (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
       --ociGCEmpty                         No-op kept so an old command line still starts (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
+      --oidcCAFile string                  PEM file of CA certificates Booty trusts for --oidcIssuer on top of the system roots (an issuer behind a private CA, such as the bundled Dex)
       --oidcCLIClientID string             OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two
       --oidcClientID string                OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)
       --oidcClientSecret string            OIDC client secret of the web UI client (prefer --oidcClientSecretFile)

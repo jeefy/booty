@@ -107,6 +107,7 @@ const (
 	OIDCClientID         = "oidcClientID"
 	OIDCClientSecret     = "oidcClientSecret"
 	OIDCClientSecretFile = "oidcClientSecretFile"
+	OIDCCAFile           = "oidcCAFile"
 	OIDCCLIClientID      = "oidcCLIClientID"
 	OIDCScopes           = "oidcScopes"
 	OIDCGroupsClaim      = "oidcGroupsClaim"

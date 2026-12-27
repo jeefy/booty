@@ -58,7 +58,7 @@ func phase2Login(t *testing.T, l *labtest.Lab) {
 		{"dex-enable", 25 * time.Minute, p.dexEnable},
 		{"notify-token", 10 * time.Minute, p.notifyToken},
 		{"oidc-drop-in", 10 * time.Minute, p.oidcDropIn},
-		{"oidc-ca-file", 2 * time.Minute, p.oidcCAFile},
+		{"oidc-ca-file", 10 * time.Minute, p.oidcCAFile},
 		{"device-login", 15 * time.Minute, p.deviceLogin},
 		{"token-cache", 2 * time.Minute, p.tokenCache},
 		{"browser-login", 10 * time.Minute, p.browserLogin},
@@ -114,6 +114,22 @@ func p2Read(c *labtest.C, file string) string {
 // answers in mode, under OIDC pointing at the lab's Dex. It returns the
 // restart time as Unix seconds of node1's clock, for journalctl --since.
 func p2RestartBooty(ctx context.Context, l *labtest.Lab, mode string) (string, error) {
+	return p2RestartBootyUntil(ctx, l, func(cfg auth.ClientConfig) error {
+		if cfg.Mode != mode {
+			return fmt.Errorf("booty runs with auth mode %q, want %q", cfg.Mode, mode)
+		}
+		if mode == auth.ModeOIDC && (cfg.Issuer != login.Issuer || cfg.ClientID != login.CLIClientID ||
+			!strings.HasPrefix(cfg.DeviceAuthorizationEndpoint, login.Issuer+"/")) {
+			return fmt.Errorf("booty's /auth/config %+v does not point at %s", cfg, login.Issuer)
+		}
+		return nil
+	})
+}
+
+// p2RestartBootyUntil restarts node1's Booty and waits until check
+// accepts its /auth/config. It returns the restart time as Unix seconds
+// of node1's clock, for journalctl --since.
+func p2RestartBootyUntil(ctx context.Context, l *labtest.Lab, check func(auth.ClientConfig) error) (string, error) {
 	out, err := l.Node1.Run(ctx, "set -euo pipefail\ndate +%s\nsystemctl daemon-reload\nsystemctl restart "+login.BootyUnit)
 	if err != nil {
 		return "", fmt.Errorf("restart %s: %w", login.BootyUnit, err)
@@ -135,16 +151,30 @@ func p2RestartBooty(ctx context.Context, l *labtest.Lab, mode string) (string, e
 		if err := res.Decode(&cfg); err != nil {
 			return err
 		}
-		if cfg.Mode != mode {
-			return fmt.Errorf("booty runs with auth mode %q, want %q", cfg.Mode, mode)
-		}
-		if mode == auth.ModeOIDC && (cfg.Issuer != login.Issuer || cfg.ClientID != login.CLIClientID ||
-			!strings.HasPrefix(cfg.DeviceAuthorizationEndpoint, login.Issuer+"/")) {
-			return fmt.Errorf("booty's /auth/config %+v does not point at %s", cfg, login.Issuer)
-		}
-		return nil
+		return check(cfg)
 	})
 	return since, err
+}
+
+// p2WriteDropIn writes login.LabRootsFile, node1's trust bundle without
+// the platform CA, then the drop-in that makes it Booty's only trust
+// store and loads login.AuthEnvFile. Booty then trusts Dex only through
+// BOOTY_OIDCCAFILE (B10).
+func p2WriteDropIn(c *labtest.C) {
+	l := c.Lab()
+	roots, err := login.RootsWithout(p2Read(c, login.TrustBundle), p2Read(c, login.OIDCCAFile))
+	if err != nil {
+		c.Fatalf("%s without %s: %v", login.TrustBundle, login.OIDCCAFile, err)
+	}
+	// The bundle is too big for one command line, so it goes in on stdin.
+	cmd := l.Node1.Command(c.Ctx(), labenv.WriteStdinScript(login.LabRootsFile, 0o644))
+	cmd.Stdin = strings.NewReader(roots)
+	if _, err := labenv.Output(cmd); err != nil {
+		c.Fatalf("write %s: %v", login.LabRootsFile, err)
+	}
+	if err := p2WriteFile(c.Ctx(), l, login.DropInFile, login.DropIn, 0o644); err != nil {
+		c.Fatalf("%v", err)
+	}
 }
 
 // p2SetAuth writes the auth env file and the drop-in, then restarts Booty
@@ -154,9 +184,7 @@ func p2SetAuth(c *labtest.C, env, mode string) {
 	if err := p2WriteFile(c.Ctx(), l, login.AuthEnvFile, env, 0o600); err != nil {
 		c.Fatalf("%v", err)
 	}
-	if err := p2WriteFile(c.Ctx(), l, login.DropInFile, login.DropIn, 0o644); err != nil {
-		c.Fatalf("%v", err)
-	}
+	p2WriteDropIn(c)
 	if _, err := p2RestartBooty(c.Ctx(), l, mode); err != nil {
 		c.Fatalf("%v", err)
 	}
@@ -365,9 +393,7 @@ func (p *phase2) authNoneWarning(c *labtest.C) {
 	if err := p2WriteFile(c.Ctx(), l, login.AuthEnvFile, login.NoAuthEnv, 0o600); err != nil {
 		c.Fatalf("%v", err)
 	}
-	if err := p2WriteFile(c.Ctx(), l, login.DropInFile, login.DropIn, 0o644); err != nil {
-		c.Fatalf("%v", err)
-	}
+	p2WriteDropIn(c)
 	since, err := p2RestartBooty(c.Ctx(), l, auth.ModeNone)
 	if err != nil {
 		c.Fatalf("%v", err)
@@ -506,14 +532,75 @@ func (p *phase2) oidcDropIn(c *labtest.C) {
 	}
 }
 
-// oidcCAFile probes for the flag B10 asks for (xfail B10).
+// oidcCAFile: Booty trusts Dex through --oidcCAFile alone (B10). The
+// drop-in gives Booty a trust store without the platform CA, so item
+// oidc-drop-in reached Dex through BOOTY_OIDCCAFILE. Without it discovery
+// must fail on Dex's certificate.
 func (p *phase2) oidcCAFile(c *labtest.C) {
-	out, err := c.Lab().Node1.Run(c.Ctx(), labenv.ShellQuote(login.BootyBin, "--help")+" 2>&1")
+	p.requireOIDC(c)
+	l := c.Lab()
+	out, err := l.Node1.Run(c.Ctx(), "systemctl show "+login.BootyUnit+" -p Environment --value")
 	if err != nil {
-		c.Fatalf("booty --help: %v", err)
+		c.Fatalf("%v", err)
 	}
-	if !strings.Contains(out, "--oidcCAFile") {
-		c.Fatalf("booty has no --oidcCAFile flag; node1 trusts Dex through its OS trust store")
+	for _, kv := range []string{"SSL_CERT_FILE=" + login.LabRootsFile, "SSL_CERT_DIR=" + login.NoCertDir} {
+		if !slices.Contains(strings.Fields(out), kv) {
+			c.Fatalf("%s runs without %s; Environment=%s", login.BootyUnit, kv, strings.TrimSpace(out))
+		}
+	}
+	env, err := login.AuthEnv([]string{login.AdminEmail}, []string{login.ViewerEmail})
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	without := strings.Replace(env, "BOOTY_OIDCCAFILE="+login.OIDCCAFile+"\n", "", 1)
+	if without == env {
+		c.Fatalf("login.AuthEnv sets no BOOTY_OIDCCAFILE")
+	}
+	defer func() {
+		// Back to the flag; p2RestartBooty sees Dex's device endpoint again.
+		ctx, cancel := p2Cleanup(c)
+		defer cancel()
+		if err := p2WriteFile(ctx, l, login.AuthEnvFile, env, 0o600); err != nil {
+			c.Errorf("%v", err)
+			return
+		}
+		if _, err := p2RestartBooty(ctx, l, auth.ModeOIDC); err != nil {
+			c.Errorf("with BOOTY_OIDCCAFILE back: %v", err)
+		}
+	}()
+	if err := p2WriteFile(c.Ctx(), l, login.AuthEnvFile, without, 0o600); err != nil {
+		c.Fatalf("%v", err)
+	}
+	var cfg auth.ClientConfig
+	since, err := p2RestartBootyUntil(c.Ctx(), l, func(got auth.ClientConfig) error {
+		if got.Mode != auth.ModeOIDC || got.Issuer != login.Issuer {
+			return fmt.Errorf("booty's /auth/config %+v is not OIDC through %s", got, login.Issuer)
+		}
+		cfg = got
+		return nil
+	})
+	if err != nil {
+		c.Fatalf("without BOOTY_OIDCCAFILE: %v", err)
+	}
+	if cfg.DeviceAuthorizationEndpoint != "" {
+		c.Fatalf("without BOOTY_OIDCCAFILE Booty still reaches Dex (device endpoint %s): %s still trusts the platform CA",
+			cfg.DeviceAuthorizationEndpoint, login.LabRootsFile)
+	}
+	var journal string
+	err = labenv.Eventually(c.Ctx(), time.Minute, 5*time.Second, func(ctx context.Context) error {
+		out, err := l.Node1.Run(ctx, "journalctl -u "+login.BootyUnit+" --since @"+since+" --no-pager -o cat")
+		if err != nil {
+			return err
+		}
+		journal = out
+		if !login.HasDiscoveryFailure(out) {
+			return errors.New("booty's journal has no x509 discovery failure")
+		}
+		return nil
+	})
+	if err != nil {
+		c.Artifact("booty-journal.txt", []byte(journal))
+		c.Fatalf("%v", err)
 	}
 }
 

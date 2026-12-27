@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase2/oidc-ca-file
-  defect: B10
-  issue: https://github.com/jeefy/booty/issues/116
-  reason: booty has no --oidcCAFile flag; the lab trusts Dex through node1's OS trust store instead
 - id: phase2/up-preserves-booty-env
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116
