@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,7 +59,11 @@ func upgradeScript(path, staged string) string {
 // bootstrap only commits to the GitOps repo, which Argo CD applies on its
 // own poll, so it then waits until every in-cluster workload on b.Image's
 // repository runs b.Image and has rolled out (inClusterRollout), and fails
-// otherwise: the phases must test the build the report names. A node1
+// otherwise: the phases must test the build the report names. A DaemonSet
+// that targets a node the checkpoint left shut off never replaces its
+// pods on the other nodes, so the wait deletes those that are stale with
+// `kubectl delete pod --wait=false` for its controller to recreate them
+// from the new template, and checks the new pods there. A node1
 // without booty.service (the phase 0 checkpoint, before `bootyctl up`) has
 // no platform to re-sync, and phase 1's own bootstrap passes the new
 // image. The lab Booty needs no step here: `lab up` already restarted it
@@ -109,26 +114,87 @@ func UpgradeInPlace(ctx context.Context, env labenv.Env, b Build, running []stri
 	}
 	notes = append(notes, "upgrade-in-place: platform bootstrap re-synced --booty-image "+b.Image)
 	gone := goneNodes(running)
-	var workloads []string
+	var (
+		done    rollout             // the look that found nothing lagging
+		lagging rollout             // the last look that found workloads lagging
+		deleted []string            // the stale pods the lab deleted
+		rolled  map[string][]string // workload id -> nodes where the lab deleted its pods
+	)
 	err = labenv.Eventually(ctx, inClusterImageTimeout, inClusterImagePoll, func(ctx context.Context) error {
 		out, err := node1.Kubectl(ctx, "get", inClusterKinds, "-A", "-o", "json")
 		if err != nil {
 			return err
 		}
-		ws, lagging, err := inClusterRollout([]byte(out), b.Image, gone)
+		r, err := inClusterRollout([]byte(out), b.Image, gone)
 		if err != nil {
 			return err
 		}
-		if len(lagging) > 0 {
-			return errors.New(strings.Join(lagging, "; "))
+		lags := r.lagging()
+		if len(lags) > 0 {
+			lagging = r
 		}
-		workloads = ws
+		for _, p := range r.deletes {
+			if _, err := node1.Kubectl(ctx, "-n", p.namespace, "delete", "pod", p.name, "--wait=false"); err != nil {
+				return fmt.Errorf("delete stale pod %s: %w", p, err)
+			}
+			deleted = append(deleted, p.String())
+			if rolled == nil {
+				rolled = map[string][]string{}
+			}
+			if !slices.Contains(rolled[p.workload], p.node) {
+				rolled[p.workload] = append(rolled[p.workload], p.node)
+				sort.Strings(rolled[p.workload])
+			}
+		}
+		if len(lags) > 0 {
+			return lagError(lags)
+		}
+		done = r
 		return nil
 	})
 	if err != nil {
-		return notes, fmt.Errorf("in-cluster workloads on %s do not all run %s: Argo CD applies the bootstrap's commit on its own poll, so see `k0s kubectl -n argocd get applications` on node1, or start over with `lab run --fresh`: %w", imageRepository(b.Image), b.Image, err)
+		return notes, inClusterError(b.Image, err, lagging, deleted)
 	}
-	return append(notes, inClusterNote(b.Image, workloads)), nil
+	return append(notes, inClusterNote(b.Image, done.workloads, rolled)), nil
+}
+
+// lagError is what lagged at a look at the cluster.
+type lagError []string
+
+func (e lagError) Error() string { return strings.Join(e, "; ") }
+
+// inClusterError is the error of a wait for the in-cluster image that
+// failed with err. lagging is the last look that found workloads lagging,
+// which err does not name when the looks after it failed on ssh, kubectl
+// or the JSON; deleted are the stale pods the lab deleted. It ends with
+// where to look.
+func inClusterError(image string, err error, lagging rollout, deleted []string) error {
+	var lag lagError
+	if lags := lagging.lagging(); len(lags) > 0 && !errors.As(err, &lag) {
+		err = fmt.Errorf("%w (last seen lagging: %s)", err, strings.Join(lags, "; "))
+	}
+	if len(deleted) > 0 {
+		noun := "pod"
+		if len(deleted) > 1 {
+			noun = "pods"
+		}
+		err = fmt.Errorf("%w; the lab deleted stale %s %s", err, noun, strings.Join(deleted, ", "))
+	}
+	k0s := platform.VarLib.K0sBin()
+	namespaces := lagging.podNamespaces()
+	if len(namespaces) == 0 {
+		namespaces = []string{"<namespace>"}
+	}
+	pods := make([]string, len(namespaces))
+	for i, ns := range namespaces {
+		pods[i] = fmt.Sprintf("`%s kubectl -n %s get pods -o wide`", k0s, ns)
+	}
+	// bootyctl is not on node1's PATH and needs the server and the token
+	// cache: name it the way labenv.Remote.Bootyctl runs it.
+	status := fmt.Sprintf("BOOTY_TOKEN_CACHE=%s %s --server %s platform status", labenv.RemoteTokenCache, platform.VarLib.BootyctlBin(), labenv.Node1Booty)
+	return fmt.Errorf("in-cluster workloads on %s do not all run %s: %w; Argo CD applies the bootstrap's commit on its own poll, so see `%s kubectl -n argocd get applications` on node1, "+
+		"%s on node1 for pods that do not become ready, and `%s` on node1 for a bootstrap run that failed before it committed, or start over with `lab run --fresh`",
+		imageRepository(image), image, err, k0s, strings.Join(pods, " and "), status)
 }
 
 // goneNodes returns the names of the lab nodes whose domains are not among
@@ -144,8 +210,10 @@ func goneNodes(running []string) []string {
 }
 
 // inClusterNote is the report note of a finished wait: workloads are the
-// in-cluster workloads on image's repository, which all run image.
-func inClusterNote(image string, workloads []string) string {
+// in-cluster workloads on image's repository, which all run image, and
+// rolled maps a workload's id to the nodes where the lab deleted its stale
+// pods.
+func inClusterNote(image string, workloads []rolloutWorkload, rolled map[string][]string) string {
 	if len(workloads) == 0 {
 		return "upgrade-in-place: no in-cluster workload uses " + imageRepository(image)
 	}
@@ -153,5 +221,9 @@ func inClusterNote(image string, workloads []string) string {
 	if len(workloads) == 1 {
 		noun = "workload"
 	}
-	return fmt.Sprintf("upgrade-in-place: in-cluster workloads run %s (%d %s: %s)", image, len(workloads), noun, strings.Join(workloads, ", "))
+	labels := make([]string, len(workloads))
+	for i, w := range workloads {
+		labels[i] = w.label(rolled[w.id])
+	}
+	return fmt.Sprintf("upgrade-in-place: in-cluster workloads run %s (%d %s: %s)", image, len(workloads), noun, strings.Join(labels, ", "))
 }

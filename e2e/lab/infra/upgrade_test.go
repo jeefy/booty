@@ -80,7 +80,8 @@ func TestUpgradeInPlaceSkipsNonNodes(t *testing.T) {
 // as "ssh <target> <script>" to $FAKE/log and prints "restarted" for the
 // booty.service restart script on a target with a $FAKE/unit-<target>
 // file. Its n-th `kubectl get` prints $FAKE/workloads-<n>.json, or
-// $FAKE/workloads.json when that does not exist. fakeNodeSCP logs "scp
+// $FAKE/workloads.json when that does not exist; any other kubectl, such
+// as `kubectl delete pod`, prints nothing. fakeNodeSCP logs "scp
 // <destination>".
 const (
 	fakeNodeSSH = `#!/bin/sh
@@ -113,7 +114,10 @@ echo "scp $last" >> "$FAKE/log"
 // on :8080, so there is nothing to re-sync and phase 1's own bootstrap
 // passes the new image. The bootstrap only commits to the GitOps repo,
 // which Argo CD applies on its own poll, so UpgradeInPlace then waits until
-// the in-cluster workloads on Booty's repository run the new image.
+// the in-cluster workloads on Booty's repository run the new image. A
+// DaemonSet that targets a shut-off node never replaces its old pod on
+// node1, so the wait deletes it, once, after the DaemonSet controller has
+// observed the new template.
 func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 	defer func(url string, timeout, poll, imageTimeout, imagePoll time.Duration) {
 		node1BootyURL, node1BootyTimeout, node1BootyPoll = url, timeout, poll
@@ -127,11 +131,41 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 	// The cluster as the checkpoint left it; once Argo CD has applied the
 	// bootstrap's commit, with the agent mid-rollout; and rolled out.
 	zfs := map[string]string{zfsSelector: "true"}
+	clusterAt := func(generation int, image string, agent map[string]any, pods ...testWorkload) []byte {
+		return testList(t, append([]testWorkload{labNode("node1", zfs), labNode("node2", zfs), zfsAgentAt(generation, image, agent), renovate(image), prGate(image)}, pods...)...)
+	}
+	cluster := func(image string, agent map[string]any, pods ...testWorkload) []byte {
+		return clusterAt(1, image, agent, pods...)
+	}
 	midRollout := map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}
-	before := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutOld, nil), renovate(rolloutOld), prGate(rolloutOld))
-	synced := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutNew, midRollout), renovate(rolloutNew), prGate(rolloutNew))
-	after := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutNew, nil), renovate(rolloutNew), prGate(rolloutNew))
+	n1old, n2old := agentPod("n1old", "node1", rolloutOld, true, false), agentPod("n2old", "node2", rolloutOld, true, false)
+	before := cluster(rolloutOld, nil, n1old, n2old)
+	synced := cluster(rolloutNew, midRollout, agentPod("n1new", "node1", rolloutNew, true, false), n2old)
+	after := cluster(rolloutNew, nil, agentPod("n1new", "node1", rolloutNew, true, false), agentPod("n2new", "node2", rolloutNew, true, false))
 	const rolledOut = "upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent)"
+
+	// Phase 6's wave B shut node2 off for good, and its Node stays until
+	// phase 7, so its old pod is not ready. Argo CD's apply of the
+	// bootstrap's commit raises the agent's generation to 2, and the lab
+	// deletes nothing until the controller has observed it. The controller
+	// then deletes node2's unavailable old pod, which stays terminating
+	// with node2's kubelet gone and uses up the default maxUnavailable of
+	// 1, so the controller never replaces node1's available old pod: the
+	// lab deletes it, the controller recreates it from the new template,
+	// and the new pod becomes ready.
+	n2dead := agentPod("n2old", "node2", rolloutOld, false, false)
+	n2terminating := agentPod("n2old", "node2", rolloutOld, false, true)
+	goneBefore := cluster(rolloutOld, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 2, "numberAvailable": 1}, n1old, n2dead)
+	goneApplied := clusterAt(2, rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 2, "numberAvailable": 1}, n1old, n2dead)
+	stuck := map[string]any{"observedGeneration": 2, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}
+	goneStuck := clusterAt(2, rolloutNew, stuck, n1old, n2terminating)
+	goneTerminating := clusterAt(2, rolloutNew, stuck, agentPod("n1old", "node1", rolloutOld, true, true), n2terminating)
+	goneStarting := clusterAt(2, rolloutNew, map[string]any{"observedGeneration": 2, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 0},
+		agentPod("n1new", "node1", rolloutNew, false, false), n2terminating)
+	goneRolled := clusterAt(2, rolloutNew, map[string]any{"observedGeneration": 2, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1},
+		agentPod("n1new", "node1", rolloutNew, true, false), n2terminating)
+	// What the fake logs: ssh quotes the script once more.
+	deleteN1Old := labenv.ShellQuote("/var/lib/booty/bin/k0s kubectl -n booty-zfs delete pod booty-zfs-agent-n1old '--wait=false'")
 
 	for name, tc := range map[string]struct {
 		running      []string
@@ -141,6 +175,8 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 		workloads    [][]byte      // what each `kubectl get` prints; the last one repeats
 		imageTimeout time.Duration // inClusterImageTimeout; default 5s
 		wantKubectl  int           // `kubectl get` calls; -1: polls until the timeout
+		wantDeletes  []string      // the `kubectl delete` scripts run on node1, in order
+		wantDeleteAt []int         // for each delete, the `kubectl get` calls before it
 		wantNotes    []string
 		wantErr      []string
 	}{
@@ -167,18 +203,59 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 				rolledOut,
 			},
 		},
-		// Phase 6's wave B shut node2 off for good, and its Node stays
-		// until phase 7: its agent pod can neither update nor run.
 		"node2 shut off since wave B": {
 			running:     []string{"booty-lab-node1", "booty-lab-ws1", "booty-lab-ws2"},
 			units:       []string{node1},
 			timeout:     5 * time.Second,
-			workloads:   [][]byte{before, synced},
-			wantKubectl: 2,
+			workloads:   [][]byte{goneBefore, goneApplied, goneStuck, goneTerminating, goneStarting, goneRolled},
+			wantKubectl: 6,
+			// On goneStuck's poll, the third: on goneApplied's the
+			// controller has not observed generation 2 yet.
+			wantDeletes:  []string{deleteN1Old},
+			wantDeleteAt: []int{3},
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
-				"upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent (not on shut-off node2))",
+				"upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent (rolled by the lab on node1; node2 is shut off))",
+			},
+		},
+		"node2 shut off, node1's new agent never becomes ready": {
+			running:      []string{"booty-lab-node1", "booty-lab-ws1", "booty-lab-ws2"},
+			units:        []string{node1},
+			timeout:      5 * time.Second,
+			workloads:    [][]byte{goneStuck, goneStarting},
+			imageTimeout: 200 * time.Millisecond,
+			wantKubectl:  -1,
+			wantDeletes:  []string{deleteN1Old},
+			wantDeleteAt: []int{1},
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+			},
+			wantErr: []string{
+				"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1new on node1 not ready (node2 is shut off)",
+				"the lab deleted stale pod booty-zfs/booty-zfs-agent-n1old on node1",
+				"`/var/lib/booty/bin/k0s kubectl -n booty-zfs get pods -o wide` on node1",
+			},
+		},
+		// The last poll fails on ssh, kubectl or JSON: the error still
+		// names what lagged last, and the last poll's error.
+		"the cluster stops answering": {
+			running:      []string{"booty-lab-node1", "booty-lab-node2"},
+			units:        []string{node1},
+			timeout:      5 * time.Second,
+			workloads:    [][]byte{before, synced, []byte("Unable to connect to the server")},
+			imageTimeout: 300 * time.Millisecond,
+			wantKubectl:  -1,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+			},
+			wantErr: []string{
+				"decode the workload list",
+				"Unable to connect to the server",
+				"last seen lagging: daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2",
 			},
 		},
 		"no in-cluster workload on Booty's repository": {
@@ -209,8 +286,10 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 				"timed out after 200ms",
 				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
 				"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old",
-				"`k0s kubectl -n argocd get applications` on node1",
-				"run --fresh",
+				"`/var/lib/booty/bin/k0s kubectl -n argocd get applications` on node1",
+				"`/var/lib/booty/bin/k0s kubectl -n booty-zfs get pods -o wide` on node1",
+				"`BOOTY_TOKEN_CACHE=/root/.config/booty-lab/tokens.json /var/lib/booty/bin/bootyctl --server http://10.77.0.11:8080 platform status` on node1",
+				"`lab run --fresh`",
 			},
 		},
 		"the agent never finishes rolling out": {
@@ -226,6 +305,20 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{"daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2", "argocd", "run --fresh"},
+		},
+		"only a CronJob lags": {
+			running:      []string{"booty-lab-node1", "booty-lab-node2"},
+			units:        []string{node1},
+			timeout:      5 * time.Second,
+			workloads:    [][]byte{testList(t, labNode("node1", zfs), prGate(rolloutOld))},
+			imageTimeout: 200 * time.Millisecond,
+			wantKubectl:  -1,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+			},
+			wantErr: []string{"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old", "`/var/lib/booty/bin/k0s kubectl -n <namespace> get pods -o wide` on node1"},
 		},
 		"booty on node1 never answers": {
 			running:   []string{"booty-lab-node1"},
@@ -300,6 +393,8 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 				lines = strings.Split(strings.TrimSpace(string(data)), "\n")
 			}
 			restart, firstHealthz, lastOK, bootstrap, firstKubectl, kubectl := -1, -1, -1, -1, -1, 0
+			var deletes []string
+			var deleteAt []int
 			for i, l := range lines {
 				switch {
 				case strings.HasPrefix(l, "ssh "+node1+" ") && strings.Contains(l, "systemctl restart"):
@@ -316,8 +411,14 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 						t.Errorf("unexpected bootstrap call: %s", l)
 					}
 					bootstrap = i
+				case strings.Contains(l, " kubectl -n ") && strings.Contains(l, " delete "):
+					if !strings.HasPrefix(l, "ssh "+node1+" ") || firstKubectl < 0 {
+						t.Errorf("unexpected delete: %s", l)
+					}
+					deletes = append(deletes, strings.TrimPrefix(l, "ssh "+node1+" "))
+					deleteAt = append(deleteAt, kubectl)
 				case strings.Contains(l, " kubectl get "):
-					if !strings.HasPrefix(l, "ssh "+node1+" ") || !strings.Contains(l, "/var/lib/booty/bin/k0s kubectl get nodes,daemonsets,deployments,statefulsets,cronjobs -A -o json") {
+					if !strings.HasPrefix(l, "ssh "+node1+" ") || !strings.Contains(l, " '/var/lib/booty/bin/k0s kubectl get nodes,daemonsets,deployments,statefulsets,cronjobs,pods -A -o json'") {
 						t.Errorf("unexpected kubectl call: %s", l)
 					}
 					if firstKubectl < 0 {
@@ -327,6 +428,12 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 				}
 			}
 			log := strings.Join(lines, "\n")
+			if !reflect.DeepEqual(deletes, tc.wantDeletes) {
+				t.Errorf("deletes = %q, want %q:\n%s", deletes, tc.wantDeletes, log)
+			}
+			if !reflect.DeepEqual(deleteAt, tc.wantDeleteAt) {
+				t.Errorf("deletes ran after %v `kubectl get` calls, want %v:\n%s", deleteAt, tc.wantDeleteAt, log)
+			}
 			switch {
 			case len(tc.units) == 0:
 				if firstHealthz >= 0 || bootstrap >= 0 || kubectl > 0 {

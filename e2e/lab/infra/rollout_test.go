@@ -20,6 +20,7 @@ const (
 // testWorkload is one item of a `kubectl get … -o json` List.
 type testWorkload struct {
 	kind, ns, name string
+	uid            string
 	generation     int
 	replicas       *int // spec.replicas; nil leaves it out
 	initImages     []string
@@ -27,6 +28,11 @@ type testWorkload struct {
 	nodeSelector   map[string]string
 	labels         map[string]string // a Node's
 	status         map[string]any
+	// A Pod's: the DaemonSet that owns it, its node, whether it is
+	// terminating; status above holds its conditions.
+	ownerUID string
+	nodeName string
+	deleting bool
 }
 
 func (w testWorkload) item() map[string]any {
@@ -41,11 +47,31 @@ func (w testWorkload) item() map[string]any {
 	if w.ns != "" {
 		md["namespace"] = w.ns
 	}
+	if w.uid != "" {
+		md["uid"] = w.uid
+	}
 	if w.labels != nil {
 		md["labels"] = w.labels
 	}
 	it := map[string]any{"apiVersion": "v1", "kind": w.kind, "metadata": md, "status": w.status}
-	if w.kind == "Node" {
+	switch w.kind {
+	case "Node":
+		return it
+	case "Pod":
+		if w.ownerUID != "" {
+			md["ownerReferences"] = []any{map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "name": "owner", "uid": w.ownerUID, "controller": true}}
+		}
+		if w.deleting {
+			md["deletionTimestamp"] = "2026-12-27T09:00:00Z"
+		}
+		spec := map[string]any{"containers": containers(w.images)}
+		if len(w.initImages) > 0 {
+			spec["initContainers"] = containers(w.initImages)
+		}
+		if w.nodeName != "" {
+			spec["nodeName"] = w.nodeName
+		}
+		it["spec"] = spec
 		return it
 	}
 	pod := map[string]any{"containers": containers(w.images)}
@@ -84,14 +110,43 @@ func testList(t *testing.T, ws ...testWorkload) []byte {
 
 func intp(n int) *int { return &n }
 
+// agentUID is the agent DaemonSet's metadata.uid, which its pods' owner
+// references name.
+const agentUID = "6f1c1a52-agent"
+
 // zfsAgent is the agent DaemonSet on node1 and node2, rolled out on image
 // unless status says otherwise.
 func zfsAgent(image string, status map[string]any) testWorkload {
 	if status == nil {
 		status = map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 2, "numberAvailable": 2}
 	}
-	return testWorkload{kind: "DaemonSet", ns: "booty-zfs", name: "booty-zfs-agent", generation: 1,
+	return testWorkload{kind: "DaemonSet", ns: "booty-zfs", name: "booty-zfs-agent", uid: agentUID, generation: 1,
 		images: []string{image}, nodeSelector: map[string]string{zfsSelector: "true"}, status: status}
+}
+
+// zfsAgentAt is zfsAgent at metadata.generation generation, which Argo
+// CD's apply of a new template raises; status says which generation the
+// controller has observed.
+func zfsAgentAt(generation int, image string, status map[string]any) testWorkload {
+	w := zfsAgent(image, status)
+	w.generation = generation
+	return w
+}
+
+// agentPod is a pod of the agent DaemonSet on node, named
+// booty-zfs-agent-<suffix>. A pod on a shut-off node is never ready: the
+// node controller marks it so once the node stops reporting.
+func agentPod(suffix, node, image string, ready, deleting bool) testWorkload {
+	cond := "False"
+	if ready {
+		cond = "True"
+	}
+	return testWorkload{kind: "Pod", ns: "booty-zfs", name: "booty-zfs-agent-" + suffix, ownerUID: agentUID,
+		nodeName: node, deleting: deleting, images: []string{image},
+		status: map[string]any{"phase": "Running", "conditions": []any{
+			map[string]any{"type": "PodScheduled", "status": "True"},
+			map[string]any{"type": "Ready", "status": cond},
+		}}}
 }
 
 // renovate is the renovate CronJob: Renovate itself, with the soak gate
@@ -135,6 +190,7 @@ func TestImageRepository(t *testing.T) {
 }
 
 func TestInClusterRollout(t *testing.T) {
+	zfs := map[string]string{zfsSelector: "true"}
 	rolledOutDeploy := map[string]any{"observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
 	rolledOutSTS := map[string]any{"observedGeneration": 4, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2, "currentRevision": "booty-db-2", "updateRevision": "booty-db-2"}
 	allNew := []string{
@@ -149,8 +205,9 @@ func TestInClusterRollout(t *testing.T) {
 		items         []testWorkload
 		image         string // default rolloutNew
 		gone          []string
-		wantWorkloads []string
+		wantWorkloads []string // labels, as the success note names them
 		wantLagging   []string
+		wantDeletes   []string // "<namespace>/<name> on <node>"
 		wantErr       string
 	}{
 		"empty list": {
@@ -298,24 +355,174 @@ func TestInClusterRollout(t *testing.T) {
 			wantLagging:   []string{"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:new, want " + rolloutDigest},
 		},
 		// Phase 6's wave B shuts node2 off for good but leaves its Node
-		// behind until phase 7: its agent pod can never be updated or
-		// available.
-		"daemonset on a shut-off node": {
+		// behind until phase 7. With RollingUpdate's default
+		// maxUnavailable of 1, node2's pod, which can never become
+		// available again, uses up the budget, so the controller never
+		// replaces node1's available old pod: the lab deletes it and checks
+		// the pods on node1 instead of the DaemonSet's counts.
+		"shut-off node2, Argo CD has not applied the commit": {
 			items: []testWorkload{
-				labNode("node1", map[string]string{zfsSelector: "true"}), labNode("node2", map[string]string{zfsSelector: "true"}),
-				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutOld, nil),
+				agentPod("n1old", "node1", rolloutOld, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, false),
 			},
 			gone:          []string{"node2"},
-			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (not on shut-off node2)"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new (node2 is shut off)"},
 		},
-		"daemonset on a shut-off node, running node not updated": {
+		"shut-off node2, controller has not seen the new template": {
 			items: []testWorkload{
-				labNode("node2", map[string]string{zfsSelector: "true"}),
-				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}),
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 0, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, false),
 			},
 			gone:          []string{"node2"},
-			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (not on shut-off node2)"},
-			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent updated 0 of 2 (node2 is shut off)"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has generation 1 not yet observed (observed 0) (node2 is shut off)"},
+		},
+		"shut-off node2, controller stuck at maxUnavailable": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1old on node1 running 10.77.0.1:5000/booty:old (node2 is shut off)"},
+			wantDeletes:   []string{"booty-zfs/booty-zfs-agent-n1old on node1"},
+		},
+		// Defensive cases, which the lab does not run into: the controller
+		// only creates a replacement on node2, which stays pending, once
+		// node2's old pod has reached a terminal phase, as kubelet's
+		// graceful node shutdown (which k0s does not enable by default)
+		// would leave it. With node2's kubelet just gone, the deleted old
+		// pod keeps a non-terminal phase and the controller creates none.
+		// The second case is more defensive still: without surge, the
+		// controller does not create n1new while n1old is terminating.
+		"defensive: shut-off node2 with a pending replacement, node1 still old": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, true),
+				agentPod("n2new", "node2", rolloutNew, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1old on node1 running 10.77.0.1:5000/booty:old (node2 is shut off)"},
+			wantDeletes:   []string{"booty-zfs/booty-zfs-agent-n1old on node1"},
+		},
+		"defensive: shut-off node2 with a pending replacement, node1's new pod ready next to its terminating old one": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 2, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, false, true),
+				agentPod("n1new", "node1", rolloutNew, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, true),
+				agentPod("n2new", "node2", rolloutNew, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+		},
+		"shut-off node2, node1's old pod terminating": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, true, true),
+				agentPod("n2old", "node2", rolloutOld, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has no pod on node1 running 10.77.0.1:5000/booty:new (node2 is shut off)"},
+		},
+		"shut-off node2, node1's new pod not ready": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 0}),
+				agentPod("n1new", "node1", rolloutNew, false, false),
+				agentPod("n2old", "node2", rolloutOld, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1new on node1 not ready (node2 is shut off)"},
+		},
+		"shut-off node2, node1's new pod ready, node2's pod stale": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				agentPod("n1new", "node1", rolloutNew, true, false),
+				agentPod("n2old", "node2", rolloutOld, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+		},
+		"shut-off node2, a stale pod next to node1's ready new one": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				agentPod("n1new", "node1", rolloutNew, true, false),
+				agentPod("n1old", "node1", rolloutOld, true, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1old on node1 running 10.77.0.1:5000/booty:old (node2 is shut off)"},
+			wantDeletes:   []string{"booty-zfs/booty-zfs-agent-n1old on node1"},
+		},
+		"shut-off node2, two new pods on node1": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, nil),
+				agentPod("n1a", "node1", rolloutNew, true, false),
+				agentPod("n1b", "node1", rolloutNew, true, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has 2 pods on node1 running 10.77.0.1:5000/booty:new (node2 is shut off)"},
+		},
+		// Only the DaemonSet's own pods count: owner references name its
+		// uid.
+		"shut-off node2, other pods on node1": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, nil),
+				{kind: "Pod", ns: "booty-zfs", name: "debug", nodeName: "node1", images: []string{rolloutOld}, status: map[string]any{}},
+				{kind: "Pod", ns: "booty-zfs", name: "other-ds-x", ownerUID: "other", nodeName: "node1", images: []string{rolloutOld}, status: map[string]any{}},
+				agentPod("n1new", "node1", rolloutNew, true, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+		},
+		"shut-off node2, a node1 pod without the Booty image": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, nil),
+				{kind: "Pod", ns: "booty-zfs", name: "booty-zfs-agent-n1other", ownerUID: agentUID, nodeName: "node1", images: []string{"busybox:1"}, status: map[string]any{}},
+				agentPod("n1new", "node1", rolloutNew, true, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1other on node1 not on 10.77.0.1:5000/booty (node2 is shut off)"},
+			wantDeletes:   []string{"booty-zfs/booty-zfs-agent-n1other on node1"},
+		},
+		"shut-off node2, node1 not labelled for the agent": {
+			items: []testWorkload{
+				labNode("node1", nil), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 1, "updatedNumberScheduled": 0, "numberAvailable": 0}),
+				agentPod("n2old", "node2", rolloutOld, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (node2 is shut off)"},
+		},
+		"both nodes shut off": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 0}),
+			},
+			gone:          []string{"node1", "node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (node1, node2 are shut off)"},
 		},
 		"shut-off node the daemonset does not select": {
 			items: []testWorkload{
@@ -335,8 +542,9 @@ func TestInClusterRollout(t *testing.T) {
 		},
 		"running node is never excused": {
 			items: []testWorkload{
-				labNode("node2", map[string]string{zfsSelector: "true"}),
+				labNode("node2", zfs),
 				zfsAgent(rolloutNew, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOld, true, false),
 			},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent"},
 			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2"},
@@ -351,7 +559,7 @@ func TestInClusterRollout(t *testing.T) {
 			if image == "" {
 				image = rolloutNew
 			}
-			workloads, lagging, err := inClusterRollout(list, image, tc.gone)
+			r, err := inClusterRollout(list, image, tc.gone)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want one naming %q", err, tc.wantErr)
@@ -361,11 +569,21 @@ func TestInClusterRollout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var workloads, deletes []string
+			for _, w := range r.workloads {
+				workloads = append(workloads, w.label(nil))
+			}
+			for _, p := range r.deletes {
+				deletes = append(deletes, p.String())
+			}
 			if !reflect.DeepEqual(workloads, tc.wantWorkloads) {
 				t.Errorf("workloads = %q, want %q", workloads, tc.wantWorkloads)
 			}
-			if !reflect.DeepEqual(lagging, tc.wantLagging) {
+			if lagging := r.lagging(); !reflect.DeepEqual(lagging, tc.wantLagging) {
 				t.Errorf("lagging = %q, want %q", lagging, tc.wantLagging)
+			}
+			if !reflect.DeepEqual(deletes, tc.wantDeletes) {
+				t.Errorf("deletes = %q, want %q", deletes, tc.wantDeletes)
 			}
 		})
 	}
