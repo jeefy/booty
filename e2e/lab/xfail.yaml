@@ -19,10 +19,6 @@
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116
   reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
-- id: phase2/roles-comma-separated
-  defect: A3
-  issue: https://github.com/jeefy/booty/issues/118
-  reason: BOOTY_AUTHADMINS is split on whitespace only, so a comma-separated list is one entry that matches nobody
 - id: phase2/role-none-hides-actions
   defect: A5
   issue: https://github.com/jeefy/booty/issues/119

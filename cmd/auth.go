@@ -52,20 +52,24 @@ func newAuthenticator() (*auth.Authenticator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth session key: %w", err)
 	}
+	scopes := config.StringList(config.OIDCScopes)
+	if len(scopes) == 0 {
+		scopes = auth.DefaultScopes
+	}
 	a, err := auth.New(auth.Config{
 		Mode:         mode,
 		Issuer:       viper.GetString(config.OIDCIssuer),
 		ClientID:     viper.GetString(config.OIDCClientID),
 		ClientSecret: secret,
 		CLIClientID:  viper.GetString(config.OIDCCLIClientID),
-		Scopes:       viper.GetStringSlice(config.OIDCScopes),
+		Scopes:       scopes,
 		PublicURL:    viper.GetString(config.AuthPublicURL),
 		SessionTTL:   viper.GetDuration(config.AuthSessionTTL),
 		SessionKey:   key,
 		Mapping: auth.Mapping{
-			Admin:         viper.GetStringSlice(config.AuthAdmins),
-			Operator:      viper.GetStringSlice(config.AuthOperators),
-			Viewer:        viper.GetStringSlice(config.AuthViewers),
+			Admin:         config.StringList(config.AuthAdmins),
+			Operator:      config.StringList(config.AuthOperators),
+			Viewer:        config.StringList(config.AuthViewers),
 			Default:       def,
 			GroupsClaim:   viper.GetString(config.OIDCGroupsClaim),
 			UsernameClaim: viper.GetString(config.OIDCUsernameClaim),
@@ -74,9 +78,11 @@ func newAuthenticator() (*auth.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(viper.GetStringSlice(config.AuthAdmins)) == 0 {
+	m := a.Mapping()
+	if len(m.Admin) == 0 {
 		slog.Warn("--auth=oidc with no --authAdmins: nobody can read the audit log or download the kubeconfig")
 	}
-	slog.Info("API authentication enabled", "issuer", viper.GetString(config.OIDCIssuer), "clientID", viper.GetString(config.OIDCClientID))
+	slog.Info("API authentication enabled", "issuer", viper.GetString(config.OIDCIssuer), "clientID", viper.GetString(config.OIDCClientID),
+		"admins", m.Admin, "operators", m.Operator, "viewers", m.Viewer, "defaultRole", m.Default, "scopes", scopes)
 	return a, nil
 }

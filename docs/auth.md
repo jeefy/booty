@@ -37,6 +37,17 @@ highest match wins. Users matching nothing get `--authDefaultRole` (default
 `none`: rejected with 403). The web UI hides actions the role cannot perform;
 the server enforces it regardless.
 
+Through the environment (for example `/etc/booty/booty.env`) the lists are
+split on commas and spaces:
+
+```sh
+BOOTY_AUTHADMINS=user:me@home.lan,homelab-admins
+BOOTY_AUTHVIEWERS='*'
+```
+
+Booty logs the parsed lists at startup:
+`API authentication enabled issuer=... clientID=booty admins="[user:me@home.lan homelab-admins]" operators=[] viewers=[*] defaultRole=none scopes="[openid profile email groups]"`.
+
 Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
 
 ## Audit log

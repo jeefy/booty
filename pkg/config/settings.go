@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/viper"
 )
@@ -99,4 +100,28 @@ func SettingValue(key string) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// StringList reads a list setting such as --authAdmins. A string (a
+// BOOTY_* environment variable) is split on commas and whitespace; a list
+// (a flag, which pflag splits on commas, or a default) keeps its elements.
+// Entries are trimmed and empty ones dropped. Not for values that contain
+// spaces, such as SSH keys.
+func StringList(key string) []string {
+	var parts []string
+	switch v := viper.Get(key).(type) {
+	case nil:
+		return nil
+	case string:
+		parts = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	default:
+		parts = viper.GetStringSlice(key)
+	}
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -718,7 +718,7 @@ func (p *phase2) watchdogHistoryNotifyToken(c *labtest.C) {
 	}
 }
 
-// rolesCommaSeparated lists two admins in BOOTY_AUTHADMINS (xfail A3).
+// rolesCommaSeparated lists two admins in BOOTY_AUTHADMINS (A3).
 func (p *phase2) rolesCommaSeparated(c *labtest.C) {
 	p.requireOIDC(c)
 	token := p2AdminToken(c)
