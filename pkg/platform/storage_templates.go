@@ -69,6 +69,12 @@ installCRDs: true
 keepCRDs: true
 controller:
   replicaCount: 1
+  # democratic-csi runs csi-snapshotter per node (--node-deployment=true),
+  # and that sidecar acts only on VolumeSnapshotContents labelled with its
+  # node, which the controller sets only with this flag. Merged with the
+  # chart's default args.
+  args:
+    enableDistributedSnapshotting: true
 webhook:
   enabled: false
 `

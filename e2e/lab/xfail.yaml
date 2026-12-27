@@ -74,26 +74,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase4/snapshot-restore
-  defect: Z16
-  issue: https://github.com/jeefy/booty/issues/125
-  reason: Booty runs democratic-csi's csi-snapshotter with --node-deployment=true (pkg/platform/storage_templates.go:157-161), which then watches only the VolumeSnapshotContents labelled snapshot.storage.kubernetes.io/managed-by=<its node>, but the snapshot-controller values (pkg/platform/storage_templates.go:65-75) leave out --enable-distributed-snapshotting, so the controller never sets that label, no sidecar calls CreateSnapshot, and the zfs-dataset VolumeSnapshot stays readyToUse=false with no error
-- id: phase4/zvol-snapshot-restore
-  defect: Z16
-  issue: https://github.com/jeefy/booty/issues/125
-  reason: as in snapshot-restore, the zfs-zvol VolumeSnapshot stays readyToUse=false with no error; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so it never labels the VolumeSnapshotContent snapshot.storage.kubernetes.io/managed-by=<node>, and the node-deployed csi-snapshotter watches only labelled contents (pkg/platform/storage_templates.go:157-161)
-- id: phase4/reclaim-delete
-  defect: Z16
-  issue: https://github.com/jeefy/booty/issues/125
-  reason: the item deletes p4-restore, the claim snapshot-restore restores from VolumeSnapshot p4-snap; that snapshot never becomes ready (the snapshot-controller runs without --enable-distributed-snapshotting, pkg/platform/storage_templates.go:65-75), so snapshot-restore never creates p4-restore and the item finds no claim
-- id: phase4/reclaim-retain
-  defect: Z16
-  issue: https://github.com/jeefy/booty/issues/125
-  reason: the item first deletes VolumeSnapshot p4-snap, and that delete never finishes; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent, nothing deletes it, p4-snap keeps its volumesnapshot-bound-protection finalizer, and the Retain check is not reached
-- id: phase4/cleanup
-  defect: Z16
-  issue: https://github.com/jeefy/booty/issues/125
-  reason: namespace lab-csi stays Terminating, because its VolumeSnapshots p4-snap and p4-zvol-snap keep their volumesnapshot-bound-protection finalizers; the snapshot-controller runs without --enable-distributed-snapshotting (pkg/platform/storage_templates.go:65-75), so the node-deployed csi-snapshotter never sees their VolumeSnapshotContents and nothing deletes them
 - id: phase6/fleet-enable
   defect: F13
   issue: https://github.com/jeefy/booty/issues/129

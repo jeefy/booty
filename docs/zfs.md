@@ -259,8 +259,14 @@ chart versions and `helm-values` tracks the driver image):
 - `argocd-apps/snapshot-controller.yaml` + `snapshot-controller/values.yaml`:
   piraeus `snapshot-controller` chart in `kube-system` with the
   VolumeSnapshot CRDs (neither k0s nor kubeadm ships them). CRDs are kept
-  on uninstall. If the cluster already runs a snapshot-controller, do not
-  enable the addon alongside it.
+  on uninstall. The controller runs with
+  `--enable-distributed-snapshotting`: both drivers run their
+  csi-snapshotter on each node, and that sidecar acts only on the
+  VolumeSnapshotContents the controller labels
+  `snapshot.storage.kubernetes.io/managed-by=<node>`. If the cluster
+  already runs a snapshot-controller, do not enable the addon alongside
+  it; a snapshot-controller that serves node-deployed csi-snapshotters
+  like these needs `--enable-distributed-snapshotting` as well.
 - `argocd-apps/democratic-csi-dataset.yaml` + `storage/values-dataset.yaml`:
   CSIDriver `org.democratic-csi.zfs-local-dataset`, StorageClass and
   VolumeSnapshotClass `zfs-dataset`.
@@ -283,6 +289,20 @@ PVs whose CSI driver is `org.democratic-csi.zfs-local-*` and whose volume
 handle equals the dataset's last path component (democratic-csi names each
 volume `<parent>/<handle>`). The CSI quiesce hooks of snapshot policies use
 the same mapping.
+
+Upgrading a cluster where an older Booty build enabled the addon:
+
+- That build's snapshot-controller ran without
+  `--enable-distributed-snapshotting`, so the VolumeSnapshotContents it
+  made lack the `managed-by` label: their VolumeSnapshots stay not ready,
+  and deleting one never finishes. Label each such content with the node
+  that holds its volume (the node in the PV's node affinity), and that
+  node's csi-snapshotter takes it over:
+
+  ```sh
+  kubectl label volumesnapshotcontent <content> \
+    snapshot.storage.kubernetes.io/managed-by=<node>
+  ```
 
 ## Z6: Booty API, UI and CLI
 

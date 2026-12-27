@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestValidateZFSDatasetName(t *testing.T) {
@@ -138,4 +140,112 @@ func TestManagerSetClusterDistribution(t *testing.T) {
 	if got := m.State().KubeletDir(); got != KubeadmKubeletDir {
 		t.Fatalf("KubeletDir = %s", got)
 	}
+}
+
+// storageTestState is a solo state with the storage addon enabled, zvols
+// included, and zfs-dataset the default class.
+func storageTestState() State {
+	st := DefaultState(ModeSolo, "10.0.0.1")
+	st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", DefaultClass: StorageDefaultDataset, Zvol: true}
+	return st
+}
+
+// TestSnapshotControllerDistributedSnapshotting checks Z16: democratic-csi
+// runs csi-snapshotter with --node-deployment=true, which acts only on the
+// VolumeSnapshotContents labelled with its own node, and only a
+// snapshot-controller with --enable-distributed-snapshotting sets that
+// label.
+func TestSnapshotControllerDistributedSnapshotting(t *testing.T) {
+	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
+	raw := files["snapshot-controller/values.yaml"]
+	var v struct {
+		Controller struct {
+			ReplicaCount int            `yaml:"replicaCount"`
+			Args         map[string]any `yaml:"args"`
+		} `yaml:"controller"`
+	}
+	if err := yaml.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("snapshot-controller/values.yaml: %v\n%s", err, raw)
+	}
+	if got := v.Controller.Args["enableDistributedSnapshotting"]; got != true {
+		t.Errorf("controller.args.enableDistributedSnapshotting = %v, want true:\n%s", got, raw)
+	}
+	if v.Controller.ReplicaCount != 1 {
+		t.Errorf("controller.replicaCount = %d, want 1:\n%s", v.Controller.ReplicaCount, raw)
+	}
+}
+
+// TestSnapshotControllerChartRendersDistributedSnapshotting renders the
+// pinned snapshot-controller chart with Booty's values (Z16): the controller
+// runs with --enable-distributed-snapshotting=true next to the chart's
+// default args, and its ClusterRole may read nodes, which the controller
+// needs to find the node of a volume.
+func TestSnapshotControllerChartRendersDistributedSnapshotting(t *testing.T) {
+	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
+	// Argo CD uses the Application name as the release name.
+	docs := helmTemplate(t, "snapshot-controller", "kube-system", "snapshot-controller", "https://piraeus.io/helm-charts",
+		SnapshotControllerChartVersion, string(files["snapshot-controller/values.yaml"]))
+	dep := findObject(docs, "Deployment", "snapshot-controller")
+	if dep == nil {
+		t.Fatal("chart renders no Deployment snapshot-controller")
+	}
+	args := containerArgs(dep, "snapshot-controller")
+	for _, want := range []string{"--enable-distributed-snapshotting=true", "--leader-election=true", "--http-endpoint=:8080"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("snapshot-controller args %q lack %s", args, want)
+		}
+	}
+	role := findObject(docs, "ClusterRole", "snapshot-controller")
+	if role == nil {
+		t.Fatal("chart renders no ClusterRole snapshot-controller")
+	}
+	if verbs := ruleVerbs(role, "", "nodes"); !slices.Contains(verbs, "get") || !slices.Contains(verbs, "list") || !slices.Contains(verbs, "watch") {
+		t.Errorf("ClusterRole snapshot-controller grants %q on nodes, want get, list and watch", verbs)
+	}
+}
+
+// containerArgs returns the args of the named container of a rendered
+// workload (Deployment, DaemonSet or StatefulSet).
+func containerArgs(obj map[string]any, container string) []string {
+	spec, _ := obj["spec"].(map[string]any)
+	tmpl, _ := spec["template"].(map[string]any)
+	podSpec, _ := tmpl["spec"].(map[string]any)
+	containers, _ := podSpec["containers"].([]any)
+	for _, c := range containers {
+		cm, _ := c.(map[string]any)
+		if cm["name"] != container {
+			continue
+		}
+		raw, _ := cm["args"].([]any)
+		out := make([]string, 0, len(raw))
+		for _, a := range raw {
+			if s, ok := a.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// ruleVerbs returns the verbs a rendered (Cluster)Role grants on resource
+// in API group.
+func ruleVerbs(role map[string]any, group, resource string) []string {
+	rules, _ := role["rules"].([]any)
+	var out []string
+	for _, r := range rules {
+		rm, _ := r.(map[string]any)
+		groups, _ := rm["apiGroups"].([]any)
+		resources, _ := rm["resources"].([]any)
+		if !slices.Contains(groups, any(group)) || !slices.Contains(resources, any(resource)) {
+			continue
+		}
+		verbs, _ := rm["verbs"].([]any)
+		for _, v := range verbs {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }

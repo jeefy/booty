@@ -244,11 +244,6 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase4/snapshot-restore` | Z16 | The snapshot-controller runs without `--enable-distributed-snapshotting`, so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent and the zfs-dataset VolumeSnapshot never becomes ready. |
-| `phase4/zvol-snapshot-restore` | Z16 | As in `phase4/snapshot-restore`, the zfs-zvol VolumeSnapshot never becomes ready. |
-| `phase4/reclaim-delete` | Z16 | `phase4/snapshot-restore` never creates the claim `p4-restore`, which this item deletes. |
-| `phase4/reclaim-retain` | Z16 | The item first deletes VolumeSnapshot `p4-snap`, and that delete never finishes, so the Retain check is not reached. |
-| `phase4/cleanup` | Z16 | Namespace `lab-csi` stays Terminating, because its VolumeSnapshots keep their finalizers. |
 | `phase5/gitops-tracked` | Z8 | Booty looks for the label `argocd.argoproj.io/instance`, which Argo CD v3.6.7 does not write (it tracks by the annotation `argocd.argoproj.io/tracking-id`). |
 | `phase5/gitops-apply-not-direct` | Z8 | Booty does not see the Argo CD owner, so `zfs apply` without `--gitops` applies the change itself. |
 | `phase5/ui-pool-vdevs` | Z9 | The pool card prints `v.type`; the CRD field is `layout`. |
@@ -279,7 +274,6 @@ The defects the lab tracks, and the items they fail:
   - Z10: the UI and `zfs list jobs` read `status.progress`, but the agent writes `progressPct`. `phase5/ui-job-progress`, `phase5/cli-job-progress`.
   - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
-  - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
@@ -354,8 +348,8 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 68 | TPM2/Tang key providers: test if the hardware exists, otherwise note them as untested. | `phase3/tpm2-tang`<br>manual: node1 has no TPM and the lab runs no Tang server, so the item always skips as untested; the tpm2 and tang-clevis providers need real hardware | Listed under manual-only in the sign-off. |
 | 72 | `bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset --snapshot-parent-dataset tank/k8s-snapshots`. | `phase4/storage-datasets`<br>`phase4/storage-enable` |  |
 | 73 | A PVC binds, and `zfs list tank/k8s` shows the volume. The `ZFSDataset.status.csiVolumeRef` field is set. | `phase4/pvc-bind` |  |
-| 74 | VolumeSnapshot create and restore works. Repeat with `--zvol`. | `phase4/snapshot-restore`<br>`phase4/zvol-enable`<br>`phase4/zvol-pvc-bind`<br>`phase4/zvol-snapshot-restore` | Z16: the VolumeSnapshots never become ready. |
-| 75 | **DESTRUCTIVE (test PVC only)**: delete the PVC. With the Delete reclaim policy the dataset goes away, and with Retain it stays. | `phase4/reclaim-delete`<br>`phase4/reclaim-retain`<br>`phase4/cleanup` | Z16: with no ready snapshot there is no restored claim to delete, the snapshot delete never finishes, and the snapshots' finalizers keep the namespace Terminating. |
+| 74 | VolumeSnapshot create and restore works. Repeat with `--zvol`. | `phase4/snapshot-restore`<br>`phase4/zvol-enable`<br>`phase4/zvol-pvc-bind`<br>`phase4/zvol-snapshot-restore` |  |
+| 75 | **DESTRUCTIVE (test PVC only)**: delete the PVC. With the Delete reclaim policy the dataset goes away, and with Retain it stays. | `phase4/reclaim-delete`<br>`phase4/reclaim-retain`<br>`phase4/cleanup` |  |
 | 79 | `bootyctl zfs snapshots list\|browse\|download\|diff tank/data <snap>` returns correct data. A download above 64 MiB returns 413. | `phase5/setup`<br>`phase5/snapshots-list`<br>`phase5/snapshots-browse`<br>`phase5/snapshots-download`<br>`phase5/snapshots-download-413`<br>`phase5/snapshots-diff` |  |
 | 80 | `bootyctl zfs job create dataset.rollback ... --dry-run` changes nothing. A typed confirmation mismatch is rejected by both the server and the agent. | `phase5/rollback-dry-run`<br>`phase5/confirm-mismatch-server`<br>`phase5/confirm-mismatch-agent` |  |
 | 81 | `bootyctl zfs apply ... --gitops` makes a commit in Gitea, and Argo applies it. | `phase5/gitops-commit`<br>`phase5/gitops-argo-applied`<br>`phase5/gitops-tracked`<br>`phase5/gitops-apply-not-direct` | Z8: Booty looks for the Argo CD label `argocd.argoproj.io/instance`, which Argo CD v3.6.7 does not write (it tracks by the annotation `argocd.argoproj.io/tracking-id`). |
