@@ -268,7 +268,6 @@ The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
-  - F14: Booty leaves the chart's `db.builtin.fsGroup` empty, so PostgreSQL cannot create its data directory on a zfs-dataset volume. No item: phase 6 puts the Flight Control database on `local-path` (`--storage-class local-path`).
   - F15: Flight Control ignores the approval `enrollments deny` sends. `phase6/deny-ws2`.
   - F16: Booty's Flight Control service identity may not resume or decommission devices. `phase6/rendered-resume`, `phase6/decommission-ws2`.
   - F17: a `--notty` console session gets no command. `phase6/console`.
@@ -288,7 +287,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F14 and F20 are open but fail no item of their own, and F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F20 is open but fails no item of its own, and F22, F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
@@ -343,7 +342,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 80 | `bootyctl zfs job create dataset.rollback ... --dry-run` changes nothing. A typed confirmation mismatch is rejected by both the server and the agent. | `phase5/rollback-dry-run`<br>`phase5/confirm-mismatch-server`<br>`phase5/confirm-mismatch-agent` |  |
 | 81 | `bootyctl zfs apply ... --gitops` makes a commit in Gitea, and Argo applies it. | `phase5/gitops-commit`<br>`phase5/gitops-argo-applied`<br>`phase5/gitops-tracked`<br>`phase5/gitops-apply-not-direct` |  |
 | 82 | Web ZFS section: pools, disks, snapshots and job progress render, and destructive actions require the typed name. | `phase5/ui-pools`<br>`phase5/ui-pool-vdevs`<br>`phase5/ui-disks`<br>`phase5/ui-snapshots`<br>`phase5/ui-snapshots-browse`<br>`phase5/job-progress-pct`<br>`phase5/ui-job-progress`<br>`phase5/job-progress-done`<br>`phase5/ui-destructive-confirm` | Playwright. |
-| 86 | `bootyctl platform fleet --enable --domain fleet.<domain>`. All flightctl pods are Ready. The home page shows Flight Control status. | `phase6/fleet-enable`<br>`phase6/fleet-home-status`<br>`phase6/fleet-status-oidc` | The lab adds `--storage-class local-path`, which puts the Flight Control database off zfs-dataset (F14). |
+| 86 | `bootyctl platform fleet --enable --domain fleet.<domain>`. All flightctl pods are Ready. The home page shows Flight Control status. | `phase6/fleet-enable`<br>`phase6/fleet-home-status`<br>`phase6/fleet-status-oidc` | The lab adds `--db-size 2Gi`: the tank cannot hold Booty's 10Gi default. The database goes on zfs-dataset, phase 4's default class, which needs F14's `fsGroup`. |
 | 88 | `bootyctl fleet bundle --ttl 7d -l site=home --format qr` (also try `ignition`). On ws1, use an image with `flightctl-agent` layered in (fleet.md). | `phase6/bundle-ignition`<br>`phase6/enroll-ws1-qr` | The workstation images layer in `flightctl-agent` (`hack/lab/ws`). |
 | 89 | `bootyctl fleet enrollments` shows ws1. Run `approve <name> --fleet bluefin --ring canary`. | `phase6/approve-ws1`<br>`phase6/deny-ws2`<br>`phase6/reenroll-ws2` | ws2 is the second VM. It is denied, then enrolls again for the rollout. F15: the deny is ignored. |
 | 91 | `bootyctl fleet fleets apply -f bluefin.yaml` with 2+ devices. `rollout bluefin` shows per-batch progress. | `phase6/fleet-apply-first`<br>`phase6/rollout-v2`<br>`phase6/v3-bad-suspends`<br>`phase6/resume` | F1: the fleet is applied before any device enrolls. The bad image is v3. |

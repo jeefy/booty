@@ -218,6 +218,11 @@ global:
 db:
   type: builtin
   builtin:
+    # F14: the chart's PostgreSQL image (quay.io/sclorg/postgresql-16-c9s)
+    # runs as UID and GID 26. With this fsGroup the kubelet makes a new
+    # volume writable for it, so PostgreSQL can create its data directory
+    # on a zfs-dataset volume. A string: the chart's schema wants one.
+    fsGroup: "26"
     masterUserSecretName: %s
     applicationUserSecretName: %s
     migrationUserSecretName: %s

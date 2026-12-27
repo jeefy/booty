@@ -25,6 +25,7 @@ import (
 	"github.com/jeefy/booty/e2e/lab/vm"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 const (
@@ -172,6 +173,11 @@ func phase6Fleet(t *testing.T, l *labtest.Lab) {
 		})
 		if err != nil {
 			c.Fatalf("Flight Control did not come up: %v", err)
+		}
+		// F14: the database is on phase 4's default class.
+		sc, err := l.Node1.Kubectl(c.Ctx(), "-n", "flightctl", "get", "pvc", "flightctl-db", "-o", "jsonpath={.spec.storageClassName}")
+		if err != nil || strings.TrimSpace(sc) != platform.StorageClassDataset {
+			c.Errorf("PVC flightctl/flightctl-db has StorageClass %q (%v), want %s", sc, err, platform.StorageClassDataset)
 		}
 	})
 
