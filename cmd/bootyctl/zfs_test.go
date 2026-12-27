@@ -65,3 +65,21 @@ func TestZFSCLI(t *testing.T) {
 		t.Fatal("bogus resource accepted")
 	}
 }
+
+func TestZFSStatusProgressPct(t *testing.T) {
+	for _, tc := range []struct {
+		st   map[string]any
+		want string
+	}{
+		{map[string]any{"phase": "Running", "progressPct": "42.50"}, "Running 42.50%"},
+		{map[string]any{"phase": "Succeeded", "progressPct": "100.00"}, "Succeeded 100.00%"},
+		{map[string]any{"phase": "Pending"}, "Pending"},
+		{map[string]any{"health": "ONLINE"}, "ONLINE"},
+		{map[string]any{"state": "Idle"}, "Idle"},
+		{nil, "-"},
+	} {
+		if got := zfsStatus(tc.st); got != tc.want {
+			t.Errorf("zfsStatus(%v) = %q, want %q", tc.st, got, tc.want)
+		}
+	}
+}

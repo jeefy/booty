@@ -483,8 +483,8 @@ sync
 			// NAMESPACE NAME NODE STATUS, where STATUS is "<phase> <progress>".
 			if f := strings.Fields(line); len(f) >= 4 && f[1] == jobName {
 				if status := strings.Join(f[3:], " "); !strings.ContainsAny(status, "0123456789") {
-					c.Errorf("bootyctl zfs list jobs shows %s/%s as %q, without its progress; zfsStatus reads status.progress "+
-						"(cmd/bootyctl/zfs.go:101), the agent writes status.progressPct", jobNS, jobName, status)
+					c.Errorf("bootyctl zfs list jobs shows %s/%s as %q, without its progress; zfsStatus "+
+						"(cmd/bootyctl/zfs.go) appends status.progressPct", jobNS, jobName, status)
 				}
 				return
 			}

@@ -135,7 +135,6 @@ test('destructive-confirm: a rollback runs only after the dataset is typed', asy
   await expect(preview).toHaveCount(0);
 });
 
-// Z10: the jobs table prints status.progress; the field is progressPct.
 test('job-progress: a running job shows its progress', async ({ page }) => {
   only('job-progress');
   const job = env('LAB_ZFS_JOB');

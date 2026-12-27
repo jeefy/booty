@@ -94,12 +94,13 @@ func dash(v any) string {
 	return "-"
 }
 
-// zfsStatus summarises status: health, phase, or the first condition.
+// zfsStatus summarises status: health, phase or state, followed by a
+// job's progress (status.progressPct, a decimal string) as a percentage.
 func zfsStatus(st map[string]any) string {
 	for _, k := range []string{"health", "phase", "state"} {
 		if s, ok := st[k].(string); ok && s != "" {
-			if p, ok := st["progress"].(string); ok && p != "" {
-				return s + " " + p
+			if p, ok := st["progressPct"].(string); ok && p != "" {
+				return s + " " + p + "%"
 			}
 			return s
 		}

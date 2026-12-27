@@ -128,6 +128,12 @@ function n(o: ZFSObject, k: string): number {
   const v = o.status?.[k]
   return typeof v === 'number' ? v : 0
 }
+// jobProgress is a job's status.progressPct as a percentage, "" until the
+// agent reports one.
+function jobProgress(j: ZFSObject): string {
+  const p = st(j, 'progressPct')
+  return p ? `${p}%` : ''
+}
 function pct(o: ZFSObject): number {
   const size = n(o, 'sizeBytes')
   return size > 0 ? Math.round((n(o, 'allocBytes') / size) * 100) : 0
@@ -780,7 +786,7 @@ const arcHitRatio = computed(() => {
                   st(j, 'phase') || 'Pending'
                 }}</span>
               </td>
-              <td>{{ st(j, 'progress') }}</td>
+              <td>{{ jobProgress(j) }}</td>
               <td>{{ j.metadata.annotations?.['storage.bluefin.io/requested-by'] ?? '' }}</td>
             </tr>
           </tbody>

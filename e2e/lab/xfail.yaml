@@ -11,14 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase5/ui-job-progress
-  defect: Z10
-  issue: https://github.com/jeefy/booty/issues/128
-  reason: the jobs table prints status.progress (web/src/views/ZFSView.vue:776), but the agent writes status.progressPct, so the progress cell stays empty
-- id: phase5/cli-job-progress
-  defect: Z10
-  issue: https://github.com/jeefy/booty/issues/128
-  reason: bootyctl zfs list jobs appends status.progress to the status (cmd/bootyctl/zfs.go:101), but the agent writes status.progressPct, so no progress shows
 - id: phase8/rollback-override
   defect: F8
   issue: https://github.com/jeefy/booty/issues/136

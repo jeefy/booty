@@ -102,6 +102,34 @@ describe('ZFSView', () => {
     ])
   })
 
+  it('shows job progress', async () => {
+    mockFetch((url) => {
+      if (url === '/api/zfs/jobs') {
+        return jsonResponse({
+          items: [
+            {
+              metadata: { name: 'pool-scrub-abc', namespace: 'booty-zfs' },
+              spec: { action: 'pool.scrub', targetRef: { kind: 'ZFSPool', name: 'tank' } },
+              status: { phase: 'Running', progressPct: '42.50' }
+            },
+            {
+              metadata: { name: 'pool-scrub-new', namespace: 'booty-zfs' },
+              spec: { action: 'pool.scrub', targetRef: { kind: 'ZFSPool', name: 'tank' } },
+              status: { phase: 'Pending' }
+            }
+          ]
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+    const w = mount(ZFSView)
+    await flushPromises()
+    await w.find('[data-test="tab-jobs"]').trigger('click')
+    // Columns: Job, Action, Target, Phase, Progress, By.
+    const progress = w.findAll('[data-test="zfs-job"]').map((r) => r.findAll('td')[4]!.text())
+    expect(progress).toEqual(['42.50%', ''])
+  })
+
   it('hides the confirm control for blocked previews', async () => {
     mockFetch((url) => {
       if (url === '/api/zfs/preview') {
