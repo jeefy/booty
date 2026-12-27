@@ -71,16 +71,30 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		if !strings.Contains(out, "Flight Control configuration updated.") {
 			c.Errorf("bootyctl platform fleet --telemetry printed %q, want \"Flight Control configuration updated.\"", out)
 		}
-		p1WaitApps(c, 20*time.Minute, "flightctl", "fleet-telemetry", "monitoring", "envoy-gateway")
-		for _, obj := range [][]string{
-			{"-n", telemetrylab.RuleNamespace, "get", "prometheusrules.monitoring.coreos.com", telemetrylab.RuleName, "-o", "name"},
-			{"-n", "flightctl", "get", "tlsroutes.gateway.networking.k8s.io", "flightctl-telemetry", "-o", "name"},
-			{"-n", "flightctl", "get", "service", "flightctl-telemetry-gateway", "-o", "name"},
-		} {
-			if _, err := l.Node1.Kubectl(c.Ctx(), obj...); err != nil {
-				c.Errorf("%v", err)
+		// Booty only commits the telemetry files to Git. Argo CD notices the
+		// commit when it next polls Git, about every 3 minutes per app, and
+		// until then the app is Synced at the previous commit, so
+		// p1WaitApps alone can pass before the objects exist. Wait for the
+		// objects first. They and the apps share the item's 20 minutes for
+		// Argo CD, and the apps get at least 5.
+		deadline := time.Now().Add(20 * time.Minute)
+		err = labenv.Eventually(c.Ctx(), 20*time.Minute, p1Poll, func(ctx context.Context) error {
+			var missing []error
+			for _, obj := range [][]string{
+				{"-n", telemetrylab.RuleNamespace, "get", "prometheusrules.monitoring.coreos.com", telemetrylab.RuleName, "-o", "name"},
+				{"-n", "flightctl", "get", "tlsroutes.gateway.networking.k8s.io", "flightctl-telemetry", "-o", "name"},
+				{"-n", "flightctl", "get", "service", "flightctl-telemetry-gateway", "-o", "name"},
+			} {
+				if _, err := l.Node1.Kubectl(ctx, obj...); err != nil {
+					missing = append(missing, err)
+				}
 			}
+			return errors.Join(missing...)
+		})
+		if err != nil {
+			c.Errorf("not every telemetry object exists: %v", err)
 		}
+		p1WaitApps(c, max(time.Until(deadline), 5*time.Minute), "flightctl", "fleet-telemetry", "monitoring", "envoy-gateway")
 	})
 
 	l.Item(t, "promtool-rules", 10*time.Minute, func(c *labtest.C) {
