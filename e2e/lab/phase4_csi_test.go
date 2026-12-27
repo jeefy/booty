@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -33,11 +34,31 @@ const (
 	p4StorageDone = "Storage (democratic-csi) configuration updated."
 	// p4SyncUser starts the Argo CD sync that p4Resync waits for.
 	p4SyncUser = "booty-lab-phase4"
+	// p4CompareOptions picks Argo CD's diff for one Application. Both
+	// democratic-csi Applications say ServerSideDiff=false (defect Z5).
+	p4CompareOptions = "argocd.argoproj.io/compare-options"
+	// p4RefreshAnnotation asks Argo CD to compare an Application with Git
+	// now. The controller removes it once it has.
+	p4RefreshAnnotation = "argocd.argoproj.io/refresh"
+	// p4ClassWait bounds the wait for a storage setting to reach both
+	// StorageClasses: the commit, Argo CD noticing it at its periodic
+	// refresh (up to about 5 minutes), and the recreate.
+	p4ClassWait = 10 * time.Minute
+	// p4AppWait bounds the wait for one democratic-csi Application to be
+	// Synced and Healthy once its class is in place.
+	p4AppWait = 3 * time.Minute
+	// p4RefreshWait bounds the wait for Argo CD to act on a refresh
+	// annotation.
+	p4RefreshWait = 3 * time.Minute
 )
+
+// p4CSIApps are the Argo CD Applications of the storage addon, one per
+// StorageClass.
+var p4CSIApps = []string{"democratic-csi-dataset", "democratic-csi-zvol"}
 
 // phase4CSI covers the democratic-csi storage addon on node1's tank, with
 // dataset and zvol volumes, VolumeSnapshots, both reclaim policies, and a
-// reclaim-policy change of the classes (defect Z5).
+// reclaim-policy and a default-class change of the classes (defect Z5).
 func phase4CSI(t *testing.T, l *labtest.Lab) {
 	l.Item(t, "storage-datasets", 10*time.Minute, func(c *labtest.C) {
 		zfsApply(c, "dataset-k8s.yaml", zfslab.StorageParent)
@@ -211,12 +232,20 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	l.Item(t, "reclaim-class-change", 30*time.Minute, func(c *labtest.C) {
+	l.Item(t, "reclaim-class-change", 65*time.Minute, func(c *labtest.C) {
 		// Defect Z5: a StorageClass's reclaimPolicy is immutable, so the
 		// change reaches the cluster only because Argo CD deletes and
-		// recreates the classes (Force=true,Replace=true). Retain first,
-		// then back to Delete, so later phases get the classes phase 4 set
-		// up.
+		// recreates the classes (Force=true,Replace=true). Argo CD must
+		// diff the democratic-csi Applications client-side
+		// (ServerSideDiff=false): its Server-Side Diff dry-runs the apply,
+		// which the API server rejects for the immutable field. Retain
+		// first, then back to Delete, so later phases get the classes
+		// phase 4 set up.
+		//
+		// Worst case: 2 x (2m CLI + 10m classes + 2 x 3m Applications) =
+		// 36m, 2 x 5m p4Resync, 2 x 3m p4Refresh, 2 x 3m Applications and
+		// 1m for the deferred restore: 59m of the 65m. The kubectl reads
+		// in between take seconds.
 		defer func() {
 			if !c.Failed() {
 				return
@@ -227,26 +256,98 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 				c.Logf("putting the reclaim policy back to Delete: %v\n%s", err, out)
 			}
 		}()
-		var sc zfslab.StorageClass
+		p4ClientSideDiff(c)
+		ds, zv := p4Class(c, platform.StorageClassDataset), p4Class(c, platform.StorageClassZvol)
 		for _, policy := range []platform.StorageReclaimPolicy{platform.StorageReclaimRetain, platform.StorageReclaimDelete} {
 			out := zfsCtl(c, "platform", "storage", "--reclaim-policy", string(policy))
 			if !strings.Contains(out, p4StorageDone) {
 				c.Errorf("bootyctl platform storage --reclaim-policy %s printed %q, want %q", policy, out, p4StorageDone)
 			}
-			sc = p4ClassReclaim(c, platform.StorageClassDataset, "democratic-csi-dataset", policy, true)
-			p4ClassReclaim(c, platform.StorageClassZvol, "democratic-csi-zvol", policy, false)
-			zfsArgoReady(c, 10*time.Minute, "democratic-csi-dataset", "democratic-csi-zvol")
+			nds, nzv := p4ClassState(c, policy, platform.StorageDefaultDataset)
+			for _, sc := range [][2]zfslab.StorageClass{{ds, nds}, {zv, nzv}} {
+				was, now := sc[0], sc[1]
+				c.Logf("StorageClass %s has reclaim policy %s (uid %s, was %s)", now.Name, now.ReclaimPolicy, now.UID, was.UID)
+				// A cheap sanity check: reclaimPolicy is immutable, so a
+				// class with the new policy is a new object, unless it had
+				// that policy before the change.
+				if now.UID == was.UID {
+					c.Errorf("StorageClass %s has reclaim policy %s under its old uid %s: it had that policy before the change", now.Name, now.ReclaimPolicy, now.UID)
+				}
+			}
+			ds, zv = nds, nzv
+			zfsArgoReady(c, p4AppWait, p4CSIApps...)
 		}
 
-		// A sync that changes nothing keeps the class: the democratic-csi
-		// Apps apply only what is out of sync (ApplyOutOfSyncOnly=true).
-		p4Resync(c, "democratic-csi-dataset")
-		var after zfslab.StorageClass
-		if err := zfsKubeJSON(c.Ctx(), l, &after, "get", "storageclass", platform.StorageClassDataset, "-o", "json"); err != nil {
-			c.Fatalf("%v", err)
+		// The checks below start from the classes as they are once both
+		// Applications have settled. p4ClassState returns as soon as the
+		// classes match, and an automated sync of a stale comparison can
+		// still recreate a class after that.
+		for _, sc := range []*zfslab.StorageClass{&ds, &zv} {
+			now := p4Class(c, sc.Name)
+			if now.UID != sc.UID {
+				c.Logf("StorageClass %s was recreated again before its Application settled (uid %s, was %s)", now.Name, now.UID, sc.UID)
+			}
+			*sc = now
 		}
-		if after.UID != sc.UID {
-			c.Errorf("a sync of democratic-csi-dataset that changed nothing recreated StorageClass %s (uid %s, was %s)", platform.StorageClassDataset, after.UID, sc.UID)
+
+		// A sync that changes nothing keeps the classes: the democratic-csi
+		// Applications apply only what is out of sync
+		// (ApplyOutOfSyncOnly=true).
+		for _, app := range p4CSIApps {
+			p4Resync(c, app)
+		}
+		p4KeptClasses(c, "a sync that changed nothing", ds, zv)
+
+		// So does a refresh: the client-side diff must find no difference
+		// on an unchanged class, or selfHeal would recreate it.
+		for _, app := range p4CSIApps {
+			p4Refresh(c, app)
+		}
+		zfsArgoReady(c, p4AppWait, p4CSIApps...)
+		p4KeptClasses(c, "an Argo CD refresh", ds, zv)
+	})
+
+	l.Item(t, "default-class-change", 40*time.Minute, func(c *labtest.C) {
+		// Defect Z5: the chart marks only the default class, and Argo CD's
+		// diff does not see an annotation that disappears, so Booty renders
+		// is-default-class "true" or "false" on both classes and a switch
+		// changes both. Annotations are mutable, so only the class's
+		// Force=true,Replace=true makes Argo CD recreate a class instead
+		// of patching it: each switch must give both classes a new uid.
+		// zvol first, then back to dataset, as phase 4 set it up. Only the
+		// two zfs classes are checked: local-path may be a default class
+		// too.
+		//
+		// Worst case: 2 x (2m CLI + 10m classes + 2 x 3m Applications) =
+		// 36m and 1m for the deferred restore: 37m of the 40m. The kubectl
+		// reads take seconds.
+		defer func() {
+			if !c.Failed() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if out, err := l.Node1.Bootyctl(ctx, "platform", "storage", "--default-class", string(platform.StorageDefaultDataset)); err != nil {
+				c.Logf("putting the default class back to dataset: %v\n%s", err, out)
+			}
+		}()
+		ds, zv := p4Class(c, platform.StorageClassDataset), p4Class(c, platform.StorageClassZvol)
+		for _, def := range []platform.StorageDefaultClass{platform.StorageDefaultZvol, platform.StorageDefaultDataset} {
+			out := zfsCtl(c, "platform", "storage", "--default-class", string(def))
+			if !strings.Contains(out, p4StorageDone) {
+				c.Errorf("bootyctl platform storage --default-class %s printed %q, want %q", def, out, p4StorageDone)
+			}
+			nds, nzv := p4ClassState(c, platform.StorageReclaimDelete, def)
+			for _, sc := range [][2]zfslab.StorageClass{{ds, nds}, {zv, nzv}} {
+				was, now := sc[0], sc[1]
+				v := now.Annotations[zfslab.DefaultClassAnnotation]
+				c.Logf("StorageClass %s has %s %q (uid %s, was %s)", now.Name, zfslab.DefaultClassAnnotation, v, now.UID, was.UID)
+				if now.UID == was.UID {
+					c.Errorf("StorageClass %s has %s %q under its old uid %s: Argo CD patched it instead of recreating it", now.Name, zfslab.DefaultClassAnnotation, v, now.UID)
+				}
+			}
+			ds, zv = nds, nzv
+			zfsArgoReady(c, p4AppWait, p4CSIApps...)
 		}
 	})
 }
@@ -303,38 +404,122 @@ func p4Classes(c *labtest.C, class, driver string, wantDefault bool) {
 	}
 }
 
-// p4ClassReclaim waits until StorageClass class has reclaim policy want,
-// checks that it is still the default class or not, as wantDefault says,
-// and returns it. While the policy differs, the wait reports the state of
-// Application app, whose sync fails on the immutable field when Argo CD
-// does not recreate the class.
-func p4ClassReclaim(c *labtest.C, class, app string, want platform.StorageReclaimPolicy, wantDefault bool) zfslab.StorageClass {
-	l := c.Lab()
-	var sc zfslab.StorageClass
-	zfsWait(c, "StorageClass "+class+" with reclaim policy "+string(want), 10*time.Minute, 15*time.Second, func(ctx context.Context) error {
-		var got zfslab.StorageClass
-		if err := zfsKubeJSON(ctx, l, &got, "get", "storageclass", class, "-o", "json"); err != nil {
-			return err
-		}
-		sc = got
-		if got.ReclaimPolicy == string(want) {
-			return nil
-		}
+// p4ClientSideDiff ends the item unless both democratic-csi Applications
+// carry compare-options ServerSideDiff=false. Without it Argo CD diffs
+// them server-side, and a reclaimPolicy change ends in a ComparisonError
+// (defect Z5).
+func p4ClientSideDiff(c *labtest.C) {
+	for _, app := range p4CSIApps {
 		var a zfslab.ArgoApp
-		if err := zfsKubeJSON(ctx, l, &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
-			return fmt.Errorf("StorageClass %s has reclaim policy %q (Application %s: %v)", class, got.ReclaimPolicy, app, err)
+		if err := zfsKubeJSON(c.Ctx(), c.Lab(), &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+			c.Fatalf("%v", err)
 		}
-		state := "Application " + app + " is Synced/Healthy"
-		if err := a.Ready(); err != nil {
-			state = err.Error()
+		if got := a.Annotations[p4CompareOptions]; got != "ServerSideDiff=false" {
+			c.Fatalf("Application %s has %s %q, want ServerSideDiff=false", app, p4CompareOptions, got)
 		}
-		return fmt.Errorf("StorageClass %s has reclaim policy %q; %s", class, got.ReclaimPolicy, state)
-	})
-	c.Logf("StorageClass %s has reclaim policy %s (uid %s)", class, sc.ReclaimPolicy, sc.UID)
-	if sc.IsDefault() != wantDefault {
-		c.Errorf("StorageClass %s: default class %v after the change, want %v", class, sc.IsDefault(), wantDefault)
+	}
+}
+
+// p4Class reads StorageClass class once and ends the item when it cannot.
+func p4Class(c *labtest.C, class string) zfslab.StorageClass {
+	var sc zfslab.StorageClass
+	if err := zfsKubeJSON(c.Ctx(), c.Lab(), &sc, "get", "storageclass", class, "-o", "json"); err != nil {
+		c.Fatalf("%v", err)
 	}
 	return sc
+}
+
+// p4ClassState waits until both StorageClasses of the storage addon have
+// reclaim policy policy and an explicit default-class annotation, "true"
+// on the class def names and "false" on the other, and returns them. While
+// they differ, the error carries the state of both democratic-csi
+// Applications, whose conditions name a comparison that failed.
+func p4ClassState(c *labtest.C, policy platform.StorageReclaimPolicy, def platform.StorageDefaultClass) (ds, zv zfslab.StorageClass) {
+	l := c.Lab()
+	want := map[string]string{
+		platform.StorageClassDataset: fmt.Sprint(def == platform.StorageDefaultDataset),
+		platform.StorageClassZvol:    fmt.Sprint(def == platform.StorageDefaultZvol),
+	}
+	what := fmt.Sprintf("StorageClasses with reclaim policy %s and default class %s", policy, def)
+	zfsWait(c, what, p4ClassWait, 15*time.Second, func(ctx context.Context) error {
+		var got [2]zfslab.StorageClass
+		var diffs []string
+		for i, class := range []string{platform.StorageClassDataset, platform.StorageClassZvol} {
+			// A fresh value each poll: decoding into a used one keeps
+			// annotations the class no longer has.
+			var sc zfslab.StorageClass
+			if err := zfsKubeJSON(ctx, l, &sc, "get", "storageclass", class, "-o", "json"); err != nil {
+				return err
+			}
+			got[i] = sc
+			if sc.ReclaimPolicy != string(policy) {
+				diffs = append(diffs, fmt.Sprintf("StorageClass %s has reclaim policy %q", class, sc.ReclaimPolicy))
+			}
+			if v, ok := sc.Annotations[zfslab.DefaultClassAnnotation]; !ok {
+				diffs = append(diffs, fmt.Sprintf("StorageClass %s has no %s annotation, want %q", class, zfslab.DefaultClassAnnotation, want[class]))
+			} else if v != want[class] {
+				diffs = append(diffs, fmt.Sprintf("StorageClass %s has %s %q, want %q", class, zfslab.DefaultClassAnnotation, v, want[class]))
+			}
+		}
+		ds, zv = got[0], got[1]
+		if len(diffs) == 0 {
+			return nil
+		}
+		for _, app := range p4CSIApps {
+			var a zfslab.ArgoApp
+			if err := zfsKubeJSON(ctx, l, &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+				diffs = append(diffs, fmt.Sprintf("Application %s: %v", app, err))
+			} else if err := a.Ready(); err != nil {
+				diffs = append(diffs, err.Error())
+			} else {
+				diffs = append(diffs, "Application "+app+" is Synced/Healthy")
+			}
+		}
+		return errors.New(strings.Join(diffs, "; "))
+	})
+	return ds, zv
+}
+
+// p4KeptClasses checks that the StorageClasses in before still have their
+// UIDs: what changed nothing, so Argo CD must not have recreated them. A
+// new UID means Argo CD found a difference on an unchanged class.
+func p4KeptClasses(c *labtest.C, what string, before ...zfslab.StorageClass) {
+	for _, b := range before {
+		if now := p4Class(c, b.Name); now.UID != b.UID {
+			c.Errorf("%s recreated StorageClass %s (uid %s, was %s)", what, b.Name, now.UID, b.UID)
+		}
+	}
+}
+
+// p4Refresh asks Argo CD to compare Application app with Git again, as its
+// periodic refresh or the UI's Refresh button does, and waits until the
+// controller has: it removes the refresh annotation and records
+// reconciledAt. Only a reconcile after the annotation counts (with 5s of
+// slack, because Argo CD records reconciledAt in whole seconds).
+func p4Refresh(c *labtest.C, app string) {
+	l := c.Lab()
+	start := time.Now().Add(-5 * time.Second)
+	var reconciled time.Time
+	zfsKubectl(c, "-n", "argocd", "annotate", "applications.argoproj.io", app, p4RefreshAnnotation+"=normal", "--overwrite")
+	zfsWait(c, "Argo CD's refresh of Application "+app, p4RefreshWait, 5*time.Second, func(ctx context.Context) error {
+		var a struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+			Status struct {
+				ReconciledAt time.Time `json:"reconciledAt"`
+			} `json:"status"`
+		}
+		if err := zfsKubeJSON(ctx, l, &a, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+			return err
+		}
+		if v, ok := a.Metadata.Annotations[p4RefreshAnnotation]; ok || !a.Status.ReconciledAt.After(start) {
+			return fmt.Errorf("Argo CD has not refreshed the Application yet (refresh annotation %q, reconciled %s)", v, a.Status.ReconciledAt.Format(time.RFC3339))
+		}
+		reconciled = a.Status.ReconciledAt
+		return nil
+	})
+	c.Logf("Argo CD refreshed Application %s at %s", app, reconciled.Format(time.RFC3339))
 }
 
 // p4Resync starts a sync of Argo CD Application app with the App's own
@@ -391,6 +576,7 @@ func p4Resync(c *labtest.C, app string) {
 		}
 		return nil
 	})
+	c.Logf("the lab's sync of Application %s succeeded", app)
 }
 
 // p4Bind creates claim (class "" for the default class) with a pod of the
