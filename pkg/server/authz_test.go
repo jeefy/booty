@@ -306,3 +306,38 @@ func TestMonitorHistoryAcceptsNotifyTokenUnderOIDC(t *testing.T) {
 		}
 	}
 }
+
+// TestLogoutRefusesCrossOrigin: /auth/logout is public, so the handler
+// checks the Origin itself. A cross-site form POST carries no session
+// (SameSite=Lax) but must not clear the user's cookies either (A2).
+func TestLogoutRefusesCrossOrigin(t *testing.T) {
+	e := newAuthEnv(t)
+	post := func(origin string) (int, map[string]bool) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", e.srv.URL+"/auth/logout", nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		cleared := map[string]bool{}
+		for _, c := range res.Cookies() {
+			if c.MaxAge < 0 {
+				cleared[c.Name] = true
+			}
+		}
+		return res.StatusCode, cleared
+	}
+	if st, cleared := post("https://evil.example"); st != http.StatusForbidden || len(cleared) != 0 {
+		t.Errorf("cross-origin logout = %d clearing %v, want 403 clearing nothing", st, cleared)
+	}
+	for _, origin := range []string{"", e.srv.URL} {
+		st, cleared := post(origin)
+		if st != http.StatusNoContent || !cleared[auth.SessionCookie] || !cleared[auth.CSRFCookie] {
+			t.Errorf("logout with Origin %q = %d clearing %v, want 204 clearing both cookies", origin, st, cleared)
+		}
+	}
+}

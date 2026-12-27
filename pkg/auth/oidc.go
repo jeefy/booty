@@ -415,9 +415,16 @@ func (a *Authenticator) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, st.Return, http.StatusFound)
 }
 
-// HandleLogout clears the session (POST, CSRF-checked like any mutation
-// by the caller's middleware).
+// HandleLogout clears the session cookies (POST). The route is public, so
+// the middleware checks no CSRF token: a stale session must still be able
+// to log out. A cross-site form POST carries no session (SameSite=Lax) but
+// would still clear the cookies, so a foreign Origin gets 403. Logging out
+// of Booty does not end the IdP's own session.
 func (a *Authenticator) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	if !a.SameOrigin(r) {
+		writeErr(w, http.StatusForbidden, "cross-origin logout refused")
+		return
+	}
 	a.setCookie(w, r, SessionCookie, "", -1, true)
 	a.setCookie(w, r, CSRFCookie, "", -1, false)
 	w.WriteHeader(http.StatusNoContent)
