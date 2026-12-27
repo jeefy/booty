@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { useAuth } from './composables/useAuth'
+import { LOGIN_AGAIN_URL, logout, onLoggedOutPage, useAuth } from './composables/useAuth'
 
 const { me, role, roleClass, authEnabled } = useAuth()
+
+const logoutError = ref('')
+async function onLogout() {
+  logoutError.value = await logout()
+}
+// Log out lands here; loadAuth starts no login, so show the way back.
+const loggedOut = computed(() => authEnabled.value && !me.value?.authenticated && onLoggedOutPage())
 
 const navOpen = ref(false)
 const route = useRoute()
@@ -70,7 +77,15 @@ watch(
         <span v-if="authEnabled && me?.identity" class="navbar-text small me-3 user-menu">
           <span class="text-light">{{ me.identity.email || me.identity.username }}</span>
           <span class="badge text-bg-secondary ms-1">{{ role }}</span>
-          <a class="ms-2 text-secondary" href="/auth/logout">Log out</a>
+          <button
+            data-requires="viewer"
+            type="button"
+            class="btn btn-link btn-sm ms-2 p-0 align-baseline text-secondary"
+            @click="onLogout"
+          >
+            Log out
+          </button>
+          <span v-if="logoutError" class="ms-2 text-danger" role="alert">{{ logoutError }}</span>
         </span>
         <a
           class="nav-link small text-secondary"
@@ -85,7 +100,10 @@ watch(
   </nav>
 
   <main id="main-content" class="container" :class="roleClass" tabindex="-1">
-    <RouterView />
+    <div v-if="loggedOut" class="alert alert-info mt-3" role="status">
+      Logged out. <a :href="LOGIN_AGAIN_URL">Log in again</a>
+    </div>
+    <RouterView v-else />
   </main>
 </template>
 

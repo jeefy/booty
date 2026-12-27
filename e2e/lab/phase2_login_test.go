@@ -867,7 +867,8 @@ func (p *phase2) restoreAdmin(c *labtest.C) {
 	p.dexAdmin = true
 }
 
-// logout: the UI's Log out ends the session (xfail A2).
+// logout: the UI's Log out ends the session and lands on the logged-out
+// page, which starts no new login (A2).
 func (p *phase2) logout(c *labtest.C) {
 	p.requireOIDC(c)
 	if !p.dexAdmin {

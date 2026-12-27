@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
-| `phase2/logout` | A2 | Log out sends GET `/auth/logout`, which answers 405. |
 | `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
 | `phase3/pool-mirror-apply` | Z14 | The agent does not map the pool's `-part1` leaves back to their disks, so it finds both disks missing and plans a `zpool add`, which the DeviceInPool guard blocks. `tank` is ONLINE but stays `Blocked`, never InSync. |
@@ -300,7 +299,6 @@ The defects the lab tracks, and the items they fail:
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Auth:**
-  - A2: Log out sends GET. `phase2/logout`.
   - A9: an operator can set the Dex identity fields through `POST /platform/config` and so log in as an admin. No item.
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
@@ -357,7 +355,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: the lab always passes `--booty-image`, so `phase1/default-image-not-latest` runs a bootstrap without it in-process, with `BOOTY_IMAGE` set, and checks that `platform status` prints the image. B23: in solo mode the spegel row reads `on` and adds `(fleet only: deploys at fleet promote)`. |
 | 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/spegel-healthy`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. `join` finds node2's zfs module and labels node2 `booty.dev/zfs=true` (Z2). B23: Booty deploys Spegel at `fleet promote`, and Spegel is Ready only once it has a peer on node2, so `phase1/spegel-healthy` runs after the join. |
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. |
-| 47 | Browser login redirects to Dex and back. The user menu shows the expected role. | `phase2/browser-login`<br>`phase2/logout` | Playwright. A2: Log out sends GET `/auth/logout`, which answers 405. |
+| 47 | Browser login redirects to Dex and back. The user menu shows the expected role. | `phase2/browser-login`<br>`phase2/logout` | Playwright. |
 | 48 | `bootyctl login` (device flow), `bootyctl whoami`, and the cache file is mode 0600. A refresh after expiry works. | `phase2/device-login`<br>`phase2/token-cache`<br>`phase2/token-refresh` |  |
 | 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` |  |
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |

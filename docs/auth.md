@@ -16,6 +16,11 @@ booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
 * Web UI: authorization code + PKCE; redirect URI `<authPublicURL>/auth/callback`.
   The session lives in the signed `booty_session` cookie (`--authSessionTTL`, 12h).
   Mutations must carry `X-CSRF-Token` matching the `booty_csrf` cookie (also in `/auth/me`).
+  Log out sends `POST /auth/logout` with `X-CSRF-Token` (a cross-origin
+  request gets 403) and lands on `/ui/?loggedOut=1`, which offers a new login
+  instead of starting one. It ends Booty's session only, not the IdP's: with
+  a single upstream connector such as GitHub, "Log in again" may sign you
+  straight back in.
 * CLI: `bootyctl login` runs the device flow against the public client
   `--oidcCLIClientID`, caches the ID and refresh tokens 0600 in
   `<user config dir>/booty/tokens.json` (override with `BOOTY_TOKEN_CACHE`)

@@ -19,10 +19,6 @@
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116
   reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
-- id: phase2/logout
-  defect: A2
-  issue: https://github.com/jeefy/booty/issues/120
-  reason: the UI's Log out link sends GET /auth/logout, which answers 405, so the session stays
 - id: phase5/snapshots-browse
   defect: Z11
   issue: https://github.com/jeefy/booty/issues/124

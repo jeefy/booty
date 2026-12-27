@@ -42,6 +42,24 @@ export function loginURL(): string {
   return `/auth/login?return=${encodeURIComponent(ret)}`
 }
 
+/** Where Log out lands. That page does not start a new login, so an IdP
+ * that signs users in again silently cannot undo the logout. */
+export const LOGGED_OUT_URL = '/ui/?loggedOut=1'
+
+/** The login link of the logged-out page; it returns to the UI's home. */
+export const LOGIN_AGAIN_URL = `/auth/login?return=${encodeURIComponent('/ui/')}`
+
+export function onLoggedOutPage(): boolean {
+  return new URLSearchParams(window.location.search).has('loggedOut')
+}
+
+/** Page navigation, a seam for tests (jsdom cannot navigate). */
+export const browser = {
+  assign(url: string): void {
+    window.location.assign(url)
+  }
+}
+
 /** Wraps window.fetch: adds X-CSRF-Token to same-origin mutations and
  * sends the browser to the login page on 401. */
 export function installFetchAuth(): void {
@@ -66,8 +84,14 @@ export function installFetchAuth(): void {
       }
     }
     const res = await orig(input, init)
-    if (res.status === 401 && sameOrigin && !url.includes('/auth/') && me.value?.mode === 'oidc') {
-      window.location.assign(loginURL())
+    if (
+      res.status === 401 &&
+      sameOrigin &&
+      !url.includes('/auth/') &&
+      me.value?.mode === 'oidc' &&
+      !onLoggedOutPage()
+    ) {
+      browser.assign(loginURL())
     }
     return res
   }
@@ -79,13 +103,27 @@ export async function loadAuth(): Promise<AuthMe | null> {
     if (!res.ok) return null
     me.value = (await res.json()) as AuthMe
     csrfToken = me.value.csrfToken ?? ''
-    if (me.value.mode === 'oidc' && !me.value.authenticated) {
-      window.location.assign(loginURL())
+    if (me.value.mode === 'oidc' && !me.value.authenticated && !onLoggedOutPage()) {
+      browser.assign(loginURL())
     }
   } catch {
     me.value = null
   }
   return me.value
+}
+
+/** Ends Booty's session (installFetchAuth adds the CSRF header) and goes to
+ * the logged-out page. It does not end the IdP's own session. Returns an
+ * error message when the server refuses. */
+export async function logout(): Promise<string> {
+  try {
+    const res = await fetch('/auth/logout', { method: 'POST' })
+    if (!res.ok) return `Log out failed (HTTP ${res.status})`
+  } catch (e) {
+    return `Log out failed: ${String(e)}`
+  }
+  browser.assign(LOGGED_OUT_URL)
+  return ''
 }
 
 export function useAuth() {
