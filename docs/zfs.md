@@ -295,6 +295,17 @@ handle equals the dataset's last path component (democratic-csi names each
 volume `<parent>/<handle>`). The CSI quiesce hooks of snapshot policies use
 the same mapping.
 
+The agent adopts each volume's dataset or zvol as a ZFSDataset. When
+democratic-csi destroys the dataset of a deleted volume, the agent keeps
+the ZFSDataset, now `Ready=False` with reason `NotFound`: it never deletes
+objects. Delete such leftovers by hand. That destroys nothing on the node,
+because the agent never destroys datasets:
+
+```sh
+kubectl get zfsdatasets
+kubectl delete zfsdataset <name>
+```
+
 Upgrading a cluster where an older Booty build enabled the addon:
 
 - That build's snapshot-controller ran without
