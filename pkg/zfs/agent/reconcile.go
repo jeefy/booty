@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	osexec "os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -91,6 +92,9 @@ type Agent struct {
 	repl     replState
 	imports  importState
 
+	// smartMissing warns once that the host has no smartctl.
+	smartMissing sync.Once
+
 	mu    sync.Mutex
 	smart map[string]smartEntry
 	snap  Snapshot
@@ -126,7 +130,10 @@ type DiskObs struct {
 	Disk  Disk
 	Bus   string
 	SMART *zexec.SMARTInfo
-	Pool  string
+	// SMARTNotInstalled is set when the last smartctl run failed because
+	// the host has no smartctl.
+	SMARTNotInstalled bool
+	Pool              string
 }
 
 // Snapshot is the last reconcile's observations, for /metrics.
@@ -221,7 +228,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	}
 	diskPool := a.diskPools(statuses)
 	for _, d := range disks {
-		info := a.refreshSMART(ctx, d, now)
+		info, smartErr := a.refreshSMART(ctx, d, now)
 		bus := d.Bus
 		if bus == "" && info != nil {
 			bus = info.Bus
@@ -229,7 +236,7 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 		if bus == "" {
 			bus = "unknown"
 		}
-		snap.Disks = append(snap.Disks, DiskObs{Disk: d, Bus: bus, SMART: info, Pool: diskPool[d.Kernel]})
+		snap.Disks = append(snap.Disks, DiskObs{Disk: d, Bus: bus, SMART: info, SMARTNotInstalled: smartctlMissing(smartErr), Pool: diskPool[d.Kernel]})
 	}
 	snap.Datasets = datasets
 
@@ -281,7 +288,9 @@ func allLeaves(p zexec.PoolStatus) []zexec.Vdev {
 	return out
 }
 
-func (a *Agent) refreshSMART(ctx context.Context, d Disk, now time.Time) *zexec.SMARTInfo {
+// refreshSMART returns the disk's SMART data, read at most once per
+// SMARTInterval, and the error of the last smartctl run.
+func (a *Agent) refreshSMART(ctx context.Context, d Disk, now time.Time) (*zexec.SMARTInfo, error) {
 	a.mu.Lock()
 	if a.smart == nil {
 		a.smart = map[string]smartEntry{}
@@ -289,18 +298,36 @@ func (a *Agent) refreshSMART(ctx context.Context, d Disk, now time.Time) *zexec.
 	e, ok := a.smart[d.ByID]
 	a.mu.Unlock()
 	if ok && now.Sub(e.at) < a.SMARTInterval {
-		return e.info
+		return e.info, e.err
 	}
 	info, err := zexec.SmartctlWith(ctx, a.Runner, d.ByID, "-n", "standby")
 	if err != nil {
-		a.logger().Debug("smartctl", "device", d.ByID, "error", err)
+		if smartctlMissing(err) {
+			a.smartMissing.Do(func() {
+				a.logger().Warn("smartctl is not installed on the host: disks report no SMART data (SMARTAvailable False, reason NotInstalled)", "device", d.ByID, "error", err)
+			})
+		} else {
+			a.logger().Debug("smartctl", "device", d.ByID, "error", err)
+		}
 		// Keep the last good reading (the disk may just be asleep).
 		info = e.info
 	}
 	a.mu.Lock()
 	a.smart[d.ByID] = smartEntry{info: info, err: err, at: now}
 	a.mu.Unlock()
-	return info
+	return info, err
+}
+
+// smartctlMissing tells whether a smartctl run failed because the host has
+// no smartctl: os/exec found no smartctl on PATH, or env (under the
+// chroot) or nsenter could not execute it and exited 127.
+func smartctlMissing(err error) bool {
+	var xe *osexec.Error
+	if errors.As(err, &xe) {
+		return path.Base(xe.Name) == "smartctl" && errors.Is(xe.Err, osexec.ErrNotFound)
+	}
+	var ee *zexec.ExitError
+	return errors.As(err, &ee) && ee.Code == 127 && strings.Contains(ee.Stderr, "smartctl") && strings.Contains(ee.Stderr, "No such file")
 }
 
 func (a *Agent) logger() *slog.Logger {
@@ -413,6 +440,10 @@ func blockDeviceStatus(d DiskObs, conds []metav1.Condition, now time.Time) zfsv1
 	}
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondPresent, Status: metav1.ConditionTrue, Reason: "Discovered", Message: d.Disk.Kernel})
 	s := d.SMART
+	if s == nil && d.SMARTNotInstalled {
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondSMARTAvailable, Status: metav1.ConditionFalse, Reason: "NotInstalled", Message: "smartctl is not installed on the host"})
+		return st
+	}
 	if s == nil {
 		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondSMARTAvailable, Status: metav1.ConditionFalse, Reason: "NoData", Message: "smartctl returned no data (unsupported bridge, or the disk was asleep)"})
 		return st

@@ -69,7 +69,7 @@
 - id: phase3/smart
   defect: Z13
   issue: https://github.com/jeefy/booty/issues/121
-  reason: Bluefin Server has no smartctl, so the agent reads no SMART data and every ZFSBlockDevice is SMARTAvailable=False/NoData with smartHealth UNKNOWN (pkg/zfs/agent/reconcile.go:388-391)
+  reason: Bluefin Server has no smartctl, so the agent reads no SMART data and every ZFSBlockDevice is SMARTAvailable=False/NotInstalled with smartHealth UNKNOWN
 - id: phase3/reboot-pool-imported
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
