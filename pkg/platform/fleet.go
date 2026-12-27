@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s"
+	"github.com/jeefy/booty/pkg/fleet"
 	"github.com/jeefy/booty/pkg/imagecheck"
 )
 
@@ -323,11 +324,12 @@ func fleetRoutes(st State) []fleetRoute {
 }
 
 // renderFleetGatewayListener is the passthrough listener appended to
-// homelab-gateway while the fleet addon is on.
+// homelab-gateway while the fleet addon is on. Its port is the one devices
+// send telemetry to (fleet.TelemetryEndpoint).
 func renderFleetGatewayListener(st State) string {
 	return fmt.Sprintf(`    - name: %s
       protocol: TLS
-      port: 443
+      port: %d
       hostname: %q
       allowedRoutes:
         namespaces:
@@ -336,7 +338,7 @@ func renderFleetGatewayListener(st State) string {
           - kind: TLSRoute
       tls:
         mode: Passthrough
-`, FleetGatewayListener, "*."+st.FleetDomain())
+`, FleetGatewayListener, fleet.GatewayPort, "*."+st.FleetDomain())
 }
 
 func renderFleetFiles(repoURL string, st State) map[string][]byte {

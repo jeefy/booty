@@ -1,10 +1,17 @@
 package platform
 
 import (
+	"errors"
+	"io"
+	"net"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jeefy/booty/pkg/fleet"
 )
 
 // telemetryState is fleetState with workstation telemetry on (which needs
@@ -53,4 +60,66 @@ func TestTelemetryCollectorPrometheusExporter(t *testing.T) {
 	if got := prom["translation_strategy"]; got != "UnderscoreEscapingWithSuffixes" {
 		t.Errorf("translation_strategy = %v, want UnderscoreEscapingWithSuffixes (the rules use suffixed metric names)", got)
 	}
+}
+
+// gatewayListener is a listener of homelab-gateway.
+type gatewayListener struct {
+	Name     string `yaml:"name"`
+	Protocol string `yaml:"protocol"`
+	Port     int    `yaml:"port"`
+	Hostname string `yaml:"hostname"`
+}
+
+// gatewayListeners returns the listeners of the Gateway in manifest.
+func gatewayListeners(t *testing.T, manifest string) []gatewayListener {
+	t.Helper()
+	dec := yaml.NewDecoder(strings.NewReader(manifest))
+	for {
+		var doc struct {
+			Kind string `yaml:"kind"`
+			Spec struct {
+				Listeners []gatewayListener `yaml:"listeners"`
+			} `yaml:"spec"`
+		}
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			t.Fatal("no Gateway in the gateway manifest")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Kind == "Gateway" {
+			return doc.Spec.Listeners
+		}
+	}
+}
+
+// listenerServes reports whether a listener hostname (exact or "*."
+// wildcard) matches host.
+func listenerServes(hostname, host string) bool {
+	if rest, ok := strings.CutPrefix(hostname, "*"); ok {
+		return strings.HasSuffix(host, rest) && len(host) > len(rest)
+	}
+	return hostname == host
+}
+
+// F20: the device collector must send to a port on which homelab-gateway
+// serves telemetry.<fleet domain> with TLS passthrough (the device's mTLS
+// ends at the flightctl telemetry gateway).
+func TestTelemetryEndpointOnFleetListener(t *testing.T) {
+	st := telemetryState(t)
+	host, port, err := net.SplitHostPort(fleet.TelemetryEndpoint(st.FleetDomain()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ports []int
+	for _, l := range gatewayListeners(t, renderGatewayManifest(st)) {
+		if l.Protocol == "TLS" && listenerServes(l.Hostname, host) {
+			ports = append(ports, l.Port)
+			if strconv.Itoa(l.Port) == port {
+				return
+			}
+		}
+	}
+	t.Errorf("devices send telemetry to %s:%s, but homelab-gateway serves %s over TLS only on ports %v", host, port, host, ports)
 }

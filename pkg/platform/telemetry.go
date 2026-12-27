@@ -7,9 +7,10 @@ import (
 )
 
 // renderTelemetryValues configures the in-cluster OpenTelemetry Collector
-// that receives what the flightctl telemetry gateway forwards (OTLP/gRPC,
-// cluster-internal) and exposes it for Prometheus. There is no log store
-// on the platform, so only metrics are exported.
+// that receives what the flightctl telemetry gateway forwards (OTLP/HTTP on
+// 4318, cluster-internal; see telemetryGatewayValues) and exposes it for
+// Prometheus. There is no log store on the platform, so only metrics are
+// exported.
 func renderTelemetryValues() string {
 	return fmt.Sprintf(`# Rendered by Booty (addons.fleet.telemetry). Edits are overwritten on the next sync.
 mode: deployment

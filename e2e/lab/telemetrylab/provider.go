@@ -7,10 +7,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net"
-	"slices"
-	"strconv"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -55,16 +51,6 @@ storage:
     cert-path: ` + OTelCertFile + `
     key-path: ` + OTelKeyFile + `
 `
-
-// F20: Booty sends ws1's collector to port 4317 of the telemetry host
-// (pkg/fleet/telemetry.go TelemetryEndpoint), but homelab-gateway serves
-// the fleet domain's TLSRoutes, the telemetry gateway's included, only on
-// its fleet-tls listener, port 443 (pkg/platform/fleet.go
-// renderFleetGatewayListener).
-const (
-	HomelabGateway          = "homelab-gateway"
-	HomelabGatewayNamespace = "envoy-gateway-system"
-)
 
 // LabProvider is the lab's stand-in for Booty's booty-telemetry config
 // provider (fleet.TelemetryProvider): the collector config, LabCertConfig
@@ -130,64 +116,4 @@ func OTLPEndpoint(config string) (string, error) {
 		return "", errors.New("collector config: no exporters.otlp.endpoint")
 	}
 	return c.Exporters.OTLP.Endpoint, nil
-}
-
-// ServedEndpoint returns endpoint (host:port) when a TLS passthrough
-// listener of gateway (`kubectl get gateway -o json`) serves its host on
-// its port, else the host on the lowest port that does. It fails when no
-// listener serves the host.
-func ServedEndpoint(endpoint string, gateway []byte) (string, error) {
-	host, port, err := net.SplitHostPort(endpoint)
-	if err != nil {
-		return "", fmt.Errorf("endpoint %q: %w", endpoint, err)
-	}
-	var gw struct {
-		Spec struct {
-			Listeners []struct {
-				Name     string `json:"name"`
-				Hostname string `json:"hostname"`
-				Port     int    `json:"port"`
-				Protocol string `json:"protocol"`
-				TLS      *struct {
-					Mode string `json:"mode"`
-				} `json:"tls"`
-			} `json:"listeners"`
-		} `json:"spec"`
-	}
-	if err := json.Unmarshal(gateway, &gw); err != nil {
-		return "", fmt.Errorf("gateway: %w", err)
-	}
-	var ports []int
-	for _, l := range gw.Spec.Listeners {
-		if l.Protocol == "TLS" && l.TLS != nil && l.TLS.Mode == "Passthrough" && listenerHost(l.Hostname, host) {
-			ports = append(ports, l.Port)
-		}
-	}
-	if len(ports) == 0 {
-		return "", fmt.Errorf("no TLS passthrough listener of the gateway serves %s", host)
-	}
-	if p, err := strconv.Atoi(port); err == nil && slices.Contains(ports, p) {
-		return endpoint, nil
-	}
-	return net.JoinHostPort(host, strconv.Itoa(slices.Min(ports))), nil
-}
-
-// listenerHost reports whether a Gateway API listener hostname matches
-// host: empty matches any host, *.suffix any host below suffix.
-func listenerHost(hostname, host string) bool {
-	hostname, host = strings.ToLower(hostname), strings.ToLower(host)
-	if suffix, ok := strings.CutPrefix(hostname, "*"); ok {
-		return strings.HasSuffix(host, suffix) && len(host) > len(suffix)
-	}
-	return hostname == "" || hostname == host
-}
-
-// RewriteEndpoint moves a collector config's one `endpoint: from` line to
-// to.
-func RewriteEndpoint(config, from, to string) (string, error) {
-	old := "endpoint: " + from + "\n"
-	if n := strings.Count(config, old); n != 1 {
-		return "", fmt.Errorf("collector config has %d lines %q, want 1", n, strings.TrimSpace(old))
-	}
-	return strings.Replace(config, old, "endpoint: "+to+"\n", 1), nil
 }

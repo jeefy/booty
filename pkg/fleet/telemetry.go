@@ -69,9 +69,17 @@ output:
   ca-file: /etc/otelcol/certs/ca.crt
 `
 
-// TelemetryEndpoint is the device-facing OTLP endpoint.
+// GatewayPort is the port of homelab-gateway's TLS passthrough listener for
+// the fleet domain (pkg/platform renderFleetGatewayListener). It serves every
+// fleet host, telemetry.<fleet domain> included; the Gateway has no listener
+// on 4317, the telemetry gateway's own port.
+const GatewayPort = 443
+
+// TelemetryEndpoint is the device-facing OTLP endpoint: the telemetry host on
+// the fleet domain's Gateway listener, which passes the device's mTLS through
+// to the flightctl telemetry gateway.
 func TelemetryEndpoint(domain string) string {
-	return "telemetry." + strings.Trim(domain, ".") + ":4317"
+	return fmt.Sprintf("telemetry.%s:%d", strings.Trim(domain, "."), GatewayPort)
 }
 
 // TelemetryProvider is the inline config provider for a fleet template.

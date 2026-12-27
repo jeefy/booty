@@ -190,7 +190,7 @@ The Notes record:
 - the wave B drain
 - the checkpoint and upgrade of a resumed run
 - each ZFS pool the lab imported after a checkpoint boot (Z15)
-- the workarounds of phase 7: node2's Node deleted so Argo CD can finish the monitoring syncs, the lab's telemetry provider on fleet `bluefin` (F19, F20), and the restarted telemetry gateway (F21)
+- the workarounds of phase 7: node2's Node deleted so Argo CD can finish the monitoring syncs, the lab's telemetry provider on fleet `bluefin` (F19), and the restarted telemetry gateway (F21)
 - phase 8 putting fleet `bluefin` back on its image, when a probe left it on another
 - where the debug bundle is
 - why the disk guard stopped the run
@@ -244,7 +244,7 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item also records F20 and applies the lab's own telemetry provider, which sends to port 443. |
+| `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item applies the lab's own telemetry provider. |
 | `phase7/otel-cert` | F19 | Booty's certificate request is not in the agent's certs.d schema either, and the agent reads certs.d only at start, on SIGHUP and hourly. The item reloads the agent. |
 | `phase7/otlp-in-prometheus` | F21 | Nothing restarts the telemetry gateway when its ConfigMap gets the forward, so it drops what devices send. The item restarts it. |
 | `phase8/rollback-override` | F8 | `bootyctl fleet fleets rollback` has no `--override-image-check`. |
@@ -264,7 +264,6 @@ The defects the lab tracks, and the items they fail:
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
-  - F20: devices send telemetry to `telemetry.<fleet domain>:4317`, but the Gateway serves that host only on port 443. No entry of its own: `phase7/fleet-telemetry` records it, and the lab's provider sends to port 443.
   - F21: nothing restarts the telemetry gateway when its ConfigMap changes. `phase7/otlp-in-prometheus`.
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Provisioning:**
@@ -277,7 +276,7 @@ The defects the lab tracks, and the items they fail:
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
   - S9: the startup `*.tmp` sweep deletes `*.tmp` files inside local-path volumes. No item.
 
-F20 is open but fails no item of its own, and F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F23, P7, P8, S8 and S9 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 
@@ -340,7 +339,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` |  |
 | 95 | `bootyctl fleet console <device> --reason test`. Expected: an interactive shell, an audit entry with user and reason, and a cross-Origin WebSocket is rejected. | `phase6/console`<br>`phase6/console-cross-origin` | The lab's session is `--notty`: it pipes its commands to the login shell. |
 | 96 | **DESTRUCTIVE (ws1 only)**: `bootyctl fleet devices decommission <name> --confirm <name>`. | `phase6/decommission-ws2` | The lab decommissions ws2, not ws1: phases 7 and 8 need ws1. |
-| 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | The lab works around F19, F20 and F21 and notes each (see [Defects](#defects)). |
+| 100 | `bootyctl platform fleet --telemetry`, then `bootyctl fleet telemetry bluefin`. | `phase7/ws1-node-exporter`<br>`phase7/enable-telemetry`<br>`phase7/fleet-telemetry`<br>`phase7/otel-cert`<br>`phase7/otlp-in-prometheus`<br>`phase7/node-exporter-series` | The lab works around F19 and F21 and notes each (see [Defects](#defects)). |
 | 102 | `bootyctl fleet health <device>` and the web device panel show live data. | `phase7/fleet-health`<br>`phase7/web-device-panel` | Playwright. |
 | 103 | Stop ws1 or break an update. Expected: the workstation alerts (e.g. BootcUpdateFailing) fire and resolve. | `phase7/hot-textfile`<br>`phase7/hot-alert-fires`<br>`phase7/hot-alert-resolves`<br>`phase7/promtool-rules` | WorkstationHot fires and resolves live from a node_exporter textfile on ws1. promtool unit tests cover the rules whose `for` is too long to wait for, BootcUpdateFailing among them. |
 | 107 | `bootyctl platform fleet --image-checks --image-severity CRITICAL`. The Trivy server pod is Ready and its DB downloads. | `phase8/cosign-key`<br>`phase8/enable-image-checks` |  |

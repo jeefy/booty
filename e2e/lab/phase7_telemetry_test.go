@@ -142,9 +142,10 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		if err != nil {
 			c.Fatalf("bootyctl fleet telemetry: %v", err)
 		}
-		endpoint := "endpoint: telemetry.fleet." + labenv.LabDomain + ":4317"
-		if !strings.Contains(want, endpoint) {
-			c.Errorf("bootyctl fleet telemetry has no %q:\n%s", endpoint, want)
+		// Port 443: homelab-gateway's fleet-tls listener (F20).
+		endpoint := "telemetry.fleet." + labenv.LabDomain + ":443"
+		if got, err := telemetrylab.OTLPEndpoint(want); err != nil || got != endpoint {
+			c.Errorf("bootyctl fleet telemetry sends to %q (%v), want %s:\n%s", got, err, endpoint, want)
 		}
 		out, err := l.Node1.Bootyctl(c.Ctx(), "fleet", "telemetry", p7Fleet)
 		lab := false
@@ -159,9 +160,6 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 			if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != "updated "+p7Fleet {
 				c.Errorf("bootyctl fleet telemetry %s printed %q, want it to end with \"updated %s\"", p7Fleet, out, p7Fleet)
 			}
-		}
-		if served := p7ServedConfig(c, want); served != want {
-			want, lab = served, true
 		}
 		if lab {
 			p7LabProvider(c, want)
@@ -373,36 +371,6 @@ func p7DropGoneNode(c *labtest.C, m labenv.Machine) {
 	l.Note("phase 7: deleted the Node of %s, shut off since wave B, so Argo CD can finish monitoring syncs", m.Name)
 }
 
-// p7ServedConfig returns config with its OTLP endpoint moved to a port on
-// which homelab-gateway serves the endpoint's host, recording F20 when
-// Booty's port is not one.
-func p7ServedConfig(c *labtest.C, config string) string {
-	from, err := telemetrylab.OTLPEndpoint(config)
-	if err != nil {
-		c.Fatalf("bootyctl fleet telemetry: %v", err)
-	}
-	gw, err := c.Lab().Node1.Kubectl(c.Ctx(), "-n", telemetrylab.HomelabGatewayNamespace, "get",
-		"gateways.gateway.networking.k8s.io", telemetrylab.HomelabGateway, "-o", "json")
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	to, err := telemetrylab.ServedEndpoint(from, []byte(gw))
-	if to == from {
-		return config
-	}
-	c.Artifact("homelab-gateway.json", []byte(gw))
-	if err != nil {
-		c.Fatalf("Gateway %s/%s: %v", telemetrylab.HomelabGatewayNamespace, telemetrylab.HomelabGateway, err)
-	}
-	c.Errorf("F20: ws1's collector sends to %s, but Gateway %s/%s serves that host over TLS passthrough only at %s; the lab sends it there",
-		from, telemetrylab.HomelabGatewayNamespace, telemetrylab.HomelabGateway, to)
-	served, err := telemetrylab.RewriteEndpoint(config, from, to)
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	return served
-}
-
 // p7LabProvider puts the lab's stand-in for Booty's telemetry provider
 // (telemetrylab.LabProvider) with config into the fleet p7Fleet through
 // `fleets apply -f -`.
@@ -444,8 +412,8 @@ func p7LabProvider(c *labtest.C, config string) {
 	if !fleetlab.HasLine(out, "replaced "+p7Fleet) {
 		c.Errorf("fleets apply printed %q, want a line \"replaced %s\"", out, p7Fleet)
 	}
-	c.Logf("F19/F20 workaround: fleet %s carries the lab's %s provider (see fleet-lab-telemetry.json)", p7Fleet, fleet.TelemetryConfigName)
-	l.Note("phase 7 (F19, F20): fleet %s carries the lab's %s provider, not Booty's", p7Fleet, fleet.TelemetryConfigName)
+	c.Logf("F19 workaround: fleet %s carries the lab's %s provider (see fleet-lab-telemetry.json)", p7Fleet, fleet.TelemetryConfigName)
+	l.Note("phase 7 (F19): fleet %s carries the lab's %s provider, not Booty's", p7Fleet, fleet.TelemetryConfigName)
 }
 
 // p7GatewayF21 restarts the telemetry gateway when it runs without the

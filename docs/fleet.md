@@ -262,7 +262,7 @@ merge patch and the full manifest to commit.
 ## Workstation telemetry
 
 Enable with `bootyctl platform fleet --telemetry` (requires `monitoring: prometheus`).
-Path: device otelcol → `telemetry.<fleet domain>:4317` (TLS passthrough, device mTLS)
+Path: device otelcol → `telemetry.<fleet domain>:443` (TLS passthrough, device mTLS)
 → flightctl telemetry gateway → in-cluster OTel collector (`fleet-telemetry` ns)
 → Prometheus exporter scraped by a ServiceMonitor. Metrics only; journald logs
 are not collected because no log store exists.
