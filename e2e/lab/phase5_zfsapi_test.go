@@ -363,8 +363,8 @@ sync
 		want := zfslab.GitOpsPath(p5GitOpsName)
 		if inst, file, ok := zfslab.ParseGitOps(out); !ok || inst != platform.ZFSAppName || file != want {
 			c.Errorf("the preview of %s, which Argo CD applied, shows GitOps owner %q and file %q (GitOps line: %t), want %s and %s. "+
-				"Booty finds the owner by %s (pkg/zfs/service/preview.go:196-206); %s carries labels %v and annotations %v. Preview:\n%s",
-				p5GitOpsName, inst, file, ok, platform.ZFSAppName, want, service.ArgoInstance, p5GitOpsName, ds.Labels, ds.Annotations, out)
+				"Booty finds the owner by the %s annotation, else the %s label (argoOwner, pkg/zfs/service/preview.go); %s carries labels %v and annotations %v. Preview:\n%s",
+				p5GitOpsName, inst, file, ok, platform.ZFSAppName, want, service.ArgoTrackingID, service.ArgoInstance, p5GitOpsName, ds.Labels, ds.Annotations, out)
 		}
 	})
 
@@ -375,7 +375,7 @@ sync
 		c.Logf("bootyctl zfs apply (no --gitops):\n%s", out)
 		if _, _, err := zfslab.ParseCommitted(out); err != nil && !strings.Contains(out, "nothing changed") {
 			c.Errorf("bootyctl zfs apply of the Argo CD-managed %s answered %q, want a commit or a patch (mode committed or patch); "+
-				"Booty finds the owner only by %s (pkg/zfs/service/preview.go:196-206)", p5GitOpsName, strings.TrimSpace(out), service.ArgoInstance)
+				"Booty finds the owner by the %s annotation, else the %s label (argoOwner, pkg/zfs/service/preview.go)", p5GitOpsName, strings.TrimSpace(out), service.ArgoTrackingID, service.ArgoInstance)
 		}
 		var ds zfsv1.ZFSDataset
 		if err := zfsGet(c.Ctx(), l, "zfsdatasets", "", p5GitOpsName, &ds); err != nil {

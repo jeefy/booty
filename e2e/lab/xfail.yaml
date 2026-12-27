@@ -11,14 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase5/gitops-tracked
-  defect: Z8
-  issue: https://github.com/jeefy/booty/issues/126
-  reason: Booty finds a ZFS object's Argo CD owner by the label argocd.argoproj.io/instance (pkg/zfs/service/preview.go:196-206), which Argo CD v3.6.7 does not write (it tracks by the annotation argocd.argoproj.io/tracking-id), so the preview names no owner
-- id: phase5/gitops-apply-not-direct
-  defect: Z8
-  issue: https://github.com/jeefy/booty/issues/126
-  reason: Booty does not see that Argo CD manages tank-gitops (argocd.argoproj.io/instance), so bootyctl zfs apply without --gitops applies the change itself instead of committing it or returning a patch
 - id: phase5/ui-pool-vdevs
   defect: Z9
   issue: https://github.com/jeefy/booty/issues/127

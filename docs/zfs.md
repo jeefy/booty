@@ -351,14 +351,18 @@ Dry-run jobs need no confirmation. Guardrail facts come from the target
 node's ZFSBlockDevice/ZFSPool status; the dedup RAM check runs only on the
 agent.
 
-GitOps: objects labelled or annotated `argocd.argoproj.io/instance` are
-never applied directly. If the instance is `booty-zfs` and the file exists
-in Booty's repo under `zfs/resources/<plural>/[<ns>/]<name>.yaml`, Booty
-commits the change; new objects are committed there with `gitops: true`.
-Objects owned by other Applications get mode `patch`: nothing changes and
-the merge patch is returned for the owner's repo. The `booty-zfs`
-Application now syncs `zfs/` recursively, so `zfs/crds` and
-`zfs/resources` are applied.
+GitOps: objects an Argo CD Application manages are never applied
+directly. Booty finds the owner by the `argocd.argoproj.io/tracking-id`
+annotation Argo CD 3.x writes, if it names the object itself, else by the
+legacy `argocd.argoproj.io/instance` label or annotation. If the owner is
+`booty-zfs` and the file exists in Booty's repo under
+`zfs/resources/<plural>/[<ns>/]<name>.yaml`, Booty commits the change;
+new objects are committed there with `gitops: true`. Objects owned by
+other Applications get mode `patch`: nothing changes and the merge patch
+is returned for the owner's repo. The manifest and the patch leave out
+both tracking keys and kubectl's last-applied copy, so the patch never
+removes Argo CD's tracking. The `booty-zfs` Application now syncs `zfs/`
+recursively, so `zfs/crds` and `zfs/resources` are applied.
 
 UI: `/ui/zfs` (tabs for pools, disks, datasets, protection, snapshots,
 jobs with live progress and Events, analytics from agent metrics). Every

@@ -158,9 +158,9 @@ func (s *Service) preview(ctx context.Context, req PreviewRequest) (Preview, Obj
 	p.Blocked = p.Findings.Blocked()
 	manifest := Clean(k, obj)
 	p.Manifest = YAML(manifest)
-	if inst := argoInstance(live); inst != "" || (live == nil && (argoInstance(obj) != "" || req.GitOps)) {
+	if inst := argoOwner(k, live); inst != "" || (live == nil && (argoOwner(k, obj) != "" || req.GitOps)) {
 		if inst == "" {
-			inst = nonEmpty(argoInstance(obj), s.GitOpsApp)
+			inst = nonEmpty(argoOwner(k, obj), s.GitOpsApp)
 		}
 		g := &GitOpsInfo{Instance: inst}
 		var base any = Object{}
@@ -193,10 +193,27 @@ func nonEmpty(s, def string) string {
 	return s
 }
 
-func argoInstance(o Object) string {
+// argoOwner is the Argo CD Application that manages o (of kind k), or "".
+// Argo CD 3.x tracks by the ArgoTrackingID annotation. Its value counts
+// only when it names o itself, so a copied manifest does not inherit the
+// owner. For cluster-scoped kinds Argo CD writes the Application's
+// destination namespace there, so the namespace is compared only for
+// namespaced kinds. Installs that track by label use the legacy
+// ArgoInstance label or annotation. app.kubernetes.io/instance is not an
+// owner: Helm sets it too.
+func argoOwner(k KindInfo, o Object) string {
 	md := meta(o)
-	for _, k := range []string{"labels", "annotations"} {
-		if m, ok := md[k].(map[string]any); ok {
+	annotations, _ := md["annotations"].(map[string]any)
+	if id := strings.SplitN(str(annotations, ArgoTrackingID), ":", 3); len(id) == 3 && id[0] != "" {
+		group, kind, _ := strings.Cut(id[1], "/")
+		ns, name, _ := strings.Cut(id[2], "/")
+		if group == zfsv1.GroupVersion.Group && kind == k.Kind && name == str(md, "name") &&
+			(!k.Namespaced || ns == str(md, "namespace")) {
+			return id[0]
+		}
+	}
+	for _, key := range []string{"labels", "annotations"} {
+		if m, ok := md[key].(map[string]any); ok {
 			if v := str(m, ArgoInstance); v != "" {
 				return v
 			}

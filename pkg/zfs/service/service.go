@@ -51,8 +51,14 @@ const (
 	// AnnotationRequestedBy names the user a ZFSJob was created for
 	// (mirrors agent.AnnotationRequestedBy).
 	AnnotationRequestedBy = "storage.bluefin.io/requested-by"
-	// ArgoInstance marks objects an Argo CD Application manages (label by
-	// default, annotation with annotation tracking).
+	// ArgoTrackingID is the annotation Argo CD 3.x writes on every object
+	// an Application manages (its default resource tracking, which Booty's
+	// argocd-cm keeps): "<app>:<group>/<kind>:<namespace>/<name>", where
+	// namespace is the Application's destination namespace for
+	// cluster-scoped kinds.
+	ArgoTrackingID = "argocd.argoproj.io/tracking-id"
+	// ArgoInstance is the legacy owner label (or annotation) of Argo CD
+	// installs that track resources by label with this instanceLabelKey.
 	ArgoInstance = "argocd.argoproj.io/instance"
 	// FieldManager owns what Booty server-side-applies.
 	FieldManager = "booty"

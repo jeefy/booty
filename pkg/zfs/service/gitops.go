@@ -7,8 +7,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// trackingMetadata are the labels and annotations kubectl and Argo CD
+// write on live objects; Git never carries them.
+var trackingMetadata = []string{"kubectl.kubernetes.io/last-applied-configuration", ArgoTrackingID, ArgoInstance}
+
 // Clean is the GitOps form of o: apiVersion, kind, name/namespace,
-// labels, annotations (without kubectl's last-applied copy) and spec.
+// labels, annotations and spec, without trackingMetadata. Booty diffs and
+// commits this form, so a GitOps patch never deletes Argo CD's tracking
+// from the live object.
 func Clean(k KindInfo, o Object) Object {
 	var cp Object
 	_ = decode(o, &cp)
@@ -22,13 +28,14 @@ func Clean(k KindInfo, o Object) Object {
 	if k.Namespaced {
 		m["namespace"] = nonEmpty(str(md, "namespace"), DefaultJobNamespace)
 	}
-	if l, ok := md["labels"].(map[string]any); ok && len(l) > 0 {
-		m["labels"] = l
-	}
-	if a, ok := md["annotations"].(map[string]any); ok {
-		delete(a, "kubectl.kubernetes.io/last-applied-configuration")
-		if len(a) > 0 {
-			m["annotations"] = a
+	for _, key := range []string{"labels", "annotations"} {
+		if kv, ok := md[key].(map[string]any); ok {
+			for _, t := range trackingMetadata {
+				delete(kv, t)
+			}
+			if len(kv) > 0 {
+				m[key] = kv
+			}
 		}
 	}
 	out := Object{"apiVersion": APIVersion, "kind": k.Kind, "metadata": m}
