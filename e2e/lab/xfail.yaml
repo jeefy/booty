@@ -74,10 +74,6 @@
   defect: Z13
   issue: https://github.com/jeefy/booty/issues/121
   reason: Bluefin Server has no smartctl, so the agent reads no SMART data and every ZFSBlockDevice is SMARTAvailable=False/NoData with smartHealth UNKNOWN (pkg/zfs/agent/reconcile.go:388-391)
-- id: phase3/pool-mirror-apply
-  defect: Z14
-  issue: https://github.com/jeefy/booty/issues/122
-  reason: zpool status names a whole-disk vdev by its -part1 link, and the agent's desired-state check matches the pool's leaves to the spec's devices without resolving partitions to their disk (pkg/zfs/agent/desired.go:131-139; Facts records each -part1 leaf as a device of its own, pkg/zfs/agent/jobs.go:312-319), so it finds D1 and D2 missing, plans a zpool add, and the DeviceInPool guard blocks it; tank is ONLINE but stays Reconciled=False/Blocked, never InSync
 - id: phase3/reboot-pool-imported
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123

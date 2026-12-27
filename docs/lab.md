@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
-| `phase3/pool-mirror-apply` | Z14 | The agent does not map the pool's `-part1` leaves back to their disks, so it finds both disks missing and plans a `zpool add`, which the DeviceInPool guard blocks. `tank` is ONLINE but stays `Blocked`, never InSync. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots, and the agent tries `zpool create` again instead of importing it. The item imports `tank` from the host. |
 | `phase4/snapshot-restore` | Z16 | The snapshot-controller runs without `--enable-distributed-snapshotting`, so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent and the zfs-dataset VolumeSnapshot never becomes ready. |
 | `phase4/zvol-snapshot-restore` | Z16 | As in `phase4/snapshot-restore`, the zfs-zvol VolumeSnapshot never becomes ready. |
@@ -281,7 +280,6 @@ The defects the lab tracks, and the items they fail:
   - Z9: the UI prints each vdev's `type`, not its `layout`. `phase5/ui-pool-vdevs`.
   - Z10: the UI and `zfs list jobs` read `status.progress`, but the agent writes `progressPct`. `phase5/ui-job-progress`, `phase5/cli-job-progress`.
   - Z13: no `smartctl` on Bluefin Server. `phase3/smart`, and through Z4 `phase3/list-devices`.
-  - Z14: the agent does not map a pool's `-part1` leaves back to their disks. `phase3/pool-mirror-apply`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
@@ -346,7 +344,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |
 | 52 | `--auth=none` logs the startup warning. | `phase2/auth-none-warning` |  |
 | 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Z4: the agent takes serials only from `smartctl`, which Bluefin Server lacks (Z13), so the disks have no serials. |
-| 57 | **DESTRUCTIVE**: `bootyctl zfs preview -f pool.yaml` (mirror of the two spare disks), then `bootyctl zfs apply -f pool.yaml --confirm tank`. | `phase3/pool-preview`<br>`phase3/pool-mirror-apply` | The mirror uses node1's spares LABN1D1 and LABN1D2. Z14: `tank` is ONLINE but stays `Blocked`. |
+| 57 | **DESTRUCTIVE**: `bootyctl zfs preview -f pool.yaml` (mirror of the two spare disks), then `bootyctl zfs apply -f pool.yaml --confirm tank`. | `phase3/pool-preview`<br>`phase3/pool-mirror-apply` | The mirror uses node1's spares LABN1D1 and LABN1D2. |
 | 59 | Create a dataset with `bootyctl zfs apply -f dataset.yaml --confirm tank/data`. `zfs get all tank/data` shows the requested properties. | `phase3/dataset-properties`<br>`phase3/datasets-mounted` | `phase3/datasets-mounted` checks from the host that `tank` and `tank/data` are mounted. |
 | 60 | `bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank`. Expected: progress in `bootyctl zfs get jobs ...`, Events, and `zpool status` shows the scrub. | `phase3/scrub-job`<br>`phase5/cli-job-progress` | Z10: the CLI reads `status.progress`, the agent writes `status.progressPct`. |
 | 61 | Restart the agent pod mid-scrub. Expected: the job re-attaches and does not restart. *Risk: orphaned jobs.* | `phase3/scrub-reattach` |  |

@@ -137,6 +137,15 @@ func (a *Agent) desiredPool(ctx context.Context, o *zfsv1.ZFSPool, pools map[str
 			inPool[d.Path] = true
 		}
 	}
+	// zpool status names a whole-disk vdev by its partition (-part1), so
+	// also count every disk whose partitions are in the pool, under all
+	// of its names (by-id aliases, /dev/<kernel>, kernel name), as the
+	// service preview does (pkg/zfs/service/preview.go).
+	for k, d := range f.Devices {
+		if d.Pool == spec.PoolName {
+			inPool[k] = true
+		}
+	}
 	var add []zfsv1.Vdev
 	var addDevs []string
 	resolved, _ := resolveVdevs(spec.Vdevs)
