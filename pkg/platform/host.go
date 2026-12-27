@@ -300,6 +300,17 @@ exec bootyctl "${args[@]}"
 // LocalPathManifest returns the pinned rancher/local-path-provisioner manifest
 // configured as the cluster's default StorageClass so PVCs bind out of the box
 // in solo mode.
+//
+// The class makes "local" PersistentVolumes (its defaultVolumeType
+// annotation; v0.0.35 makes hostPath ones without it). The kubelet
+// bind-mounts a local volume into the pod's volumes directory, where Velero's
+// file-system backup reads it, and Velero skips every hostPath PV (B22). The
+// provisioner reads the annotation only when it creates a volume, so volumes
+// made before keep their hostPath source. bootyctl up and bootstrap step 1
+// re-apply this manifest with server-side apply, which updates an existing
+// class's annotations, but a StorageClass's provisioner, parameters,
+// reclaimPolicy and volumeBindingMode cannot change: a new value there makes
+// the re-apply fail on every existing cluster.
 func LocalPathManifest(storageDir string) []byte {
 	if storageDir == "" {
 		storageDir = LocalPathStorageDir
@@ -457,6 +468,7 @@ metadata:
   name: local-path
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
+    defaultVolumeType: local
 provisioner: rancher.io/local-path
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Delete

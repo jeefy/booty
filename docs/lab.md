@@ -242,7 +242,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase1/velero-fsb` | B22 | Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a restored local-path claim comes back empty. |
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
 | `phase2/watchdog-history-notify-token` | A1 | Under `--auth=oidc` the notify token is checked as an OIDC token and gets 401. |
@@ -292,7 +291,6 @@ The current entries:
 The defects the lab tracks, and the items they fail:
 - **Platform:**
   - B10: no `--oidcCAFile`, and `bootyctl up` rewrites `booty.env`. `phase2/oidc-ca-file`, `phase2/up-preserves-booty-env`.
-  - B22: Velero's file-system backup skips volumes on hostPath PVs, which local-path provisions, so a backup keeps no local-path claim's data. `phase1/velero-fsb`.
 - **ZFS:**
   - Z4: the agent takes a disk's serial and WWN only from SMART and never backfills them. `phase3/list-devices`.
   - Z8: the Argo CD owner is looked up by a label Argo CD v3.6.7 does not write. `phase5/gitops-tracked`, `phase5/gitops-apply-not-direct`.
@@ -361,7 +359,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 31 | **Argo CD adoption**: re-run `bootyctl platform bootstrap` against the running platform. | `phase1/argo-adoption` |  |
 | 34 | **Alertmanager proxy**: `bootyctl alert ...` and the web Alerts view list active alerts and create and delete a silence through `alertmanager-operated:9093`. | `phase1/alertmanager-proxy`<br>`phase1/ui-alerts` | Only partly met: `bootyctl alert` has only `list`, `add` and `test`, so the CLI lists alerts but cannot create or delete a silence. `phase1/alertmanager-proxy` does that through Booty's API, and `phase1/ui-alerts` through the web Alerts view. |
 | 36 | **AdGuard**: `bootyctl platform dns --adguard --adguard-replicas 2`. | `phase1/dns-config`<br>`phase1/adguard` | AdGuard is pinned to 10.77.0.201 and 10.77.0.202 before bootstrap. `phase1/dns-config` also checks that Booty refuses the ingress VIP, 10.77.0.200, as an AdGuard IP (B7), and `phase1/envoy-vip` that MetalLB reserves it for Envoy. |
-| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero`<br>`phase1/velero-fsb` | B22: `phase1/velero-fsb` also backs up a local-path claim, and its data does not come back. |
+| 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero`<br>`phase1/velero-fsb` | `phase1/velero-fsb` also backs up a local-path claim, and its data comes back. |
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: the lab always passes `--booty-image`, so `phase1/default-image-not-latest` runs a bootstrap without it in-process, with `BOOTY_IMAGE` set, and checks that `platform status` prints the image. B23: in solo mode the spegel row reads `on` and adds `(fleet only: deploys at fleet promote)`. |
 | 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/spegel-healthy`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. `join` finds node2's zfs module and labels node2 `booty.dev/zfs=true` (Z2). B23: Booty deploys Spegel at `fleet promote`, and Spegel is Ready only once it has a peer on node2, so `phase1/spegel-healthy` runs after the join. |
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. A3: `--authAdmins` is split on whitespace only. |

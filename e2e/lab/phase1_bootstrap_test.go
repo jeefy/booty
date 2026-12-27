@@ -785,11 +785,12 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 	})
 
 	// B22: Booty's Velero backs pod volumes up with its file-system backup
-	// (defaultVolumesToFsBackup), which skips volumes on hostPath PVs, and
-	// local-path provisions hostPath PVs. Back a local-path claim up,
-	// delete its namespace, restore it and read the marker back. The
-	// podvolumebackups.yaml artifact shows whether Velero backed the
-	// volume up at all.
+	// (defaultVolumesToFsBackup), which skips every hostPath PV. Booty's
+	// local-path class makes local PVs (its defaultVolumeType annotation),
+	// which the kubelet mounts into the pod's volumes directory, where the
+	// node-agent reads them. Check that the claim's PV is local, back the
+	// claim up, delete its namespace, restore it and read the marker back.
+	// The podvolumebackups.yaml artifact shows what Velero backed up.
 	l.Item(t, "velero-fsb", 30*time.Minute, func(c *labtest.C) {
 		need(c, "velero")
 		ctx := c.Ctx()
@@ -810,6 +811,13 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("create %s: %v", ns, err)
 		}
 		holderReady("before the backup")
+		pv, err := l.Node1.Kubectl(ctx, "-n", ns, "get", "pvc", "data", "-o", "jsonpath={.spec.volumeName}")
+		if pv = strings.TrimSpace(pv); err != nil || pv == "" {
+			c.Fatalf("PVC %s/data is not bound (%q, %v)", ns, pv, err)
+		}
+		if path, err := l.Node1.Kubectl(ctx, "get", "pv", pv, "-o", "jsonpath={.spec.local.path}"); err != nil || strings.TrimSpace(path) == "" {
+			c.Errorf("B22: PV %s of the local-path claim %s/data is not a local volume (%v), and Velero's file-system backup skips hostPath PVs", pv, ns, err)
+		}
 		if _, err := l.Node1.Kubectl(ctx, "-n", ns, "exec", "holder", "--", "sh", "-c", "printf %s "+value+" > "+marker); err != nil {
 			c.Fatalf("write %s: %v", marker, err)
 		}
@@ -821,6 +829,11 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			c.Artifact("podvolumebackups.yaml", []byte(out))
 		} else {
 			c.Logf("list PodVolumeBackups: %v", err)
+		}
+		if phases, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "podvolumebackups.velero.io", "-l", "velero.io/backup-name="+backup, "-o", "jsonpath={.items[*].status.phase}"); err != nil {
+			c.Logf("list PodVolumeBackup phases: %v", err)
+		} else if phases = strings.TrimSpace(phases); phases != "Completed" {
+			c.Errorf("B22: Backup %s has PodVolumeBackups in phases %q, want one Completed; see podvolumebackups.yaml", backup, phases)
 		}
 		if _, err := l.Node1.Kubectl(ctx, "delete", "namespace", ns, "--wait=true", "--timeout=5m"); err != nil {
 			c.Fatalf("delete %s: %v", ns, err)

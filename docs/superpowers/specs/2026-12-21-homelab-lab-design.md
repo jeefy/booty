@@ -471,7 +471,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - B19: kured never reboots a node under Prometheus monitoring: with no `--alert-filter-regexp` every firing alert blocks it, and Watchdog always fires
   - B20: the descheduler's DefaultEvictor `namespaceFilter` is not a v0.37.0 field, and v0.37.0 decodes each plugin's args strictly (`pkg/api/v1alpha2/conversion.go:40`, `EnableStrict`), so every run of the descheduler CronJob fails (BackoffLimitExceeded)
   - B21: CronJobFailedNoRecovery never fires for a CronJob that never succeeded
-  - B22: Velero's file-system backup may skip the data of local-path (hostPath) volumes (unverified; a lab item decides)
+  - B22: Velero's file-system backup skips the data of local-path volumes: local-path v0.0.35 makes hostPath PVs unless the class asks for local ones, and Velero skips every hostPath PV
   - B23: Spegel is Ready only with a peer on another node, so on a one-node solo platform it restarts every 180 s and its Application stays Progressing
   - B24: k0s's containerd reads no `hosts.toml`: containerd 2.3 pulls through its transfer service, which takes the default `config_path` list as one directory, so Spegel and the lab's docker.io cache are never asked
 - **Z (zfs):**
