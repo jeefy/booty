@@ -54,10 +54,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase6/deny-ws2
-  defect: F15
-  issue: https://github.com/jeefy/booty/issues/130
-  reason: bootyctl fleet enrollments deny (POST /api/fleet/enrollmentrequests/<name>/deny, pkg/server/fleet_api.go fleetDecide) sends Flight Control's PUT /api/v1/enrollmentrequests/<name>/approval with approved false, and Flight Control 1.4.1 acts only on approved true (internal/service/enrollmentrequest/handler.go ApproveEnrollmentRequest), so it stores nothing and answers 200 with the request's empty approval (null); bootyctl prints "denied <name>" while the request stays Pending, with no status.approval and no Denied condition, and `enrollments list --state denied` (pkg/fleet/resources.go State) never shows it
 - id: phase6/console
   defect: F17
   issue: https://github.com/jeefy/booty/issues/132

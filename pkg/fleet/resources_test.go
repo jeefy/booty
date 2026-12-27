@@ -44,6 +44,13 @@ func TestEnrollmentRequestsListApproveDeny(t *testing.T) {
 	if _, err := c.ApproveEnrollmentRequest(ctx, "gone", fleet.Approval{Approved: false}); err != nil {
 		t.Fatal(err)
 	}
+	if e, _ := c.GetEnrollmentRequest(ctx, "gone"); e.State() != "Pending" {
+		t.Fatalf("approved: false made gone %s; Flight Control 1.4.1 ignores it", e.State())
+	}
+	denied, err := c.DenyEnrollmentRequest(ctx, "gone", "denied by admin via Booty", now)
+	if err != nil || denied.State() != "Denied" {
+		t.Fatalf("deny gone: %+v %v", denied, err)
+	}
 	pending, _ := c.ListEnrollmentRequests(ctx, "Pending")
 	if len(pending) != 1 || pending[0].Metadata.Name != "new" {
 		t.Fatalf("pending %+v", pending)
@@ -51,6 +58,15 @@ func TestEnrollmentRequestsListApproveDeny(t *testing.T) {
 	e, err := c.GetEnrollmentRequest(ctx, "gone")
 	if err != nil || e.State() != "Denied" {
 		t.Fatalf("gone %v %v", e, err)
+	}
+	if cd := e.Status.Conditions[len(e.Status.Conditions)-1]; cd.Reason != "DeniedByBooty" || cd.Message != "denied by admin via Booty" || !cd.LastTransitionTime.Equal(now.Truncate(time.Second)) {
+		t.Fatalf("Denied condition %+v", cd)
+	}
+	if _, err := c.DenyEnrollmentRequest(ctx, "gone", "again", now); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := c.GetEnrollmentRequest(ctx, "gone"); len(e.Status.Conditions) != 1 || e.Status.Conditions[0].Message != "again" {
+		t.Fatalf("a second deny added a condition: %+v", e.Status.Conditions)
 	}
 	if fk.Approvals["old"].Labels["ring"] != "canary" {
 		t.Fatalf("approval body %+v", fk.Approvals)

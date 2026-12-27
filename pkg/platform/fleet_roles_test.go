@@ -46,6 +46,7 @@ func TestDexFleetClientGrantsOrgAdmin(t *testing.T) {
 	defer fk.Close()
 	fk.Groups = groups
 	fk.AddER("dev1", nil, time.Now())
+	fk.AddER("dev2", nil, time.Now())
 	fk.AddDevice("ws1", nil, "Online", time.Now())
 	fk.AddDevice("ws2", nil, "Online", time.Now())
 	c, err := fleet.New(fk.Config())
@@ -55,6 +56,9 @@ func TestDexFleetClientGrantsOrgAdmin(t *testing.T) {
 	ctx := context.Background()
 	if _, err := c.ApproveEnrollmentRequest(ctx, "dev1", fleet.Approval{Approved: true}); err != nil {
 		t.Errorf("approve with groups %q: %v", groups, err)
+	}
+	if _, err := c.DenyEnrollmentRequest(ctx, "dev2", "denied by admin via Booty", time.Now()); err != nil {
+		t.Errorf("deny with groups %q: %v", groups, err)
 	}
 	if _, err := c.CreateEnrollmentBundle(ctx, fleet.BundleOptions{TTL: time.Hour}); err != nil {
 		t.Errorf("enrollment bundle with groups %q: %v", groups, err)

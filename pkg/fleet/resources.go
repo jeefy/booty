@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -245,7 +246,8 @@ type Approval struct {
 	ReplaceLabels bool `json:"replaceLabels,omitempty"`
 }
 
-// ApproveEnrollmentRequest approves or denies a request.
+// ApproveEnrollmentRequest sends an approval. Flight Control 1.4.1 acts
+// only on Approved: true; DenyEnrollmentRequest denies.
 func (c *Client) ApproveEnrollmentRequest(ctx context.Context, name string, a Approval) (*ApprovalStatus, error) {
 	p, err := one("enrollmentrequests", name)
 	if err != nil {
@@ -253,6 +255,48 @@ func (c *Client) ApproveEnrollmentRequest(ctx context.Context, name string, a Ap
 	}
 	var st ApprovalStatus
 	return &st, c.Do(ctx, http.MethodPut, p+"/approval", "", a, &st)
+}
+
+// DenyEnrollmentRequest sets the condition Denied=True (reason
+// DeniedByBooty) on a request through PUT .../status, which needs the
+// org-admin role. The agent stops enrolling on it. The request goes back
+// as Flight Control sent it, with only the Denied condition set or
+// replaced, so fields Booty does not model survive and every condition
+// keeps the fields the API requires.
+func (c *Client) DenyEnrollmentRequest(ctx context.Context, name, message string, now time.Time) (*EnrollmentRequest, error) {
+	p, err := one("enrollmentrequests", name)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := c.Get(ctx, p, &raw); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var er map[string]any
+	if err := dec.Decode(&er); err != nil {
+		return nil, fmt.Errorf("enrollment request %s: %w", name, err)
+	}
+	st, _ := er["status"].(map[string]any)
+	if st == nil {
+		st = map[string]any{}
+		er["status"] = st
+	}
+	conds := []any{}
+	old, _ := st["conditions"].([]any)
+	for _, cd := range old {
+		if m, _ := cd.(map[string]any); m["type"] == "Denied" {
+			continue
+		}
+		conds = append(conds, cd)
+	}
+	st["conditions"] = append(conds, map[string]any{
+		"type": "Denied", "status": "True", "reason": "DeniedByBooty", "message": message,
+		"lastTransitionTime": now.UTC().Format(time.RFC3339),
+	})
+	var out EnrollmentRequest
+	return &out, c.Do(ctx, http.MethodPut, p+"/status", "", er, &out)
 }
 
 // DeviceQuery filters ListDevices.

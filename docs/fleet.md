@@ -113,7 +113,7 @@ Booty does not build images.
 | GET | `/api/fleet/enrollmentrequests?state=pending\|approved\|denied` | viewer |
 | GET | `/api/fleet/enrollmentrequests/<name>` | viewer |
 | POST | `/api/fleet/enrollmentrequests/<name>/approve` `{labels, fleet, replaceLabels}` | operator |
-| POST | `/api/fleet/enrollmentrequests/<name>/deny` | operator |
+| POST | `/api/fleet/enrollmentrequests/<name>/deny` (sets the `Denied` condition; returns the request with `state`) | operator |
 | POST | `/api/fleet/enrollment-bundles` `{ttl, labels}` | operator |
 | GET | `/api/fleet/devices?labelSelector=&status=&updated=&fleet=` | viewer |
 | GET | `/api/fleet/devices/<name>` | viewer |

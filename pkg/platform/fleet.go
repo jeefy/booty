@@ -45,8 +45,8 @@ const (
 	FleetInstallerRoleGroup = "flightctl-installer"
 	// FleetOrgAdminRoleGroup is Flight Control's org-admin role: every
 	// resource in the organization. Booty resumes and decommissions
-	// devices, which flightctl-operator and flightctl-installer may not
-	// do (F16).
+	// devices and marks enrollment requests denied, which
+	// flightctl-operator and flightctl-installer may not do (F16, F15).
 	FleetOrgAdminRoleGroup = "flightctl-org-admin"
 	// FleetClientSecretName (namespace flightctl, keys clientID and
 	// clientSecret) is the OIDC client Booty uses (client_credentials).

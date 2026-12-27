@@ -109,8 +109,8 @@ func fleetRouteFor(method string, parts []string) fleetHandler {
 		}
 	case n == 3 && parts[0] == "enrollmentrequests" && post && (parts[2] == "approve" || parts[2] == "deny"):
 		approve := parts[2] == "approve"
-		return func(_ *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
-			fleetDecide(c, w, r, parts[1], approve)
+		return func(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request) {
+			fleetDecide(s, c, w, r, parts[1], approve)
 		}
 	case n == 1 && parts[0] == "enrollment-bundles" && post:
 		return fleetCreateBundle
@@ -222,7 +222,7 @@ type fleetDecision struct {
 	Replace bool   `json:"replaceLabels,omitempty"`
 }
 
-func fleetDecide(c *fleet.Client, w http.ResponseWriter, r *http.Request, name string, approve bool) {
+func fleetDecide(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Request, name string, approve bool) {
 	var d fleetDecision
 	if err := decodeOptional(w, r, &d); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
@@ -238,40 +238,46 @@ func fleetDecide(c *fleet.Client, w http.ResponseWriter, r *http.Request, name s
 		writeError(w, http.StatusConflict, fmt.Sprintf("enrollment request %s is already %s", name, strings.ToLower(st)))
 		return
 	}
-	a := fleet.Approval{Approved: approve}
-	if approve {
-		labels := map[string]string{}
-		for k, v := range d.Labels {
-			if v != "" {
+	if !approve {
+		// Flight Control ignores an approval with approved: false (F15).
+		e, err := c.DenyEnrollmentRequest(ctx, name, "denied by "+auth.Actor(r)+" via Booty", s.now())
+		if err != nil {
+			fleetError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, fleetERView{*e, e.State()})
+		return
+	}
+	labels := map[string]string{}
+	for k, v := range d.Labels {
+		if v != "" {
+			labels[k] = v
+		}
+	}
+	if d.Fleet != "" {
+		f, err := c.GetFleet(ctx, d.Fleet)
+		if err != nil {
+			fleetError(w, err)
+			return
+		}
+		if f.Spec.Selector != nil {
+			for k, v := range f.Spec.Selector.MatchLabels {
+				if cur, ok := labels[k]; ok && cur != v {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("label %s=%s conflicts with fleet %s's selector (%s=%s)", k, cur, d.Fleet, k, v))
+					return
+				}
 				labels[k] = v
 			}
 		}
-		if d.Fleet != "" {
-			f, err := c.GetFleet(ctx, d.Fleet)
-			if err != nil {
-				fleetError(w, err)
-				return
-			}
-			if f.Spec.Selector != nil {
-				for k, v := range f.Spec.Selector.MatchLabels {
-					if cur, ok := labels[k]; ok && cur != v {
-						writeError(w, http.StatusBadRequest, fmt.Sprintf("label %s=%s conflicts with fleet %s's selector (%s=%s)", k, cur, d.Fleet, k, v))
-						return
-					}
-					labels[k] = v
-				}
-			}
-			if _, ok := labels["fleet"]; !ok {
-				labels["fleet"] = d.Fleet
-			}
+		if _, ok := labels["fleet"]; !ok {
+			labels["fleet"] = d.Fleet
 		}
-		if err := validLabels(labels); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		a.Labels, a.ReplaceLabels = labels, d.Replace
 	}
-	st, err := c.ApproveEnrollmentRequest(ctx, name, a)
+	if err := validLabels(labels); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st, err := c.ApproveEnrollmentRequest(ctx, name, fleet.Approval{Approved: true, Labels: labels, ReplaceLabels: d.Replace})
 	fleetReply(w, st, err)
 }
 

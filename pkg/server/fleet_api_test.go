@@ -78,7 +78,7 @@ func TestFleetAPIEnrollmentQueue(t *testing.T) {
 	if w := fleetDo(s, "POST", "/api/fleet/enrollmentrequests/dev2/approve", `{"fleet":"nope"}`); w.Code != 404 {
 		t.Fatalf("missing fleet: %d %s", w.Code, w.Body)
 	}
-	if w := fleetDo(s, "POST", "/api/fleet/enrollmentrequests/dev2/deny", ""); w.Code != 200 || fk.Approvals["dev2"].Approved {
+	if w := fleetDo(s, "POST", "/api/fleet/enrollmentrequests/dev2/deny", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"Denied"`) {
 		t.Fatalf("deny: %d %s", w.Code, w.Body)
 	}
 	if w := fleetDo(s, "GET", "/api/fleet/enrollmentrequests/nope", ""); w.Code != 404 {
@@ -86,6 +86,35 @@ func TestFleetAPIEnrollmentQueue(t *testing.T) {
 	}
 	if w := fleetDo(s, "GET", "/api/fleet/bogus", ""); w.Code != 404 {
 		t.Fatalf("bogus: %d", w.Code)
+	}
+}
+
+// TestFleetDenyMarksRequestDenied checks F15: Flight Control 1.4.1
+// ignores an approval with approved: false, so a deny sets the condition
+// Denied=True through the status subresource.
+func TestFleetDenyMarksRequestDenied(t *testing.T) {
+	s, fk := fleetTestServer(t)
+	fk.AddER("dev2", nil, time.Now())
+	if w := fleetDo(s, "POST", "/api/fleet/enrollmentrequests/dev2/deny", ""); w.Code != 200 {
+		t.Fatalf("deny: %d %s", w.Code, w.Body)
+	}
+	if w := fleetDo(s, "GET", "/api/fleet/enrollmentrequests?state=denied", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"dev2"`) {
+		t.Errorf("denied requests: %d %s, want dev2", w.Code, w.Body)
+	}
+	fk.Mu.Lock()
+	st := fk.ERs["dev2"].Status
+	fk.Mu.Unlock()
+	var denied *fleet.Condition
+	for i, c := range st.Conditions {
+		if c.Type == "Denied" {
+			denied = &st.Conditions[i]
+		}
+	}
+	if denied == nil || denied.Status != "True" || denied.Reason == "" || !strings.Contains(denied.Message, "via Booty") || denied.LastTransitionTime == nil {
+		t.Fatalf("stored status %+v, want a condition Denied=True with a reason, a message and a time", st)
+	}
+	if w := fleetDo(s, "POST", "/api/fleet/enrollmentrequests/dev2/approve", ""); w.Code != 409 {
+		t.Errorf("approve after deny: %d %s, want 409", w.Code, w.Body)
 	}
 }
 

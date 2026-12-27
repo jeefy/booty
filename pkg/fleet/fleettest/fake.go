@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -329,10 +331,31 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		var a fleet.Approval
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		s.Approvals[parts[1]] = a
+		// Flight Control 1.4.1 acts only on approved: true, and answers
+		// with the approval the request already has.
+		if !a.Approved {
+			write(w, 200, e.Status.Approval)
+			return
+		}
 		now := time.Now().UTC()
 		st := &fleet.ApprovalStatus{Approved: a.Approved, Labels: a.Labels, ApprovedBy: "booty", ApprovedAt: &now}
 		e.Status.Approval = st
 		write(w, 200, st)
+	case parts[0] == "enrollmentrequests" && len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodPut:
+		e, ok := s.ERs[parts[1]]
+		if !ok {
+			notFound(w)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if err := validERStatus(b, parts[1]); err != nil {
+			write(w, 400, map[string]any{"code": 400, "message": err.Error()})
+			return
+		}
+		var body fleet.EnrollmentRequest
+		_ = json.Unmarshal(b, &body)
+		e.Status = body.Status
+		write(w, 200, e)
 	case parts[0] == "devices" && len(parts) == 1 && get:
 		out := []fleet.Device{}
 		for _, d := range items(s.Devices) {
@@ -545,6 +568,50 @@ func (s *Server) authorize(r *http.Request) int {
 		return http.StatusForbidden
 	}
 	return http.StatusOK
+}
+
+// validERStatus checks a PUT /enrollmentrequests/<name>/status body as
+// Flight Control 1.4.1 does: a whole EnrollmentRequest (its store picks
+// the row by metadata.name), whose conditions carry every field the
+// openapi requires.
+func validERStatus(raw []byte, name string) error {
+	var er struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec *struct {
+			CSR string `json:"csr"`
+		} `json:"spec"`
+		Status *struct {
+			Conditions []map[string]any `json:"conditions"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &er); err != nil {
+		return err
+	}
+	switch {
+	case er.APIVersion == "" || er.Kind != "EnrollmentRequest":
+		return errors.New("apiVersion and kind EnrollmentRequest are required")
+	case er.Metadata.Name != name:
+		return fmt.Errorf("metadata.name %q is not %q", er.Metadata.Name, name)
+	case er.Spec == nil || er.Spec.CSR == "":
+		return errors.New("spec.csr is required")
+	case er.Status == nil || er.Status.Conditions == nil:
+		return errors.New("status.conditions is required")
+	}
+	for _, c := range er.Status.Conditions {
+		for _, k := range []string{"type", "status", "lastTransitionTime", "reason", "message"} {
+			if v, _ := c[k].(string); v == "" {
+				return fmt.Errorf("condition %v lacks %s", c["type"], k)
+			}
+		}
+		if st := c["status"]; st != "True" && st != "False" && st != "Unknown" {
+			return fmt.Errorf("condition %v has status %v", c["type"], st)
+		}
+	}
+	return nil
 }
 
 var (

@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
-| `phase6/deny-ws2` | F15 | `bootyctl fleet enrollments deny` sends an approval with `approved: false`, which Flight Control 1.4.1 ignores, so the request stays Pending while bootyctl prints `denied`. |
 | `phase6/console` | F17 | With `--notty` Booty gives the console session no command, so the agent's `sudo` prints its usage and exits 1. |
 | `phase7/enable-telemetry` | F18 | The collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. The item records F18 and commits the gate's opt-out. |
 | `phase7/fleet-telemetry` | F19 | Flight Control rejects the `{{.DEVICE_ID}}` of the certificate request Booty puts in the fleet template (400). The item also records F20 and applies the lab's own telemetry provider, which sends to port 443. |
@@ -266,7 +265,6 @@ The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
   - F12: an override is ignored while the image check is running or has errored. `phase8/apply-override-check-error`.
-  - F15: Flight Control ignores the approval `enrollments deny` sends. `phase6/deny-ws2`.
   - F17: a `--notty` console session gets no command. `phase6/console`.
   - F18: the collector image refuses Booty's telemetry values while a feature gate is on, so the collector crash-loops. `phase7/enable-telemetry`, which commits the gate's opt-out.
   - F19: Flight Control rejects the collector certificate request Booty puts in the fleet template, and the request is not in the agent's certs.d schema either. `phase7/fleet-telemetry`, `phase7/otel-cert`.
@@ -341,7 +339,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 82 | Web ZFS section: pools, disks, snapshots and job progress render, and destructive actions require the typed name. | `phase5/ui-pools`<br>`phase5/ui-pool-vdevs`<br>`phase5/ui-disks`<br>`phase5/ui-snapshots`<br>`phase5/ui-snapshots-browse`<br>`phase5/job-progress-pct`<br>`phase5/ui-job-progress`<br>`phase5/job-progress-done`<br>`phase5/ui-destructive-confirm` | Playwright. |
 | 86 | `bootyctl platform fleet --enable --domain fleet.<domain>`. All flightctl pods are Ready. The home page shows Flight Control status. | `phase6/fleet-enable`<br>`phase6/fleet-home-status`<br>`phase6/fleet-status-oidc` | The lab adds `--db-size 2Gi`: the tank cannot hold Booty's 10Gi default. The database goes on zfs-dataset, phase 4's default class, which needs F14's `fsGroup`. |
 | 88 | `bootyctl fleet bundle --ttl 7d -l site=home --format qr` (also try `ignition`). On ws1, use an image with `flightctl-agent` layered in (fleet.md). | `phase6/bundle-ignition`<br>`phase6/enroll-ws1-qr` | The workstation images layer in `flightctl-agent` (`hack/lab/ws`). |
-| 89 | `bootyctl fleet enrollments` shows ws1. Run `approve <name> --fleet bluefin --ring canary`. | `phase6/approve-ws1`<br>`phase6/deny-ws2`<br>`phase6/reenroll-ws2` | ws2 is the second VM. It is denied, then enrolls again for the rollout. F15: the deny is ignored. |
+| 89 | `bootyctl fleet enrollments` shows ws1. Run `approve <name> --fleet bluefin --ring canary`. | `phase6/approve-ws1`<br>`phase6/deny-ws2`<br>`phase6/reenroll-ws2` | ws2 is the second VM. It is denied, then enrolls again for the rollout. |
 | 91 | `bootyctl fleet fleets apply -f bluefin.yaml` with 2+ devices. `rollout bluefin` shows per-batch progress. | `phase6/fleet-apply-first`<br>`phase6/rollout-v2`<br>`phase6/v3-bad-suspends`<br>`phase6/resume` | F1: the fleet is applied before any device enrolls. The bad image is v3. |
 | 93 | `bootyctl fleet fleets rollback bluefin --to <v> --confirm bluefin`. Expected: devices return to the old image. *Risk: a bricked fleet.* | `phase6/rollback-v1` |  |
 | 94 | `bootyctl fleet devices rendered <name>` shows drift after a local edit on ws1. `devices resume <name>` works. | `phase6/rendered-resume` |  |
