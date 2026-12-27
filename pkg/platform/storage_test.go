@@ -312,16 +312,15 @@ func TestDemocraticCSIAppAppliesOutOfSyncOnly(t *testing.T) {
 
 // TestDemocraticCSIChartRendersClassSyncOptions renders the pinned
 // democratic-csi chart with Booty's values (Z5): the chart passes the
-// per-class annotations through and merges its default-class annotation
-// into them.
+// per-class annotations through, and its merge of the default-class
+// annotation keeps Booty's explicit "true" or "false".
 func TestDemocraticCSIChartRendersClassSyncOptions(t *testing.T) {
 	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
 	for _, tc := range []struct {
-		release, values, class string
-		wantDefault            bool
+		release, values, class, wantDefault string
 	}{
-		{"democratic-csi-dataset", "storage/values-dataset.yaml", StorageClassDataset, true},
-		{"democratic-csi-zvol", "storage/values-zvol.yaml", StorageClassZvol, false},
+		{"democratic-csi-dataset", "storage/values-dataset.yaml", StorageClassDataset, "true"},
+		{"democratic-csi-zvol", "storage/values-zvol.yaml", StorageClassZvol, "false"},
 	} {
 		// Argo CD uses the Application name as the release name.
 		docs := helmTemplate(t, tc.release, StorageNamespace, "democratic-csi", "https://democratic-csi.github.io/charts/",
@@ -335,8 +334,151 @@ func TestDemocraticCSIChartRendersClassSyncOptions(t *testing.T) {
 		if got := ann["argocd.argoproj.io/sync-options"]; got != "Force=true,Replace=true" {
 			t.Errorf("%s: StorageClass %s sync-options annotation = %v, want Force=true,Replace=true", tc.release, tc.class, got)
 		}
-		if got := ann["storageclass.kubernetes.io/is-default-class"] == "true"; got != tc.wantDefault {
-			t.Errorf("%s: StorageClass %s default class %v, want %v (annotations %v)", tc.release, tc.class, got, tc.wantDefault, ann)
+		if got := ann["storageclass.kubernetes.io/is-default-class"]; got != tc.wantDefault {
+			t.Errorf("%s: StorageClass %s is-default-class = %#v, want %q (annotations %v)", tc.release, tc.class, got, tc.wantDefault, ann)
+		}
+	}
+}
+
+// compareOptionsAnnotation picks Argo CD's diff for one Application.
+const compareOptionsAnnotation = "argocd.argoproj.io/compare-options"
+
+// argoAppMeta is the part of a rendered Argo CD Application that the
+// diff tests of defect Z5 read.
+type argoAppMeta struct {
+	Kind     string `yaml:"kind"`
+	Metadata struct {
+		Name        string            `yaml:"name"`
+		Namespace   string            `yaml:"namespace"`
+		Annotations map[string]string `yaml:"annotations"`
+		Finalizers  []string          `yaml:"finalizers"`
+	} `yaml:"metadata"`
+	Spec struct {
+		SyncPolicy struct {
+			SyncOptions []string `yaml:"syncOptions"`
+		} `yaml:"syncPolicy"`
+	} `yaml:"spec"`
+}
+
+// TestDemocraticCSIAppsUseClientSideDiff checks defect Z5: Argo CD 3.6
+// diffs an Application with ServerSideApply=true by a server-side apply
+// dry run, which the API server rejects for a changed reclaimPolicy, so the
+// App's comparison fails and Argo CD never syncs the change. Both
+// democratic-csi Apps opt out with compare-options ServerSideDiff=false.
+// The annotation must stay a metadata key next to the cascade-delete
+// finalizer that RenderAddonFiles inserts after the same line.
+func TestDemocraticCSIAppsUseClientSideDiff(t *testing.T) {
+	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
+	for _, name := range []string{"democratic-csi-dataset", "democratic-csi-zvol"} {
+		f := "argocd-apps/" + name + ".yaml"
+		var app argoAppMeta
+		if err := yaml.Unmarshal(files[f], &app); err != nil {
+			t.Fatalf("%s: %v\n%s", f, err, files[f])
+		}
+		md := app.Metadata
+		if app.Kind != "Application" || md.Name != name || md.Namespace != "argocd" {
+			t.Errorf("%s: kind %q, name %q, namespace %q; want Application, %s, argocd:\n%s", f, app.Kind, md.Name, md.Namespace, name, files[f])
+		}
+		if got := md.Annotations[compareOptionsAnnotation]; got != "ServerSideDiff=false" {
+			t.Errorf("%s: annotation %s = %q, want ServerSideDiff=false", f, compareOptionsAnnotation, got)
+		}
+		if !slices.Contains(md.Finalizers, cascadeFinalizer) {
+			t.Errorf("%s: finalizers %q lack %s", f, md.Finalizers, cascadeFinalizer)
+		}
+	}
+}
+
+// TestOnlyDemocraticCSIAppsSkipServerSideDiff keeps the Server-Side Diff
+// opt-out of defect Z5 to the two democratic-csi Applications. Every other
+// Application of a fully enabled repo keeps Argo CD's default, the
+// Server-Side Diff (B14), and every Application, the two included, still
+// applies with ServerSideApply=true.
+func TestOnlyDemocraticCSIAppsSkipServerSideDiff(t *testing.T) {
+	st := fleetState()
+	st.Networking.MetalLBPool = "10.0.0.200-10.0.0.210"
+	st.Monitoring = MonitoringPrometheus
+	st.GiteaDB = GiteaDBPostgres
+	st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled = true, true
+	st.Addons.Backups.Enabled = true
+	st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", DefaultClass: StorageDefaultDataset, Zvol: true}
+	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	optOut := map[string]bool{"argocd-apps/democratic-csi-dataset.yaml": true, "argocd-apps/democratic-csi-zvol.yaml": true}
+	for p := range optOut {
+		if _, ok := files[p]; !ok {
+			t.Fatalf("%s not rendered", p)
+		}
+	}
+	n := 0
+	for p, b := range files {
+		if !strings.HasPrefix(p, "argocd-apps/") {
+			continue
+		}
+		n++
+		var app argoAppMeta
+		if err := yaml.Unmarshal(b, &app); err != nil {
+			t.Fatalf("%s: %v\n%s", p, err, b)
+		}
+		got, has := app.Metadata.Annotations[compareOptionsAnnotation]
+		if want := optOut[p]; has != want {
+			t.Errorf("%s: has annotation %s %v (%q), want %v", p, compareOptionsAnnotation, has, got, want)
+		}
+		if !slices.Contains(app.Spec.SyncPolicy.SyncOptions, "ServerSideApply=true") {
+			t.Errorf("%s: syncOptions %q lack ServerSideApply=true", p, app.Spec.SyncPolicy.SyncOptions)
+		}
+	}
+	if n < 20 {
+		t.Fatalf("checked only %d Applications, want at least 20", n)
+	}
+}
+
+// TestRenderStorageClassExplicitDefault checks the default-class half of
+// defect Z5. The chart adds is-default-class "true" to the default class
+// only, and Argo CD's diff does not notice an annotation that disappears
+// from the desired state, so after a --default-class change the old class
+// would stay a default class. Booty sets the annotation on both classes,
+// "true" or "false", so a change is a changed value Argo CD syncs.
+func TestRenderStorageClassExplicitDefault(t *testing.T) {
+	for _, tc := range []struct {
+		def                   StorageDefaultClass
+		wantDataset, wantZvol string
+	}{
+		{StorageDefaultDataset, "true", "false"},
+		{StorageDefaultZvol, "false", "true"},
+		{StorageDefaultNone, "false", "false"},
+	} {
+		st := storageTestState()
+		st.Addons.Storage.DefaultClass = tc.def
+		files := RenderAddonFiles("http://gitea/homelab.git", st)
+		for _, fc := range []struct{ f, want string }{
+			{"storage/values-dataset.yaml", tc.wantDataset},
+			{"storage/values-zvol.yaml", tc.wantZvol},
+		} {
+			f, want := fc.f, fc.want
+			var v struct {
+				StorageClasses []struct {
+					Name         string         `yaml:"name"`
+					DefaultClass bool           `yaml:"defaultClass"`
+					Annotations  map[string]any `yaml:"annotations"`
+				} `yaml:"storageClasses"`
+			}
+			if err := yaml.Unmarshal(files[f], &v); err != nil {
+				t.Fatalf("default %q, %s: %v\n%s", tc.def, f, err, files[f])
+			}
+			if len(v.StorageClasses) != 1 {
+				t.Fatalf("default %q, %s: %d storageClasses, want 1:\n%s", tc.def, f, len(v.StorageClasses), files[f])
+			}
+			sc := v.StorageClasses[0]
+			// Decoded as any, so a YAML bool fails here: the API server
+			// takes only strings as annotation values.
+			if got := sc.Annotations["storageclass.kubernetes.io/is-default-class"]; got != want {
+				t.Errorf("default %q, %s: class %s has is-default-class %#v, want %q", tc.def, f, sc.Name, got, want)
+			}
+			if sc.DefaultClass != (want == "true") {
+				t.Errorf("default %q, %s: class %s has defaultClass %v, want %v", tc.def, f, sc.Name, sc.DefaultClass, want == "true")
+			}
 		}
 	}
 }

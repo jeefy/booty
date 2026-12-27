@@ -39,6 +39,12 @@ const (
 	// use ServerSideApply=true, and 3.6 is the first release that diffs those
 	// with Server-Side Diff by default. Earlier releases default to a
 	// structured-merge diff whose compiled-in schema lags Kubernetes (B14).
+	// The two democratic-csi Applications opt out with compare-options
+	// ServerSideDiff=false (defect Z5, storage_templates.go). From 3.6 that
+	// selects the client-side diff, not the structured-merge diff 3.6
+	// dropped, so B14 does not come back for them. Recheck the opt-out when
+	// bumping: argoproj/argo-cd#29348 tracks the server-side diff of
+	// immutable fields.
 	ArgoCDInstallVersion = "v3.6.7"
 
 	// DefaultArgoCDInstallURL is the pinned upstream Argo CD install manifest applied

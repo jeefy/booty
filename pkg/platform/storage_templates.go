@@ -84,6 +84,16 @@ func renderDemocraticCSIApp(name, repoURL, valuesPath string) string {
 	app := renderMultiSourceApp(name, StorageNamespace,
 		"https://democratic-csi.github.io/charts/", "democratic-csi", DemocraticCSIChartVersion,
 		repoURL, valuesPath)
+	// Argo CD 3.6 diffs an App with ServerSideApply=true by a server-side
+	// apply dry run, and the API server rejects a changed reclaimPolicy of
+	// the StorageClass in that dry run: the comparison fails, and Argo CD
+	// never syncs the change (defect Z5, argoproj/argo-cd#29348; revisit
+	// when a release has argoproj/argo-cd#30968). ServerSideDiff=false
+	// makes Argo CD diff these two Apps client-side; they still apply
+	// server-side. RenderAddonFiles inserts the cascade-delete finalizers
+	// after the same namespace line, so both stay keys of metadata.
+	app = strings.Replace(app, "\n  namespace: argocd\n",
+		"\n  namespace: argocd\n  annotations:\n    argocd.argoproj.io/compare-options: ServerSideDiff=false\n", 1)
 	// The VolumeSnapshotClass needs the snapshot-controller CRDs, which a
 	// sibling App installs; skip dry-run until they exist. A sync applies
 	// only what is out of sync, so the Force=true,Replace=true
@@ -129,11 +139,14 @@ storageClasses:
   - name: %[5]s
     defaultClass: %[6]t
     # reclaimPolicy is immutable, like the class's provisioner, parameters
-    # and volumeBindingMode: Argo CD deletes and recreates the class when
-    # one of them changes. Existing PersistentVolumes keep their own
-    # reclaim policy.
+    # and volumeBindingMode, so Argo CD deletes and recreates the class on
+    # any change to it. Existing PersistentVolumes keep their own reclaim
+    # policy. The chart marks only the default class, and Argo CD's diff
+    # does not see an annotation that disappears, so every class says
+    # "true" or "false": a --default-class change is a changed value.
     annotations:
       argocd.argoproj.io/sync-options: Force=true,Replace=true
+      storageclass.kubernetes.io/is-default-class: "%[6]t"
     reclaimPolicy: %[7]s
     volumeBindingMode: WaitForFirstConsumer
     allowVolumeExpansion: false
