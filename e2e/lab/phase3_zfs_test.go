@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/jeefy/booty/e2e/lab/infra"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/zfslab"
@@ -56,8 +57,12 @@ const (
 func phase3ZFS(t *testing.T, l *labtest.Lab) {
 	var scrubNS, scrubJob string
 	var replFull int64 // bytes of the full send, for the incremental check
+	build, buildErr := infra.LoadBuild(l.State)
 
 	l.Item(t, "agent-daemonset", 10*time.Minute, func(c *labtest.C) {
+		if buildErr != nil {
+			c.Fatalf("%v (run `hack/lab/lab up`)", buildErr)
+		}
 		zfsWait(c, "agent DaemonSet ready on node1 and node2", 9*time.Minute, 10*time.Second, func(ctx context.Context) error {
 			for _, n := range []string{labenv.Node1.Name, labenv.Node2.Name} {
 				if _, ready, err := zfsAgentPod(ctx, l, n); err != nil {
@@ -69,9 +74,20 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 			return nil
 		})
 		var ds struct {
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Name  string `json:"name"`
+							Image string `json:"image"`
+						} `json:"containers"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
 			Status struct {
 				Desired int `json:"desiredNumberScheduled"`
 				Ready   int `json:"numberReady"`
+				Updated int `json:"updatedNumberScheduled"`
 			} `json:"status"`
 		}
 		out := zfsKubectl(c, "-n", zfsNS, "get", "daemonset", "booty-zfs-agent", "-o", "json")
@@ -80,6 +96,21 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 		}
 		if ds.Status.Desired != 2 || ds.Status.Ready != 2 {
 			c.Errorf("daemonset booty-zfs-agent: desired %d ready %d, want 2 and 2 (node1 and node2 labelled booty.dev/zfs)", ds.Status.Desired, ds.Status.Ready)
+		}
+		// The phases must test the agent of the build the report names
+		// (images["booty"]); a resume moves the cluster onto it in
+		// upgrade-in-place.
+		if ds.Status.Updated != ds.Status.Desired {
+			c.Errorf("daemonset booty-zfs-agent: %d of %d pods updated, so the agent is still rolling out", ds.Status.Updated, ds.Status.Desired)
+		}
+		agent := "no agent container"
+		for _, ct := range ds.Spec.Template.Spec.Containers {
+			if ct.Name == "agent" {
+				agent = ct.Image
+			}
+		}
+		if agent != build.Image {
+			c.Errorf("daemonset booty-zfs-agent runs %s, want this run's Booty image %s (a resume that keeps the #104 SHA keeps the checkpoint's in-cluster image: use `run --fresh`)", agent, build.Image)
 		}
 	})
 

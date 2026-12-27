@@ -273,7 +273,7 @@ All three run under rootless podman, as `booty-lab-registry`, `booty-lab-cache` 
 - If the #104 SHA differs from the checkpoint's, the harness **upgrades the lab in place** before continuing. There is no flag for this, and an upgrade without a SHA change is not supported.
   - The lab Booty already runs the new binary, from the restart above.
   - Each running node gets the new `booty` and `bootyctl` where it has them, then its `booty.service` restarts.
-  - When node1 runs, the new image is re-synced with `platform bootstrap --booty-image`.
+  - When node1 runs, the new image is re-synced with `platform bootstrap --booty-image`. The harness then waits, up to 15 minutes, until every in-cluster workload on the Booty repository runs the new image and has rolled out (DaemonSet pods on a node the checkpoint left shut off excepted), and fails the resume otherwise.
 - A resume that keeps the #104 SHA but runs another lab build (another lab commit, or a dirty tree) does not upgrade the nodes. They keep the checkpoint's `booty`, `bootyctl` and in-cluster image, while the lab Booty runs the new build. The report then gets a note that names both images and points to `run --fresh`.
 - Every `--from` run is marked `resumed` in the report.
 - Time-bound credentials are minted inside each phase, never carried across a checkpoint. That covers join tokens, ID tokens and the 15-minute enrollment bundles.

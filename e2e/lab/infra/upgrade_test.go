@@ -2,6 +2,7 @@ package infra
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,6 +53,20 @@ func TestNodeBinaries(t *testing.T) {
 	}
 }
 
+func TestGoneNodes(t *testing.T) {
+	for _, tc := range []struct {
+		running, want []string
+	}{
+		{running: []string{"booty-lab-node1", "booty-lab-node2", "booty-lab-ws1"}},
+		{running: []string{"booty-lab-node1", "booty-lab-ws1", "booty-lab-ws2"}, want: []string{"node2"}},
+		{running: []string{"booty-lab-scratch"}, want: []string{"node1", "node2"}},
+	} {
+		if got := goneNodes(tc.running); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("goneNodes(%q) = %q, want %q", tc.running, got, tc.want)
+		}
+	}
+}
+
 func TestUpgradeInPlaceSkipsNonNodes(t *testing.T) {
 	env := labenv.NewEnv(labenv.State{Root: t.TempDir()})
 	env.Extra = map[string]string{"PATH": "/nonexistent"} // any ssh would fail
@@ -64,7 +79,9 @@ func TestUpgradeInPlaceSkipsNonNodes(t *testing.T) {
 // fakeNodeSSH stands in for ssh to the lab machines. It logs each script
 // as "ssh <target> <script>" to $FAKE/log and prints "restarted" for the
 // booty.service restart script on a target with a $FAKE/unit-<target>
-// file. fakeNodeSCP logs "scp <destination>".
+// file. Its n-th `kubectl get` prints $FAKE/workloads-<n>.json, or
+// $FAKE/workloads.json when that does not exist. fakeNodeSCP logs "scp
+// <destination>".
 const (
 	fakeNodeSSH = `#!/bin/sh
 while [ $# -gt 1 ] && [ "$2" != -- ]; do shift; done
@@ -73,6 +90,13 @@ shift 2 # <target> --, then bash -c <script>
 echo "ssh $target $3" >> "$FAKE/log"
 case "$3" in
 *"systemctl cat booty.service"*) [ ! -e "$FAKE/unit-$target" ] || echo restarted ;;
+*" kubectl get "*)
+	n=$(( $(cat "$FAKE/kubectl-calls" 2>/dev/null || echo 0) + 1 ))
+	echo "$n" > "$FAKE/kubectl-calls"
+	f="$FAKE/workloads-$n.json"
+	[ -e "$f" ] || f="$FAKE/workloads.json"
+	cat "$f"
+	;;
 esac
 `
 	fakeNodeSCP = `#!/bin/sh
@@ -87,22 +111,38 @@ echo "scp $last" >> "$FAKE/log"
 // returns before Booty listens: the re-sync must wait for /healthz. Before
 // phase 1's `bootyctl up` node1 has no booty.service and nothing listens
 // on :8080, so there is nothing to re-sync and phase 1's own bootstrap
-// passes the new image.
+// passes the new image. The bootstrap only commits to the GitOps repo,
+// which Argo CD applies on its own poll, so UpgradeInPlace then waits until
+// the in-cluster workloads on Booty's repository run the new image.
 func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
-	defer func(url string, timeout, poll time.Duration) {
+	defer func(url string, timeout, poll, imageTimeout, imagePoll time.Duration) {
 		node1BootyURL, node1BootyTimeout, node1BootyPoll = url, timeout, poll
-	}(node1BootyURL, node1BootyTimeout, node1BootyPoll)
-	node1BootyPoll = 10 * time.Millisecond
-	b := Build{Booty: "/s/bin/booty", Bootyctl: "/s/bin/bootyctl", Image: "10.77.0.1:5000/booty:new", Version: "v2", PRSHA: "pr2"}
+		inClusterImageTimeout, inClusterImagePoll = imageTimeout, imagePoll
+	}(node1BootyURL, node1BootyTimeout, node1BootyPoll, inClusterImageTimeout, inClusterImagePoll)
+	node1BootyPoll, inClusterImagePoll = 10*time.Millisecond, 10*time.Millisecond
+	b := Build{Booty: "/s/bin/booty", Bootyctl: "/s/bin/bootyctl", Image: rolloutNew, Version: "v2", PRSHA: "pr2"}
 	node1, node2 := "root@"+labenv.Node1.IP, "root@"+labenv.Node2.IP
+	const never = 1 << 30
+
+	// The cluster as the checkpoint left it; once Argo CD has applied the
+	// bootstrap's commit, with the agent mid-rollout; and rolled out.
+	zfs := map[string]string{zfsSelector: "true"}
+	midRollout := map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}
+	before := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutOld, nil), renovate(rolloutOld), prGate(rolloutOld))
+	synced := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutNew, midRollout), renovate(rolloutNew), prGate(rolloutNew))
+	after := testList(t, labNode("node1", zfs), labNode("node2", zfs), zfsAgent(rolloutNew, nil), renovate(rolloutNew), prGate(rolloutNew))
+	const rolledOut = "upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent)"
 
 	for name, tc := range map[string]struct {
-		running   []string
-		units     []string // targets with booty.service
-		unhealthy int      // /healthz answers 503 this many times, then 200
-		timeout   time.Duration
-		wantNotes []string
-		wantErr   string
+		running      []string
+		units        []string // targets with booty.service
+		unhealthy    int      // /healthz answers 503 this many times, then 200
+		timeout      time.Duration
+		workloads    [][]byte      // what each `kubectl get` prints; the last one repeats
+		imageTimeout time.Duration // inClusterImageTimeout; default 5s
+		wantKubectl  int           // `kubectl get` calls; -1: polls until the timeout
+		wantNotes    []string
+		wantErr      []string
 	}{
 		"phase 0 checkpoint: no booty.service yet": {
 			running: []string{"booty-lab-node1", "booty-lab-node2"},
@@ -113,22 +153,87 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			},
 		},
 		"booty restarted on node1": {
-			running:   []string{"booty-lab-node1", "booty-lab-ws1", "booty-lab-scratch"},
+			running:   []string{"booty-lab-node1", "booty-lab-node2", "booty-lab-ws1", "booty-lab-scratch"},
 			units:     []string{node1},
 			unhealthy: 2,
 			timeout:   5 * time.Second,
+			// The first answer is no JSON at all: the wait goes on.
+			workloads:   [][]byte{nil, before, synced, after},
+			wantKubectl: 4,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				rolledOut,
+			},
+		},
+		// Phase 6's wave B shut node2 off for good, and its Node stays
+		// until phase 7: its agent pod can neither update nor run.
+		"node2 shut off since wave B": {
+			running:     []string{"booty-lab-node1", "booty-lab-ws1", "booty-lab-ws2"},
+			units:       []string{node1},
+			timeout:     5 * time.Second,
+			workloads:   [][]byte{before, synced},
+			wantKubectl: 2,
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent (not on shut-off node2))",
 			},
+		},
+		"no in-cluster workload on Booty's repository": {
+			running:     []string{"booty-lab-node1"},
+			units:       []string{node1},
+			timeout:     5 * time.Second,
+			workloads:   [][]byte{testList(t, labNode("node1", zfs))},
+			wantKubectl: 1,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: no in-cluster workload uses 10.77.0.1:5000/booty",
+			},
+		},
+		"Argo CD never applies the bootstrap's commit": {
+			running:      []string{"booty-lab-node1", "booty-lab-node2"},
+			units:        []string{node1},
+			timeout:      5 * time.Second,
+			workloads:    [][]byte{before},
+			imageTimeout: 200 * time.Millisecond,
+			wantKubectl:  -1,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+			},
+			wantErr: []string{
+				"timed out after 200ms",
+				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
+				"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old",
+				"`k0s kubectl -n argocd get applications` on node1",
+				"run --fresh",
+			},
+		},
+		"the agent never finishes rolling out": {
+			running:      []string{"booty-lab-node1", "booty-lab-node2"},
+			units:        []string{node1},
+			timeout:      5 * time.Second,
+			workloads:    [][]byte{synced},
+			imageTimeout: 200 * time.Millisecond,
+			wantKubectl:  -1,
+			wantNotes: []string{
+				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
+				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
+				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+			},
+			wantErr: []string{"daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2", "argocd", "run --fresh"},
 		},
 		"booty on node1 never answers": {
 			running:   []string{"booty-lab-node1"},
 			units:     []string{node1},
-			unhealthy: 1 << 30,
+			unhealthy: never,
 			timeout:   100 * time.Millisecond,
 			wantNotes: []string{"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted"},
-			wantErr:   "/healthz",
+			wantErr:   []string{"/healthz"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,6 +242,13 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			writeFile(t, filepath.Join(fake, "scp"), fakeNodeSCP)
 			for _, u := range tc.units {
 				writeFile(t, filepath.Join(fake, "unit-"+u), "")
+			}
+			for i, w := range tc.workloads {
+				f := fmt.Sprintf("workloads-%d.json", i+1)
+				if i == len(tc.workloads)-1 {
+					f = "workloads.json"
+				}
+				writeFile(t, filepath.Join(fake, f), string(w))
 			}
 			logPath := filepath.Join(fake, "log")
 			var mu sync.Mutex
@@ -159,13 +271,22 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			}))
 			defer srv.Close()
 			node1BootyURL, node1BootyTimeout = srv.URL, tc.timeout
+			inClusterImageTimeout = tc.imageTimeout
+			if inClusterImageTimeout == 0 {
+				inClusterImageTimeout = 5 * time.Second
+			}
 
 			env := labenv.NewEnv(labenv.State{Root: t.TempDir()})
 			env.Extra = map[string]string{"PATH": fake + ":" + os.Getenv("PATH"), "FAKE": fake}
 			notes, err := UpgradeInPlace(context.Background(), env, b, tc.running)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Errorf("err = %v, want one naming %s", err, tc.wantErr)
+			if len(tc.wantErr) > 0 {
+				if err == nil {
+					t.Errorf("err = nil, want one naming %q", tc.wantErr)
+				}
+				for _, w := range tc.wantErr {
+					if err != nil && !strings.Contains(err.Error(), w) {
+						t.Errorf("err = %v, want one naming %s", err, w)
+					}
 				}
 			} else if err != nil {
 				t.Fatal(err)
@@ -178,7 +299,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			if data, err := os.ReadFile(logPath); err == nil {
 				lines = strings.Split(strings.TrimSpace(string(data)), "\n")
 			}
-			restart, firstHealthz, lastOK, bootstrap := -1, -1, -1, -1
+			restart, firstHealthz, lastOK, bootstrap, firstKubectl, kubectl := -1, -1, -1, -1, -1, 0
 			for i, l := range lines {
 				switch {
 				case strings.HasPrefix(l, "ssh "+node1+" ") && strings.Contains(l, "systemctl restart"):
@@ -195,24 +316,35 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 						t.Errorf("unexpected bootstrap call: %s", l)
 					}
 					bootstrap = i
+				case strings.Contains(l, " kubectl get "):
+					if !strings.HasPrefix(l, "ssh "+node1+" ") || !strings.Contains(l, "/var/lib/booty/bin/k0s kubectl get nodes,daemonsets,deployments,statefulsets,cronjobs -A -o json") {
+						t.Errorf("unexpected kubectl call: %s", l)
+					}
+					if firstKubectl < 0 {
+						firstKubectl = i
+					}
+					kubectl++
 				}
 			}
 			log := strings.Join(lines, "\n")
 			switch {
 			case len(tc.units) == 0:
-				if firstHealthz >= 0 || bootstrap >= 0 {
-					t.Errorf("node1 has no booty.service, yet /healthz or bootstrap was called:\n%s", log)
+				if firstHealthz >= 0 || bootstrap >= 0 || kubectl > 0 {
+					t.Errorf("node1 has no booty.service, yet /healthz, bootstrap or kubectl was called:\n%s", log)
 				}
 				if !strings.Contains(log, "ssh "+node2+" ") {
 					t.Errorf("node2 was not upgraded:\n%s", log)
 				}
-			case tc.wantErr != "":
-				if bootstrap >= 0 {
-					t.Errorf("bootstrap ran although node1's Booty never answered:\n%s", log)
+			case tc.unhealthy == never:
+				if bootstrap >= 0 || kubectl > 0 {
+					t.Errorf("bootstrap or kubectl ran although node1's Booty never answered:\n%s", log)
 				}
 			default:
-				if restart < 0 || firstHealthz < restart || lastOK < 0 || bootstrap < lastOK {
-					t.Errorf("want restart, then /healthz until OK, then bootstrap; got:\n%s", log)
+				if restart < 0 || firstHealthz < restart || lastOK < 0 || bootstrap < lastOK || firstKubectl < bootstrap {
+					t.Errorf("want restart, then /healthz until OK, then bootstrap, then kubectl; got:\n%s", log)
+				}
+				if tc.wantKubectl >= 0 && kubectl != tc.wantKubectl || tc.wantKubectl < 0 && kubectl < 2 {
+					t.Errorf("kubectl get ran %d times, want %d (-1: until the timeout):\n%s", kubectl, tc.wantKubectl, log)
 				}
 			}
 		})
