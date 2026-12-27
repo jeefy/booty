@@ -14,6 +14,7 @@ import (
 	"github.com/jeefy/booty/pkg/auth/authtest"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/monitor"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 type authRoute struct {
@@ -339,5 +340,52 @@ func TestLogoutRefusesCrossOrigin(t *testing.T) {
 		if st != http.StatusNoContent || !cleared[auth.SessionCookie] || !cleared[auth.CSRFCookie] {
 			t.Errorf("logout with Origin %q = %d clearing %v, want 204 clearing both cookies", origin, st, cleared)
 		}
+	}
+}
+
+// TestDexIdentityNeedsAdmin: an operator may switch the bundled Dex on and
+// set its URLs, but the fields that decide who can log in (the static
+// user, the connector and the secrets) need the admin role (A9).
+func TestDexIdentityNeedsAdmin(t *testing.T) {
+	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newAuthEnvWith(t, Options{Platform: pm})
+	hash := "$2y$10$" + strings.Repeat("a", 53)
+	identity := []struct {
+		field string
+		dex   map[string]any
+	}{
+		{"adminEmail", map[string]any{"adminEmail": "ops@x", "adminPasswordHash": hash}},
+		{"adminPasswordHash", map[string]any{"adminPasswordHash": hash}},
+		{"connector", map[string]any{"connector": map[string]any{"type": "github", "id": "github", "name": "GitHub"}}},
+		{"clearConnector", map[string]any{"clearConnector": true}},
+		{"clientSecret", map[string]any{"clientSecret": "s"}},
+		{"connectorSecret", map[string]any{"connectorSecret": "s"}},
+	}
+	post := func(role auth.Role, dex map[string]any) (int, string) {
+		t.Helper()
+		return e.do(t, "POST", "/platform/config", e.tokens[role], map[string]any{"addons": map[string]any{"dex": dex}})
+	}
+	for _, c := range identity {
+		if st, body := post(auth.RoleOperator, c.dex); st != http.StatusForbidden {
+			t.Errorf("operator sets dex %s: %d %s, want 403", c.field, st, body)
+		}
+	}
+	if d := pm.State().Addons.Dex; d != (platform.DexConfig{}) {
+		t.Fatalf("an operator changed the Dex settings: %+v", d)
+	}
+	urls := map[string]any{"enabled": false, "issuer": "https://dex.lab.booty.test", "bootyURL": "https://booty.lab.booty.test"}
+	if st, body := post(auth.RoleOperator, urls); st != http.StatusOK {
+		t.Errorf("operator sets the dex URLs: %d %s, want 200", st, body)
+	}
+	for _, c := range identity {
+		if st, body := post(auth.RoleAdmin, c.dex); st == http.StatusForbidden {
+			t.Errorf("admin sets dex %s: %d %s", c.field, st, body)
+		}
+	}
+	if got := pm.State().Addons.Dex.AdminEmail; got != "ops@x" {
+		t.Errorf("after the admin's change adminEmail = %q, want ops@x", got)
 	}
 }

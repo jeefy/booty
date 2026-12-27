@@ -208,6 +208,10 @@ func (a *Authenticator) parseClaims(tok *oidc.IDToken) (claims, error) {
 	}
 	c := claims{raw: raw, Subject: tok.Subject}
 	str := func(k string) string { s, _ := raw[k].(string); return s }
+	// user:<email> mappings trust this claim as the IdP issues it; Booty
+	// does not check email_verified. Whoever configures the IdP's users and
+	// connectors decides who holds an email, so for the bundled Dex that is
+	// admin-only (A9).
 	c.Email = str("email")
 	for _, k := range []string{a.cfg.Mapping.UsernameClaim, "email", "preferred_username", "name"} {
 		if k != "" && str(k) != "" {

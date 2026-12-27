@@ -43,7 +43,7 @@ On a host set up with `bootyctl up`, put these settings in
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
 | operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
-| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings` |
+| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, and the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets) |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
 `--authOperators`, `--authViewers` take groups, `user:<name>` or `*`; the
@@ -125,6 +125,10 @@ Static Dex users have no groups. An upstream connector (GitHub, Google, LDAP,
 ...) is set with `POST /platform/config` `addons.dex.connector`; its client
 secret comes from `BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret
 `dex/dex-connector`.
+
+A Dex login can be an admin login, so under OIDC only an admin may set the
+static user, the connector and the two secrets. An operator may still enable
+or disable Dex and set `--issuer` and `--booty-url`.
 
 ## Migrating
 

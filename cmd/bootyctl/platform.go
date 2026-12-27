@@ -540,7 +540,7 @@ func newPlatformDexCmd(opts *cliOptions) *cobra.Command {
 	f.String("booty-url", "", "Booty external URL (redirect <url>/auth/callback)")
 	f.String("admin-email", "", "Static admin user's email")
 	f.String("admin-password-hash", "", "bcrypt hash of the static admin's password (htpasswd -nbBC 10 '' pw | cut -d: -f2)")
-	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config."
+	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config. Under OIDC the admin email, the password hash, the connector and the secrets need the admin role."
 	return cmd
 }
 

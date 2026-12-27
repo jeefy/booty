@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/cluster/k0s"
 	"github.com/jeefy/booty/pkg/cluster/k8s"
 	"github.com/jeefy/booty/pkg/config"
@@ -327,6 +328,15 @@ type dexConfigPatch struct {
 	ConnectorSecret *string `json:"connectorSecret,omitempty"`
 }
 
+// setsIdentity reports whether the patch changes who can log in through
+// Dex: the static user, the upstream connector or a client secret. Those
+// fields need the admin role (A9); an operator may still switch Dex on and
+// off and set its URLs.
+func (p *dexConfigPatch) setsIdentity() bool {
+	return p != nil && (p.AdminEmail != nil || p.AdminPasswordHash != nil || p.Connector != nil ||
+		p.ClearConnector || p.ClientSecret != nil || p.ConnectorSecret != nil)
+}
+
 type fleetConfigPatch struct {
 	Enabled       *bool   `json:"enabled,omitempty"`
 	Domain        *string `json:"domain,omitempty"`
@@ -396,6 +406,14 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 	if err := decodeStrict(http.MaxBytesReader(w, r.Body, 256<<10), &req); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 		return
+	}
+	// A Dex login whose email is in --authAdmins is an admin login, so only
+	// an admin may change Dex's users, connector and secrets (A9).
+	if req.Addons != nil && req.Addons.Dex.setsIdentity() {
+		if id := auth.FromContext(r.Context()); id != nil && id.Role < auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "only admins may set Dex's adminEmail, adminPasswordHash, connector, clearConnector, clientSecret or connectorSecret")
+			return
+		}
 	}
 
 	syncedCreds := false
