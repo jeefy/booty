@@ -93,16 +93,49 @@ func newFleetImageCheckCmd(opts *cliOptions) *cobra.Command {
 	return cmd
 }
 
-// newFleetTelemetryCmd prints or adds the workstation otelcol provider.
+// newFleetTelemetryCmd prints the workstation otelcol config, or adds
+// Booty's telemetry provider (GET /api/fleet/telemetryconfig, which carries
+// Flight Control's CA) to a fleet.
 func newFleetTelemetryCmd(opts *cliOptions) *cobra.Command {
 	var domain string
 	var off bool
 	cmd := &cobra.Command{
 		Use:   "telemetry [fleet]",
-		Short: "Print the workstation otelcol config, or add it to a fleet template (--off removes it)",
+		Short: "Print the workstation otelcol config, or add Booty's telemetry provider to a fleet template (--off removes it)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := opts.client()
+			if len(args) == 1 {
+				if cmd.Flags().Changed("domain") {
+					return errors.New("--domain applies only to the printed config; for a fleet, Booty's provider uses the platform's fleet domain")
+				}
+				var provider map[string]any
+				if !off {
+					var tc struct {
+						Provider map[string]any `json:"provider"`
+					}
+					if _, err := c.doJSON(cmd.Context(), http.MethodGet, "/api/fleet/telemetryconfig", nil, &tc); err != nil {
+						return err
+					}
+					if tc.Provider == nil {
+						return errors.New("booty returned no telemetry provider")
+					}
+					provider = tc.Provider
+				}
+				var d struct {
+					Fleet fleet.Fleet `json:"fleet"`
+				}
+				path := "/api/fleet/fleets/" + url.PathEscape(args[0])
+				if _, err := c.doJSON(cmd.Context(), http.MethodGet, path, nil, &d); err != nil {
+					return err
+				}
+				d.Fleet.Spec.Template.SetTelemetry(provider)
+				raw, err := c.doJSON(cmd.Context(), http.MethodPut, path, map[string]any{"fleet": d.Fleet}, nil)
+				if err != nil {
+					return err
+				}
+				return printFleetWrite(cmd.OutOrStdout(), args[0], "updated", raw)
+			}
 			if domain == "" {
 				var st struct {
 					Domain string `json:"domain"`
@@ -114,26 +147,11 @@ func newFleetTelemetryCmd(opts *cliOptions) *cobra.Command {
 					return errors.New("cannot determine the fleet domain; pass --domain")
 				}
 			}
-			if len(args) == 0 {
-				_, err := fmt.Fprint(cmd.OutOrStdout(), fleet.OTelConfig(fleet.TelemetryEndpoint(domain)))
-				return err
-			}
-			var d struct {
-				Fleet fleet.Fleet `json:"fleet"`
-			}
-			path := "/api/fleet/fleets/" + url.PathEscape(args[0])
-			if _, err := c.doJSON(cmd.Context(), http.MethodGet, path, nil, &d); err != nil {
-				return err
-			}
-			d.Fleet.Spec.Template.SetTelemetry(domain, !off)
-			raw, err := c.doJSON(cmd.Context(), http.MethodPut, path, map[string]any{"fleet": d.Fleet}, nil)
-			if err != nil {
-				return err
-			}
-			return printFleetWrite(cmd.OutOrStdout(), args[0], "updated", raw)
+			_, err := fmt.Fprint(cmd.OutOrStdout(), fleet.OTelConfig(fleet.TelemetryEndpoint(domain)))
+			return err
 		},
 	}
-	cmd.Flags().StringVar(&domain, "domain", "", "Fleet domain (default: from the platform config)")
+	cmd.Flags().StringVar(&domain, "domain", "", "Fleet domain of the printed config (default: from the platform config; not with a fleet)")
 	cmd.Flags().BoolVar(&off, "off", false, "Remove the telemetry provider from the fleet")
 	return cmd
 }

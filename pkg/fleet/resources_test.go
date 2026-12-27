@@ -134,6 +134,15 @@ func TestDevicesLabelsFleetsEvents(t *testing.T) {
 	}
 }
 
+// F19: the telemetry provider's CA is Flight Control's CA bundle.
+func TestEnrollmentCA(t *testing.T) {
+	c, fk := newClient(t)
+	ca, err := c.EnrollmentCA(context.Background())
+	if err != nil || string(ca) != string(fk.CAPEM()) {
+		t.Fatalf("EnrollmentCA = %q, %v; want the fake's CA", ca, err)
+	}
+}
+
 func TestCreateEnrollmentBundle(t *testing.T) {
 	c, fk := newClient(t)
 	b, err := c.CreateEnrollmentBundle(context.Background(), fleet.BundleOptions{TTL: 24 * time.Hour, Labels: map[string]string{"site": "home"}})

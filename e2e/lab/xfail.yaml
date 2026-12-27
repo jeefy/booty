@@ -54,14 +54,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase7/fleet-telemetry
-  defect: F19
-  issue: https://github.com/jeefy/booty/issues/134
-  reason: '`bootyctl fleet telemetry bluefin` fails with 400: Booty''s provider puts the collector''s certificate request (pkg/fleet/telemetry.go OTelCertRequest) in the fleet template, and Flight Control 1.4.1 lets templates reference only .metadata.name and .metadata.labels.<key> (api/core/v1beta1/validation.go), so it rejects {{.DEVICE_ID}} ("template references unsupported field: .DEVICE_ID") and the fleet gets no telemetry provider. The item gets past it with `fleets apply` of the lab''s booty-telemetry provider: Booty''s collector config, the same certificate in Flight Control''s certs.d schema, and the device CA'
-- id: phase7/otel-cert
-  defect: F19
-  issue: https://github.com/jeefy/booty/issues/134
-  reason: Booty's certificate request (pkg/fleet/telemetry.go OTelCertRequest) is not in the flightctl agent's certs.d schema either; Flight Control 1.4.1 reads name, provisioner and storage, skips drop-ins without a name (internal/agent/device/certmanager/provider/dropin.go), writes no CA with filesystem storage, and reads certs.d only at start, on SIGHUP and hourly (certmanager/manager.go defaultSyncInterval), while a rollout's default afterupdating hook (packaging/hooks.d/afterupdating/00-default.yaml) reloads the agent only for conf.d. With fleet-telemetry's lab provider the drop-in reaches ws1 but no certificate comes until the agent reloads, so the item records F19 and runs `systemctl reload flightctl-agent` on ws1
 - id: phase7/otlp-in-prometheus
   defect: F21
   issue: https://github.com/jeefy/booty/issues/135

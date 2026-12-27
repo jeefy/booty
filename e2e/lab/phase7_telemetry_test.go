@@ -5,7 +5,6 @@ package lab_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"maps"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeefy/booty/e2e/lab/fleetlab"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/telemetrylab"
@@ -148,21 +146,11 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 			c.Errorf("bootyctl fleet telemetry sends to %q (%v), want %s:\n%s", got, err, endpoint, want)
 		}
 		out, err := l.Node1.Bootyctl(c.Ctx(), "fleet", "telemetry", p7Fleet)
-		lab := false
-		switch {
-		case err != nil && strings.Contains(err.Error(), telemetrylab.F19Rejected):
-			c.Errorf("F19: Flight Control rejects the certificate request `bootyctl fleet telemetry %s` adds (%s); the lab applies its own: %v",
-				p7Fleet, telemetrylab.F19Rejected, err)
-			lab = true
-		case err != nil:
+		if err != nil {
 			c.Fatalf("bootyctl fleet telemetry %s: %v\n%s", p7Fleet, err, out)
-		default:
-			if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != "updated "+p7Fleet {
-				c.Errorf("bootyctl fleet telemetry %s printed %q, want it to end with \"updated %s\"", p7Fleet, out, p7Fleet)
-			}
 		}
-		if lab {
-			p7LabProvider(c, want)
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != "updated "+p7Fleet {
+			c.Errorf("bootyctl fleet telemetry %s printed %q, want it to end with \"updated %s\"", p7Fleet, out, p7Fleet)
 		}
 		err = labenv.Eventually(c.Ctx(), 15*time.Minute, 15*time.Second, func(ctx context.Context) error {
 			got, err := l.WS1.Run(ctx, "cat "+labenv.ShellQuote(telemetrylab.OTelConfigPath))
@@ -188,19 +176,10 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 			}
 			return nil
 		}
-		err := labenv.Eventually(c.Ctx(), 3*time.Minute, 10*time.Second, issued)
-		if err != nil {
-			if _, derr := l.WS1.Run(c.Ctx(), "test -s "+labenv.ShellQuote(telemetrylab.CertDropIn)); derr == nil {
-				c.Errorf("F19: ws1 has %s but no certificate after 3 minutes: the flightctl agent reads certs.d only at start, on SIGHUP and hourly, and the rollout does not reload it; the lab reloads the agent (%v)",
-					telemetrylab.CertDropIn, err)
-				if _, err := l.WS1.Run(c.Ctx(), "systemctl reload flightctl-agent"); err != nil {
-					c.Fatalf("reload flightctl-agent on ws1: %v", err)
-				}
-			}
-			err = labenv.Eventually(c.Ctx(), 7*time.Minute, 10*time.Second, issued)
-		}
-		if err != nil {
-			c.Fatalf("%v", err)
+		// The agent reads certs.d only at start, on SIGHUP and hourly; the
+		// provider's afterupdating hook sends the SIGHUP.
+		if err := labenv.Eventually(c.Ctx(), 10*time.Minute, 10*time.Second, issued); err != nil {
+			c.Fatalf("%v (the provider's hook %s should have reloaded the agent)", err, fleet.OTelReloadHookPath)
 		}
 		out, err := l.Node1.Bootyctl(c.Ctx(), "fleet", "devices", "get", dev)
 		if err != nil {
@@ -369,51 +348,6 @@ func p7DropGoneNode(c *labtest.C, m labenv.Machine) {
 	}
 	c.Logf("deleted the Node of %s: its domain %s is %s", m.Name, m.Domain(), state)
 	l.Note("phase 7: deleted the Node of %s, shut off since wave B, so Argo CD can finish monitoring syncs", m.Name)
-}
-
-// p7LabProvider puts the lab's stand-in for Booty's telemetry provider
-// (telemetrylab.LabProvider) with config into the fleet p7Fleet through
-// `fleets apply -f -`.
-func p7LabProvider(c *labtest.C, config string) {
-	l := c.Lab()
-	raw, err := l.Node1.Kubectl(c.Ctx(), "-n", platform.FleetNamespace, "get", "secret", telemetrylab.TelemetryGatewayTLS,
-		"-o", `jsonpath={.data.ca\.crt}`)
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	ca, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
-	if err != nil {
-		c.Fatalf("Secret %s/%s ca.crt: %v", platform.FleetNamespace, telemetrylab.TelemetryGatewayTLS, err)
-	}
-	provider, err := telemetrylab.LabProvider(config, ca)
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	list, err := l.Node1.Bootyctl(c.Ctx(), "fleet", "fleets", "list", "--json")
-	if err != nil {
-		c.Fatalf("bootyctl fleet fleets list --json: %v", err)
-	}
-	f, ok, err := fleetlab.FindFleet([]byte(list), p7Fleet)
-	if err != nil || !ok {
-		c.Fatalf("fleet %s in `fleets list` (found %v): %v", p7Fleet, ok, err)
-	}
-	m, err := telemetrylab.LabManifest(f, provider)
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	c.Artifact("fleet-lab-telemetry.json", m)
-	argv := []string{labenv.RemoteBootyctl, "--server", labenv.Node1Booty, "fleet", "fleets", "apply", "-f", "-"}
-	cmd := l.Node1.Command(c.Ctx(), "BOOTY_TOKEN_CACHE="+labenv.ShellQuote(labenv.RemoteTokenCache)+" "+labenv.ShellQuote(argv...))
-	cmd.Stdin = bytes.NewReader(m)
-	out, err := labenv.Output(cmd)
-	if err != nil {
-		c.Fatalf("fleets apply %s with the lab's telemetry provider: %v", p7Fleet, err)
-	}
-	if !fleetlab.HasLine(out, "replaced "+p7Fleet) {
-		c.Errorf("fleets apply printed %q, want a line \"replaced %s\"", out, p7Fleet)
-	}
-	c.Logf("F19 workaround: fleet %s carries the lab's %s provider (see fleet-lab-telemetry.json)", p7Fleet, fleet.TelemetryConfigName)
-	l.Note("phase 7 (F19): fleet %s carries the lab's %s provider, not Booty's", p7Fleet, fleet.TelemetryConfigName)
 }
 
 // p7GatewayF21 restarts the telemetry gateway when it runs without the

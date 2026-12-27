@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -41,6 +42,48 @@ type EnrollmentConfig struct {
 		} `json:"service"`
 		EnrollmentUIEndpoint string `json:"enrollment-ui-endpoint"`
 	} `json:"enrollment-service"`
+}
+
+// EnrollmentCA is Flight Control's CA bundle (PEM) from GET
+// /api/v1/enrollmentconfig. It holds the CA that signs the telemetry
+// gateway's server certificate.
+func (c *Client) EnrollmentCA(ctx context.Context) ([]byte, error) {
+	var ec EnrollmentConfig
+	if err := c.Get(ctx, "/api/v1/enrollmentconfig", &ec); err != nil {
+		return nil, err
+	}
+	ca, err := parseCABundle(ec.EnrollmentService.Service.CertificateAuthorityData)
+	if err != nil {
+		return nil, fmt.Errorf("enrollmentconfig certificate-authority-data: %w", err)
+	}
+	return ca, nil
+}
+
+// parseCABundle decodes base64 data that must be one or more PEM
+// certificates and nothing else.
+func parseCABundle(data string) ([]byte, error) {
+	ca, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return nil, err
+	}
+	rest, n := ca, 0
+	for {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("PEM block %d is %s, not a certificate", n+1, b.Type)
+		}
+		if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+			return nil, fmt.Errorf("certificate %d: %w", n+1, err)
+		}
+		n++
+	}
+	if n == 0 || len(bytes.TrimSpace(rest)) > 0 {
+		return nil, errors.New("not a PEM certificate bundle")
+	}
+	return ca, nil
 }
 
 // Bundle is what an agent needs to enroll: /etc/flightctl/config.yaml

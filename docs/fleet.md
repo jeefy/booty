@@ -269,6 +269,19 @@ are not collected because no log store exists.
 
 Add the config provider to a fleet with `bootyctl fleet telemetry <fleet>`
 (`--off` removes it) or the "Workstation telemetry" toggle in the fleet editor.
+`bootyctl fleet telemetry` with no fleet prints the collector config
+(`--domain` sets its fleet domain). The provider writes on each device:
+
+- `/etc/otelcol/config.yaml`: the collector config.
+- `/etc/otelcol/certs/ca.crt`: Flight Control's CA bundle, from its enrollment
+  config. The collector verifies the telemetry gateway with it.
+- `/etc/flightctl/certs.d/otel.yaml`: a certificate request. The flightctl
+  agent stores the collector's client certificate (common name
+  `otel-<device name>`) in `/etc/otelcol/certs/otel.crt` and `otel.key`.
+- `/etc/flightctl/hooks.d/afterupdating/50-booty-otel.yaml`: a hook that
+  reloads the agent when an update changes certs.d. Otherwise the agent reads
+  the request only at start, on reload and hourly.
+
 Temperature, battery and bootc status need a node_exporter in the OS image on
 `127.0.0.1:9101` exposing `node_hwmon_temp_celsius`,
 `node_power_supply_capacity` and `booty_bootc_staged_failed`.

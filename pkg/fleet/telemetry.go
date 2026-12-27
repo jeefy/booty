@@ -57,16 +57,49 @@ service:
 `, endpoint)
 }
 
-// OTelCertRequest asks the flightctl agent for the collector's client
-// certificate (signed by the device service CA, CN otel-<device id>).
+// Files Booty's telemetry provider writes on a device.
+const (
+	OTelConfigPath = "/etc/otelcol/config.yaml"
+	// OTelCertDropIn is the certificate request in the agent's certs.d.
+	OTelCertDropIn = "/etc/flightctl/certs.d/otel.yaml"
+	// OTelCAPath is Flight Control's CA bundle, which signs the telemetry
+	// gateway's server certificate (the collector config's tls.ca_file).
+	OTelCAPath = "/etc/otelcol/certs/ca.crt"
+	// OTelReloadHookPath holds OTelReloadHook. Its name differs from the
+	// agent's own 00-default.yaml, which a file of the same name in
+	// /etc/flightctl/hooks.d would replace.
+	OTelReloadHookPath = "/etc/flightctl/hooks.d/afterupdating/50-booty-otel.yaml"
+)
+
+// OTelCertRequest is the flightctl agent's certs.d drop-in for the
+// collector's client certificate: a CSR to the device service client signer
+// (which wants a common name ending in -<device name>) stored where the
+// collector config reads it. Fleet templates may reference only
+// .metadata.name and .metadata.labels.<key>.
 const OTelCertRequest = `# Managed by Booty (fleet telemetry).
-cert-name: otel
-signer: flightctl.io/device-svc-client
-common-name: otel-{{.DEVICE_ID}}
-output:
-  cert-file: /etc/otelcol/certs/otel.crt
-  key-file: /etc/otelcol/certs/otel.key
-  ca-file: /etc/otelcol/certs/ca.crt
+name: otel
+provisioner:
+  type: csr
+  config:
+    signer: flightctl.io/device-svc-client
+    common-name: otel-{{ .metadata.name }}
+storage:
+  type: filesystem
+  config:
+    cert-path: /etc/otelcol/certs/otel.crt
+    key-path: /etc/otelcol/certs/otel.key
+`
+
+// OTelReloadHook is an afterupdating hook that reloads the flightctl agent
+// when an update changes certs.d: the agent reads certs.d only at start, on
+// SIGHUP and hourly, and its default hook sends SIGHUP only for conf.d. The
+// agent reads hooks.d when the hook runs, so the update that delivers this
+// file also runs it.
+const OTelReloadHook = `# Managed by Booty (fleet telemetry).
+- if:
+  - path: /etc/flightctl/certs.d/
+    op: [created, updated, removed]
+  run: /bin/sh -c 'kill -HUP ${FLIGHTCTL_AGENT_PID}'
 `
 
 // GatewayPort is the port of homelab-gateway's TLS passthrough listener for
@@ -82,13 +115,17 @@ func TelemetryEndpoint(domain string) string {
 	return fmt.Sprintf("telemetry.%s:%d", strings.Trim(domain, "."), GatewayPort)
 }
 
-// TelemetryProvider is the inline config provider for a fleet template.
-func TelemetryProvider(domain string) map[string]any {
+// TelemetryProvider is the inline config provider for a fleet template: the
+// collector config, its certificate request, ca (Flight Control's CA bundle,
+// Client.EnrollmentCA) and the hook that makes the agent read the request.
+func TelemetryProvider(domain string, ca []byte) map[string]any {
 	return map[string]any{
 		"name": TelemetryConfigName,
 		"inline": []any{
-			map[string]any{"path": "/etc/otelcol/config.yaml", "mode": 0o644, "content": OTelConfig(TelemetryEndpoint(domain))},
-			map[string]any{"path": "/etc/flightctl/certs.d/otel.yaml", "mode": 0o644, "content": OTelCertRequest},
+			map[string]any{"path": OTelConfigPath, "mode": 0o644, "content": OTelConfig(TelemetryEndpoint(domain))},
+			map[string]any{"path": OTelCertDropIn, "mode": 0o644, "content": OTelCertRequest},
+			map[string]any{"path": OTelCAPath, "mode": 0o644, "content": string(ca)},
+			map[string]any{"path": OTelReloadHookPath, "mode": 0o644, "content": OTelReloadHook},
 		},
 	}
 }
@@ -104,9 +141,10 @@ func (t FleetTemplate) HasTelemetry() bool {
 	return false
 }
 
-// SetTelemetry adds (or refreshes) or removes Booty's telemetry provider,
-// leaving other config providers untouched.
-func (t *FleetTemplate) SetTelemetry(domain string, on bool) {
+// SetTelemetry replaces Booty's telemetry provider with provider (from
+// TelemetryProvider), or removes it when provider is nil, leaving other
+// config providers untouched.
+func (t *FleetTemplate) SetTelemetry(provider map[string]any) {
 	if t.Spec == nil {
 		t.Spec = map[string]any{}
 	}
@@ -118,8 +156,8 @@ func (t *FleetTemplate) SetTelemetry(domain string, on bool) {
 		}
 		out = append(out, c)
 	}
-	if on {
-		out = append(out, TelemetryProvider(domain))
+	if provider != nil {
+		out = append(out, provider)
 	}
 	if len(out) == 0 {
 		delete(t.Spec, "config")

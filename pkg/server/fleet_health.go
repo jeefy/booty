@@ -125,8 +125,9 @@ func (s *Server) handleDeviceHealth(w http.ResponseWriter, r *http.Request, name
 }
 
 // handleTelemetryConfig returns the fleet template config provider that
-// installs the workstation otelcol config (the web editor inserts it).
-func (s *Server) handleTelemetryConfig(w http.ResponseWriter, _ *http.Request) {
+// installs the workstation otelcol config (the web editor and `bootyctl
+// fleet telemetry <fleet>` insert it), with Flight Control's CA bundle.
+func (s *Server) handleTelemetryConfig(w http.ResponseWriter, r *http.Request) {
 	if s.platformManager == nil {
 		writeError(w, http.StatusConflict, "the platform is not configured")
 		return
@@ -136,5 +137,15 @@ func (s *Server) handleTelemetryConfig(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusConflict, "workstation telemetry is off")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"provider": fleet.TelemetryProvider(st.FleetDomain()), "name": fleet.TelemetryConfigName})
+	c, err := s.fleetAPI(r.Context())
+	if err != nil {
+		fleetError(w, err)
+		return
+	}
+	ca, err := c.EnrollmentCA(r.Context())
+	if err != nil {
+		fleetError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"provider": fleet.TelemetryProvider(st.FleetDomain(), ca), "name": fleet.TelemetryConfigName})
 }

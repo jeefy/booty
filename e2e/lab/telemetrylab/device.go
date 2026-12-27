@@ -12,9 +12,10 @@ import (
 	"github.com/jeefy/booty/e2e/lab/labtest"
 )
 
-// What ws1 runs for telemetry. The OTel config and certificate paths are
-// the ones Booty's fleet provider writes (pkg/fleet/telemetry.go OTelConfig
-// and OTelCertRequest); node_exporter listens where that config scrapes it.
+// What ws1 runs for telemetry. The OTel config, CA and certificate paths are
+// the ones Booty's fleet provider writes (pkg/fleet/telemetry.go
+// TelemetryProvider and OTelCertRequest); node_exporter listens where that
+// config scrapes it.
 // The textfile directory is the lab's choice for the ws image (F11: the
 // device prerequisites are undocumented).
 const (
