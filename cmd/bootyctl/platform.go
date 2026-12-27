@@ -477,7 +477,7 @@ func newPlatformStorageCmd(opts *cliOptions) *cobra.Command {
 	f.String("snapshot-parent-dataset", "", "Parent dataset for detached snapshots; empty = <parent-dataset>-snapshots")
 	f.String("default-class", "", "Default StorageClass: dataset, zvol, or empty for none")
 	f.Bool("zvol", false, "Also deploy the zfs-local-zvol driver and zfs-zvol StorageClass (--zvol=false disables)")
-	f.String("reclaim-policy", "", "StorageClass reclaimPolicy: Delete or Retain (server default Delete)")
+	f.String("reclaim-policy", "", "StorageClass reclaimPolicy: Delete or Retain (server default Delete); a change recreates the StorageClasses and applies to new volumes only")
 	return cmd
 }
 

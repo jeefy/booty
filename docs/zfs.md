@@ -246,7 +246,7 @@ The web UI has the same form under Platform addons.
 | `snapshotParentDataset` | `<parent>-snapshots` | Detached snapshots/clones; must not equal or nest with `parentDataset`. |
 | `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. |
 | `zvol` | `false` | Adds the `zfs-local-zvol` release and the `zfs-zvol` class (ext4). |
-| `reclaimPolicy` | `Delete` | `Delete` or `Retain`. |
+| `reclaimPolicy` | `Delete` | `Delete` or `Retain`, for new volumes. A change recreates the StorageClasses; existing PVs keep their own policy (`kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'` changes one). |
 
 Dataset names are checked against ZFS naming rules (components of
 `[A-Za-z0-9_.:-]`, pool starts with a letter and is not a reserved vdev
@@ -273,6 +273,11 @@ chart versions and `helm-values` tracks the driver image):
 - With `zvol`: `argocd-apps/democratic-csi-zvol.yaml` +
   `storage/values-zvol.yaml` (`org.democratic-csi.zfs-local-zvol`,
   `zfs-zvol`).
+
+A StorageClass's reclaimPolicy cannot be changed in place, so both classes
+carry `argocd.argoproj.io/sync-options: Force=true,Replace=true` and both
+Apps sync with `ApplyOutOfSyncOnly=true`: Argo CD deletes and recreates a
+class when it changes, and leaves it alone on every other sync.
 
 Both drivers run node-local (controller `strategy: node`,
 `WaitForFirstConsumer`, storage capacity tracking) in namespace
@@ -303,6 +308,10 @@ Upgrading a cluster where an older Booty build enabled the addon:
   kubectl label volumesnapshotcontent <content> \
     snapshot.storage.kubernetes.io/managed-by=<node>
   ```
+- Both StorageClasses gain the annotation
+  `argocd.argoproj.io/sync-options: Force=true,Replace=true`, so the first
+  sync deletes and recreates each class once. PersistentVolumes and bound
+  claims are not affected.
 
 ## Z6: Booty API, UI and CLI
 

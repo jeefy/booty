@@ -85,10 +85,13 @@ func renderDemocraticCSIApp(name, repoURL, valuesPath string) string {
 		"https://democratic-csi.github.io/charts/", "democratic-csi", DemocraticCSIChartVersion,
 		repoURL, valuesPath)
 	// The VolumeSnapshotClass needs the snapshot-controller CRDs, which a
-	// sibling App installs; skip dry-run until they exist. Node pods need
-	// host access (hostPID-less, but privileged with host mounts).
+	// sibling App installs; skip dry-run until they exist. A sync applies
+	// only what is out of sync, so the Force=true,Replace=true
+	// StorageClass is recreated only when it changes, not on every sync.
+	// Node pods need host access (hostPID-less, but privileged with host
+	// mounts).
 	app = strings.Replace(app, "      - CreateNamespace=true\n",
-		"      - CreateNamespace=true\n      - SkipDryRunOnMissingResource=true\n", 1)
+		"      - CreateNamespace=true\n      - SkipDryRunOnMissingResource=true\n      - ApplyOutOfSyncOnly=true\n", 1)
 	return app + `    managedNamespaceMetadata:
       labels:
         pod-security.kubernetes.io/enforce: privileged
@@ -125,6 +128,12 @@ csiDriver:
 storageClasses:
   - name: %[5]s
     defaultClass: %[6]t
+    # reclaimPolicy is immutable, like the class's provisioner, parameters
+    # and volumeBindingMode: Argo CD deletes and recreates the class when
+    # one of them changes. Existing PersistentVolumes keep their own
+    # reclaim policy.
+    annotations:
+      argocd.argoproj.io/sync-options: Force=true,Replace=true
     reclaimPolicy: %[7]s
     volumeBindingMode: WaitForFirstConsumer
     allowVolumeExpansion: false

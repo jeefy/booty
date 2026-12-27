@@ -249,3 +249,94 @@ func ruleVerbs(role map[string]any, group, resource string) []string {
 	}
 	return out
 }
+
+// TestRenderStorageClassForceReplace checks Z5: a StorageClass's
+// reclaimPolicy, like its provisioner, parameters and volumeBindingMode, is
+// immutable, so a changed reclaimPolicy reaches the cluster only when Argo
+// CD deletes and recreates the class. Replace=true alone is a PUT the API
+// server rejects as well; Force=true makes the replace a delete and create.
+func TestRenderStorageClassForceReplace(t *testing.T) {
+	st := storageTestState()
+	st.Addons.Storage.ReclaimPolicy = StorageReclaimRetain
+	files := RenderAddonFiles("http://gitea/homelab.git", st)
+	for _, f := range []string{"storage/values-dataset.yaml", "storage/values-zvol.yaml"} {
+		var v struct {
+			StorageClasses []struct {
+				Name          string            `yaml:"name"`
+				ReclaimPolicy string            `yaml:"reclaimPolicy"`
+				Annotations   map[string]string `yaml:"annotations"`
+			} `yaml:"storageClasses"`
+		}
+		if err := yaml.Unmarshal(files[f], &v); err != nil {
+			t.Fatalf("%s: %v\n%s", f, err, files[f])
+		}
+		if len(v.StorageClasses) != 1 {
+			t.Fatalf("%s: %d storageClasses, want 1:\n%s", f, len(v.StorageClasses), files[f])
+		}
+		sc := v.StorageClasses[0]
+		if got := sc.Annotations["argocd.argoproj.io/sync-options"]; got != "Force=true,Replace=true" {
+			t.Errorf("%s: class %s has sync-options annotation %q, want Force=true,Replace=true:\n%s", f, sc.Name, got, files[f])
+		}
+		if sc.ReclaimPolicy != string(StorageReclaimRetain) {
+			t.Errorf("%s: class %s has reclaimPolicy %q, want Retain", f, sc.Name, sc.ReclaimPolicy)
+		}
+	}
+}
+
+// TestDemocraticCSIAppAppliesOutOfSyncOnly checks the other half of Z5: an
+// Argo CD sync applies every resource of an Application unless
+// ApplyOutOfSyncOnly=true is set, so without it every sync of a
+// democratic-csi App would delete and recreate its Force=true,Replace=true
+// StorageClass, not only a sync that changes the class.
+func TestDemocraticCSIAppAppliesOutOfSyncOnly(t *testing.T) {
+	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
+	for _, f := range []string{"argocd-apps/democratic-csi-dataset.yaml", "argocd-apps/democratic-csi-zvol.yaml"} {
+		var app struct {
+			Spec struct {
+				SyncPolicy struct {
+					SyncOptions []string `yaml:"syncOptions"`
+				} `yaml:"syncPolicy"`
+			} `yaml:"spec"`
+		}
+		if err := yaml.Unmarshal(files[f], &app); err != nil {
+			t.Fatalf("%s: %v\n%s", f, err, files[f])
+		}
+		opts := app.Spec.SyncPolicy.SyncOptions
+		for _, want := range []string{"CreateNamespace=true", "SkipDryRunOnMissingResource=true", "ApplyOutOfSyncOnly=true", "ServerSideApply=true"} {
+			if !slices.Contains(opts, want) {
+				t.Errorf("%s: syncOptions %q lack %s", f, opts, want)
+			}
+		}
+	}
+}
+
+// TestDemocraticCSIChartRendersClassSyncOptions renders the pinned
+// democratic-csi chart with Booty's values (Z5): the chart passes the
+// per-class annotations through and merges its default-class annotation
+// into them.
+func TestDemocraticCSIChartRendersClassSyncOptions(t *testing.T) {
+	files := RenderAddonFiles("http://gitea/homelab.git", storageTestState())
+	for _, tc := range []struct {
+		release, values, class string
+		wantDefault            bool
+	}{
+		{"democratic-csi-dataset", "storage/values-dataset.yaml", StorageClassDataset, true},
+		{"democratic-csi-zvol", "storage/values-zvol.yaml", StorageClassZvol, false},
+	} {
+		// Argo CD uses the Application name as the release name.
+		docs := helmTemplate(t, tc.release, StorageNamespace, "democratic-csi", "https://democratic-csi.github.io/charts/",
+			DemocraticCSIChartVersion, string(files[tc.values]))
+		sc := findObject(docs, "StorageClass", tc.class)
+		if sc == nil {
+			t.Fatalf("%s: chart renders no StorageClass %s", tc.release, tc.class)
+		}
+		md, _ := sc["metadata"].(map[string]any)
+		ann, _ := md["annotations"].(map[string]any)
+		if got := ann["argocd.argoproj.io/sync-options"]; got != "Force=true,Replace=true" {
+			t.Errorf("%s: StorageClass %s sync-options annotation = %v, want Force=true,Replace=true", tc.release, tc.class, got)
+		}
+		if got := ann["storageclass.kubernetes.io/is-default-class"] == "true"; got != tc.wantDefault {
+			t.Errorf("%s: StorageClass %s default class %v, want %v (annotations %v)", tc.release, tc.class, got, tc.wantDefault, ann)
+		}
+	}
+}
