@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 
-export type Role = 'viewer' | 'operator' | 'admin'
+/** 'none' is a signed-in user no role mapping matched (the server answers 403). */
+export type Role = 'none' | 'viewer' | 'operator' | 'admin'
 
 export interface AuthIdentity {
   username: string
@@ -17,7 +18,7 @@ export interface AuthMe {
   csrfToken?: string
 }
 
-const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 }
+const RANK: Record<Role, number> = { none: -1, viewer: 0, operator: 1, admin: 2 }
 const me = ref<AuthMe | null>(null)
 let csrfToken = ''
 

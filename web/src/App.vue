@@ -92,12 +92,17 @@ watch(
 <style>
 /* Every action carries data-requires="viewer|operator|admin" (checked by
    roles.spec.ts). Actions above the user's role are hidden; switches and
-   other inputs are shown read-only. The server enforces the role regardless. */
+   other inputs are shown read-only. The server enforces the role regardless.
+   Role none (no mapping matched) is treated like viewer here. */
+.booty-role-none [data-requires='operator']:not(input, select, textarea),
+.booty-role-none [data-requires='admin']:not(input, select, textarea),
 .booty-role-viewer [data-requires='operator']:not(input, select, textarea),
 .booty-role-viewer [data-requires='admin']:not(input, select, textarea),
 .booty-role-operator [data-requires='admin']:not(input, select, textarea) {
   display: none !important;
 }
+.booty-role-none :is(input, select, textarea)[data-requires='operator'],
+.booty-role-none :is(input, select, textarea)[data-requires='admin'],
 .booty-role-viewer :is(input, select, textarea)[data-requires='operator'],
 .booty-role-viewer :is(input, select, textarea)[data-requires='admin'],
 .booty-role-operator :is(input, select, textarea)[data-requires='admin'] {

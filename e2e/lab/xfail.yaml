@@ -19,10 +19,6 @@
   defect: B10
   issue: https://github.com/jeefy/booty/issues/116
   reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
-- id: phase2/role-none-hides-actions
-  defect: A5
-  issue: https://github.com/jeefy/booty/issues/119
-  reason: the UI hides data-requires actions only for the viewer and operator roles, so a user with role none sees them
 - id: phase2/logout
   defect: A2
   issue: https://github.com/jeefy/booty/issues/120

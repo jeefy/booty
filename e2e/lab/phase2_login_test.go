@@ -843,7 +843,7 @@ func (p *phase2) viewer(c *labtest.C) {
 		})
 }
 
-// roleNoneHidesActions logs in a user without a role (xfail A5).
+// roleNoneHidesActions logs in a user without a role (A5).
 func (p *phase2) roleNoneHidesActions(c *labtest.C) {
 	p.requireOIDC(c)
 	password, err := login.NewPassword()

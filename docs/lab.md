@@ -244,7 +244,6 @@ The current entries:
 |---|---|---|
 | `phase2/oidc-ca-file` | B10 | Booty has no `--oidcCAFile` flag. |
 | `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
-| `phase2/role-none-hides-actions` | A5 | The UI hides actions only from the viewer and operator roles. |
 | `phase2/logout` | A2 | Log out sends GET `/auth/logout`, which answers 405. |
 | `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
@@ -302,7 +301,6 @@ The defects the lab tracks, and the items they fail:
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
 - **Auth:**
   - A2: Log out sends GET. `phase2/logout`.
-  - A5: the UI hides actions only from the viewer and operator roles, so role `none` sees them. `phase2/role-none-hides-actions`.
   - A9: an operator can set the Dex identity fields through `POST /platform/config` and so log in as an admin. No item.
 - **Fleet:**
   - F8: rollback and resume have no `--override-image-check`. `phase8/rollback-override`, `phase8/resume-override`.
@@ -361,7 +359,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: there is no `--oidcCAFile`, and `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. |
 | 47 | Browser login redirects to Dex and back. The user menu shows the expected role. | `phase2/browser-login`<br>`phase2/logout` | Playwright. A2: Log out sends GET `/auth/logout`, which answers 405. |
 | 48 | `bootyctl login` (device flow), `bootyctl whoami`, and the cache file is mode 0600. A refresh after expiry works. | `phase2/device-login`<br>`phase2/token-cache`<br>`phase2/token-refresh` |  |
-| 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` | A5: the UI does not hide actions from role none. |
+| 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` |  |
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |
 | 52 | `--auth=none` logs the startup warning. | `phase2/auth-none-warning` |  |
 | 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Z4: the agent takes serials only from `smartctl`, which Bluefin Server lacks (Z13), so the disks have no serials. |

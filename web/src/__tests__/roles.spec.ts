@@ -64,6 +64,38 @@ describe('role-gated actions', () => {
     expect(app).toContain(':class="roleClass"')
     expect(app).toContain(".booty-role-viewer [data-requires='operator']")
     expect(app).toContain(".booty-role-operator [data-requires='admin']")
+    expect(app).toContain(".booty-role-none [data-requires='operator']")
+    expect(app).toContain(".booty-role-none [data-requires='admin']")
+  })
+
+  it('App.vue hides operator and admin actions from role none', () => {
+    // App.vue's unscoped <style> block holds the role rules.
+    const css = /<style>([\s\S]*?)<\/style>/.exec(sources['../App.vue']!)?.[1]
+    expect(css).toBeDefined()
+    const style = document.createElement('style')
+    style.textContent = css!
+    document.head.appendChild(style)
+    document.body.innerHTML = `
+      <main class="booty-role-none">
+        <button data-requires="operator">o</button>
+        <button data-requires="admin">a</button>
+        <input data-requires="operator" type="checkbox">
+      </main>
+      <main class="booty-role-viewer"><button data-requires="operator">v</button></main>`
+    try {
+      const none = document.querySelector('.booty-role-none')!
+      for (const b of none.querySelectorAll('button')) {
+        expect(getComputedStyle(b).display, b.outerHTML).toBe('none')
+      }
+      expect(getComputedStyle(none.querySelector('input')!).pointerEvents).toBe('none')
+      // Control: the viewer rule applies in this DOM too.
+      expect(getComputedStyle(document.querySelector('.booty-role-viewer button')!).display).toBe(
+        'none'
+      )
+    } finally {
+      style.remove()
+      document.body.innerHTML = ''
+    }
   })
 
   it('roleClass follows the identity', () => {
@@ -80,6 +112,13 @@ describe('role-gated actions', () => {
       identity: { username: 'o', role: 'operator', method: 'session' }
     })
     expect(roleClass.value).toBe('booty-role-operator')
+    _resetAuthForTests({
+      mode: 'oidc',
+      authenticated: true,
+      identity: { username: 'n', role: 'none', method: 'session' }
+    })
+    expect(roleClass.value).toBe('booty-role-none')
+    expect(useAuth().can('viewer')).toBe(false)
     _resetAuthForTests({ mode: 'none', authenticated: true })
     expect(roleClass.value).toBe('booty-role-admin')
   })
