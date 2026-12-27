@@ -101,6 +101,7 @@ type BootyServiceConfig struct {
 }
 
 // RenderBootyEnv formats /etc/booty/booty.env for systemd's EnvironmentFile=.
+// bootyctl up merges it into an existing file with MergeBootyEnv.
 func RenderBootyEnv(cfg BootyServiceConfig) string {
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir
@@ -122,7 +123,7 @@ func RenderBootyEnv(cfg BootyServiceConfig) string {
 		ep = cfg.ServerIP
 	}
 	lines := []string{
-		"# Managed by bootyctl up — edit carefully or reconfigure via bootyctl.",
+		BootyEnvHeader,
 		fmt.Sprintf("BOOTY_DATADIR=%s", cfg.DataDir),
 		fmt.Sprintf("BOOTY_SERVERIP=%s", cfg.ServerIP),
 		fmt.Sprintf("BOOTY_HTTPPORT=%d", cfg.HTTPPort),

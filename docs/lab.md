@@ -242,7 +242,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase2/up-preserves-booty-env` | B10 | `bootyctl up` rewrites `/etc/booty/booty.env` and drops the keys it does not render. |
 | `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
 | `phase3/pool-mirror-apply` | Z14 | The agent does not map the pool's `-part1` leaves back to their disks, so it finds both disks missing and plans a `zpool add`, which the DeviceInPool guard blocks. `tank` is ONLINE but stays `Blocked`, never InSync. |
@@ -284,8 +283,6 @@ The current entries:
 ### Defects
 
 The defects the lab tracks, and the items they fail:
-- **Platform:**
-  - B10: `bootyctl up` rewrites `booty.env`. `phase2/up-preserves-booty-env`.
 - **ZFS:**
   - Z4: the agent takes a disk's serial and WWN only from SMART and never backfills them. `phase3/list-devices`.
   - Z8: the Argo CD owner is looked up by a label Argo CD v3.6.7 does not write. `phase5/gitops-tracked`, `phase5/gitops-apply-not-direct`.
@@ -353,7 +350,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 39 | **Velero**: `BOOTY_BACKUP_SECRET_KEY=... bootyctl platform backups --enable --bucket <b> --endpoint <minio> --access-key <k>`. | `phase1/velero`<br>`phase1/velero-fsb` | `phase1/velero-fsb` also backs up a local-path claim, and its data comes back. |
 | 41 | `bootyctl platform addons` shows each addon with the state you expect. | `phase1/addons`<br>`phase1/default-image-not-latest` | Z3: the lab always passes `--booty-image`, so `phase1/default-image-not-latest` runs a bootstrap without it in-process, with `BOOTY_IMAGE` set, and checks that `platform status` prints the image. B23: in solo mode the spegel row reads `on` and adds `(fleet only: deploys at fleet promote)`. |
 | 42 | `bootyctl join <booty-url>` on node2. Expected: 2 Ready nodes, and node2 appears in hosts. | `phase1/fleet-promote`<br>`phase1/join-node2`<br>`phase1/spegel-healthy`<br>`phase1/zfs-label` | `bootyctl fleet promote` mints the join URL and token. `join` finds node2's zfs module and labels node2 `booty.dev/zfs=true` (Z2). B23: Booty deploys Spegel at `fleet promote`, and Spegel is Ready only once it has a peer on node2, so `phase1/spegel-healthy` runs after the join. |
-| 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | B10: `bootyctl up` drops the OIDC keys from `/etc/booty/booty.env`, so the lab keeps them in a systemd drop-in. The drop-in also hands Booty a trust bundle without the platform CA, so Booty trusts Dex only through `--oidcCAFile`. |
+| 46 | `bootyctl platform dex --enable --booty-url https://booty.<domain> ...`, then restart Booty with `--oidcIssuer` and `--authAdmins` ([auth.md](auth.md)). | `phase2/dex-enable`<br>`phase2/notify-token`<br>`phase2/oidc-drop-in`<br>`phase2/oidc-ca-file`<br>`phase2/roles-comma-separated`<br>`phase2/roles-restored`<br>`phase2/up-rerun`<br>`phase2/up-preserves-booty-env` | The lab keeps the OIDC keys in a systemd drop-in. The drop-in also hands Booty a trust bundle without the platform CA, so Booty trusts Dex only through `--oidcCAFile`. |
 | 47 | Browser login redirects to Dex and back. The user menu shows the expected role. | `phase2/browser-login`<br>`phase2/logout` | Playwright. |
 | 48 | `bootyctl login` (device flow), `bootyctl whoami`, and the cache file is mode 0600. A refresh after expiry works. | `phase2/device-login`<br>`phase2/token-cache`<br>`phase2/token-refresh` |  |
 | 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` |  |

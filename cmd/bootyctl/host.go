@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -100,6 +101,37 @@ func runPreflight(dataDir string) preflightReport {
 	return r
 }
 
+// upEnvFile is the booty.env bootyctl up merges into (a variable for tests).
+var upEnvFile = platform.DefaultEnvFile
+
+// upEnvFlags maps each booty.env key bootyctl up renders from a flag to
+// that flag. A re-run keeps a key's value unless its flag is passed; keys
+// with no flag keep theirs always.
+var upEnvFlags = map[string]string{
+	"BOOTY_DATADIR":              "data-dir",
+	"BOOTY_SERVERIP":             "endpoint",
+	"BOOTY_CONTROLPLANEENDPOINT": "endpoint",
+	"BOOTY_HTTPPORT":             "http-port",
+	"BOOTY_CNI":                  "cni",
+	"BOOTY_K0SVERSION":           "k0s-version",
+}
+
+// readUpEnv returns upEnvFile's content, "" when it does not exist. A dry
+// run that cannot read it warns and goes on without it.
+func readUpEnv(out io.Writer, dryRun bool) (string, error) {
+	data, err := os.ReadFile(upEnvFile)
+	switch {
+	case err == nil:
+		return string(data), nil
+	case errors.Is(err, os.ErrNotExist):
+		return "", nil
+	case dryRun:
+		_, _ = fmt.Fprintf(out, "WARN: %v; the dry run shows %s without its current keys\n", err, upEnvFile)
+		return "", nil
+	}
+	return "", fmt.Errorf("reading %s: %w", upEnvFile, err)
+}
+
 func newUpCmd() *cobra.Command {
 	var (
 		endpoint      string
@@ -121,6 +153,29 @@ func newUpCmd() *cobra.Command {
 		Use:   "up",
 		Short: "Bootstrap a fresh Linux host into a solo-mode Booty homelab (Cilium + k0s + local-path)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
+			// A re-run takes the flags it is not given from booty.env, so
+			// booty.env, k0s and the CNI keep the first run's settings.
+			existingEnv, err := readUpEnv(out, dryRun)
+			if err != nil {
+				return err
+			}
+			prev := platform.ParseBootyEnv(existingEnv)
+			for key, v := range map[string]*string{
+				"BOOTY_DATADIR":              &dataDir,
+				"BOOTY_CONTROLPLANEENDPOINT": &endpoint,
+				"BOOTY_CNI":                  &cniName,
+				"BOOTY_K0SVERSION":           &k0sVersion,
+			} {
+				if prev[key] != "" && !cmd.Flags().Changed(upEnvFlags[key]) {
+					*v = prev[key]
+				}
+			}
+			if p := prev["BOOTY_HTTPPORT"]; p != "" && !cmd.Flags().Changed("http-port") {
+				if httpPort, err = strconv.Atoi(p); err != nil {
+					return fmt.Errorf("%s: BOOTY_HTTPPORT=%s is not a port", upEnvFile, p)
+				}
+			}
 			if err := platform.ValidateMonitoring(monitoring); err != nil {
 				return err
 			}
@@ -131,7 +186,6 @@ func newUpCmd() *cobra.Command {
 				return err
 			}
 
-			out := cmd.OutOrStdout()
 			report := preflightHost(dataDir)
 			layout := hostLayout()
 			if k0sBin == "" {
@@ -166,7 +220,7 @@ func newUpCmd() *cobra.Command {
 				return errors.New("preflight checks failed (pass --skip-preflight to override)")
 			}
 
-			envContent := platform.RenderBootyEnv(platform.BootyServiceConfig{
+			envContent := platform.MergeBootyEnv(existingEnv, platform.RenderBootyEnv(platform.BootyServiceConfig{
 				DataDir:              dataDir,
 				ServerIP:             endpoint,
 				HTTPPort:             httpPort,
@@ -174,6 +228,9 @@ func newUpCmd() *cobra.Command {
 				CNI:                  cniName,
 				PlatformMode:         platform.ModeSolo,
 				K0sVersion:           k0sVersion,
+			}), func(key string) bool {
+				flag, ok := upEnvFlags[key]
+				return ok && cmd.Flags().Changed(flag)
 			})
 			k0sUnit := platform.SoloControllerUnit(k0sBin, zfsChoice.Labels())
 			bootyUnit := platform.RenderBootyService(bootyBin, platform.DefaultEnvFile)
@@ -182,7 +239,7 @@ func newUpCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(out, "\n[dry-run] Would initialize solo-mode platform with:")
 				_, _ = fmt.Fprintf(out, "  dataDir:    %s\n  endpoint:   %s\n  cni:        %s\n  k0sVersion: %s\n  monitoring: %s\n  exposure:   %s\n",
 					dataDir, endpoint, cniName, k0sVersion, monitoring, exposure)
-				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", platform.DefaultEnvFile, envContent)
+				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", upEnvFile, envContent)
 				_, _ = fmt.Fprintf(out, "\n--- /etc/systemd/system/%s ---\n%s", k0s.ControllerUnit, k0sUnit)
 				drop := k0s.ContainerdRegistryFile()
 				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", drop.Path, drop.Contents)
@@ -296,8 +353,8 @@ func newUpCmd() *cobra.Command {
 				}
 			}
 
-			// 6. Write /etc/booty/booty.env and booty.service.
-			if err := writeFileMode(platform.DefaultEnvFile, []byte(envContent), 0o600); err != nil {
+			// 6. Write /etc/booty/booty.env (merged) and booty.service.
+			if err := writeFileMode(upEnvFile, []byte(envContent), 0o600); err != nil {
 				return err
 			}
 			if err := writeFileMode(filepath.Join("/etc/systemd/system", platform.BootyServiceUnit), []byte(bootyUnit), 0o644); err != nil {

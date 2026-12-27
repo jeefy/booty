@@ -11,10 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: phase2/up-preserves-booty-env
-  defect: B10
-  issue: https://github.com/jeefy/booty/issues/116
-  reason: bootyctl up rewrites /etc/booty/booty.env and drops keys it does not render; the lab keeps its OIDC settings in a systemd drop-in
 - id: phase5/snapshots-browse
   defect: Z11
   issue: https://github.com/jeefy/booty/issues/124

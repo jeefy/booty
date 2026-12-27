@@ -890,7 +890,7 @@ func (p *phase2) upRerun(c *labtest.C) {
 }
 
 // upPreservesBootyEnv: bootyctl up keeps booty.env lines it does not
-// render (xfail B10).
+// render (B10).
 func (p *phase2) upPreservesBootyEnv(c *labtest.C) {
 	if !p.upRan {
 		c.Skipf("bootyctl up did not run; see item up-rerun")

@@ -96,6 +96,8 @@ Or copy the data into a new claim, made after the class change, with a pod on th
 
 **Install paths.** `bootyctl up` and `bootyctl join` install k0s into `/usr/local/bin`, and `join` also installs the node-health script into `/usr/local/lib/booty`. On hosts where `/usr/local` is read-only, such as Bluefin Server and Flatcar, they use `/var/lib/booty/bin` and `/var/lib/booty/libexec` instead, and print the layout they picked (`Install layout: ...`). Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the writable `/var/usrlocal`, keep the `/usr/local` paths. On a host with a read-only `/usr/local`, put `booty` and `bootyctl` in `/var/lib/booty/bin` too; that directory is not on `sudo`'s `PATH`, so run `bootyctl` by its full path there, while `/fleet/join.sh` finds it on its own. `--k0s-bin` overrides the k0s path for both commands, and `--booty-bin` the `booty` path for `up`. With SELinux enforcing, systemd cannot run binaries from `/var/lib`, so preflight refuses those paths; pass a `bin_t` location such as `/usr/local/bin`. Run as root, both commands check that every destination is writable before changing anything, so `join` stops before it spends its enrollment token on a host that cannot take the install.
 
+**Re-running `up`.** `bootyctl up` writes Booty's settings to `/etc/booty/booty.env`. A re-run merges into that file: it keeps the lines it does not manage, such as the OIDC settings of [docs/auth.md](docs/auth.md), and the values of its own keys unless you pass their flags (`--endpoint`, `--http-port`, `--data-dir`, `--cni`, `--k0s-version`).
+
 For full end-to-end verification, run `make test-e2e` (isolated binary E2E suite) or `hack/e2e-cluster.sh` (live `kind` cluster smoke test).
 
 ### Container

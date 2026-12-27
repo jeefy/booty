@@ -13,6 +13,10 @@ booty --oidcIssuer=https://dex.home.lan --oidcClientID=booty \
   --authAdmins=homelab-admins --authOperators=homelab-ops --authViewers='*'
 ```
 
+On a host set up with `bootyctl up`, put these settings in
+`/etc/booty/booty.env` as `BOOTY_<FLAGNAME>` keys
+(`BOOTY_OIDCISSUER=https://dex.home.lan`); a re-run of `bootyctl up` keeps them.
+
 * Web UI: authorization code + PKCE; redirect URI `<authPublicURL>/auth/callback`.
   The session lives in the signed `booty_session` cookie (`--authSessionTTL`, 12h).
   Mutations must carry `X-CSRF-Token` matching the `booty_csrf` cookie (also in `/auth/me`).

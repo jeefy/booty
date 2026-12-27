@@ -34,6 +34,7 @@ func stubHostChecks(t *testing.T, l platform.Layout, enforcing bool, errs []stri
 		return errs
 	}
 	hostLayout = func() platform.Layout { return l }
+	stubUpEnvFile(t, "")
 	selinuxEnforcePath = filepath.Join(t.TempDir(), "enforce")
 	if enforcing {
 		if err := os.WriteFile(selinuxEnforcePath, []byte("1"), 0o644); err != nil {

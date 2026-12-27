@@ -130,6 +130,7 @@ func TestBootyctlStatusKubeconfigAndPromote(t *testing.T) {
 }
 
 func TestUpDryRun(t *testing.T) {
+	stubUpEnvFile(t, "")
 	out, err := runCLI(t, "", "up", "--dry-run", "--endpoint", "192.168.50.10")
 	if err != nil {
 		t.Fatalf("up --dry-run: %v\n%s", err, out)
