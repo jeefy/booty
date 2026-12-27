@@ -60,9 +60,14 @@ config:
     prometheus:
       endpoint: ${env:MY_POD_IP}:9464
       # device_id/org_id arrive as datapoint attributes (deviceattrs);
-      # resource attributes (host.name, os.*) become labels too.
-      resource_to_telemetry_conversion:
-        enabled: true
+      # resource attributes (host.name, os.*) become labels too. Not
+      # resource_to_telemetry_conversion: collector-contrib 0.166.0 rejects
+      # it (feature gate exporter.prometheus.DisableResourceToTelemetryConversion).
+      resource_constant_labels:
+        included: ["*"]
+      # The alert rules and the device health panel use the suffixed
+      # names (system_uptime_seconds, ..._utilization_ratio).
+      translation_strategy: UnderscoreEscapingWithSuffixes
       metric_expiration: 30m
   service:
     pipelines:

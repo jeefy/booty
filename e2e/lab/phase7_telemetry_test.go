@@ -16,15 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeefy/booty/e2e/lab/bootstrap"
 	"github.com/jeefy/booty/e2e/lab/fleetlab"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/telemetrylab"
 	"github.com/jeefy/booty/e2e/lab/vm"
-	"github.com/jeefy/booty/e2e/lab/zfslab"
 	"github.com/jeefy/booty/pkg/fleet"
-	"github.com/jeefy/booty/pkg/gitea"
 	"github.com/jeefy/booty/pkg/platform"
 )
 
@@ -75,7 +72,6 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		if !strings.Contains(out, "Flight Control configuration updated.") {
 			c.Errorf("bootyctl platform fleet --telemetry printed %q, want \"Flight Control configuration updated.\"", out)
 		}
-		p7CollectorF18(c)
 		p1WaitApps(c, 20*time.Minute, "flightctl", "fleet-telemetry", "monitoring", "envoy-gateway")
 		for _, obj := range [][]string{
 			{"-n", telemetrylab.RuleNamespace, "get", "prometheusrules.monitoring.coreos.com", telemetrylab.RuleName, "-o", "name"},
@@ -377,76 +373,6 @@ func p7DropGoneNode(c *labtest.C, m labenv.Machine) {
 	l.Note("phase 7: deleted the Node of %s, shut off since wave B, so Argo CD can finish monitoring syncs", m.Name)
 }
 
-// p7CollectorF18 watches the in-cluster collector until its Application is
-// Synced/Healthy or its log shows F18. On F18 it records the defect, commits
-// telemetrylab.F18Values to Booty's repo as an operator would, and has Argo
-// CD refresh the Application. It leaves a collector that stays down for
-// other reasons to the p1WaitApps after it.
-func p7CollectorF18(c *labtest.C) {
-	l := c.Lab()
-	var crash string
-	err := labenv.Eventually(c.Ctx(), 12*time.Minute, 15*time.Second, func(ctx context.Context) error {
-		apps, _, err := p1Apps(ctx, l)
-		if err != nil {
-			return err
-		}
-		p := bootstrap.AppProblems([]string{telemetrylab.CollectorApp}, apps)
-		if len(p) == 0 {
-			return nil
-		}
-		for _, prev := range []string{"--previous=false", "--previous=true"} {
-			// No pod or no previous container yet is not an answer either way.
-			out, _ := l.Node1.Kubectl(ctx, "-n", telemetrylab.CollectorNamespace, "logs",
-				"deploy/"+telemetrylab.CollectorDeployment, "--tail=100", prev)
-			if telemetrylab.F18Crash(out) {
-				crash = out
-				return nil
-			}
-		}
-		return fmt.Errorf("%s, and its collector log does not show F18", strings.Join(p, "; "))
-	})
-	if err != nil {
-		c.Logf("the %s collector: %v", telemetrylab.CollectorApp, err)
-		return
-	}
-	if crash == "" {
-		return
-	}
-	c.Artifact("collector-f18.log", []byte(crash))
-	c.Errorf("F18: the %s collector (chart opentelemetry-collector, image collector-contrib) crash-loops: %s; see collector-f18.log",
-		telemetrylab.CollectorApp, telemetrylab.F18Log)
-
-	repo, err := zfslab.BootstrapRepo([]byte(zfsCtl(c, "platform", "status", "--json")))
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	var fc gitea.ContentEntry
-	p5Gitea(c, zfslab.GiteaFilePath(repo, telemetrylab.CollectorValues, telemetrylab.GiteaBranch), &fc)
-	values, err := fc.Decoded()
-	if err != nil {
-		c.Fatalf("%s: %v", telemetrylab.CollectorValues, err)
-	}
-	fixed, changed, err := telemetrylab.F18Values(values)
-	if err != nil {
-		c.Fatalf("F18 workaround: %v", err)
-	}
-	if changed {
-		body, err := telemetrylab.GiteaPutBody(fixed, fc.SHA, telemetrylab.GiteaBranch,
-			"test(booty-lab): work around F18 with "+telemetrylab.F18Gate)
-		if err != nil {
-			c.Fatalf("%v", err)
-		}
-		p7GiteaPut(c, telemetrylab.GiteaContentsPath(repo, telemetrylab.CollectorValues), body)
-	}
-	if _, err := l.Node1.Kubectl(c.Ctx(), "-n", "argocd", "annotate", "applications.argoproj.io",
-		telemetrylab.CollectorApp, "argocd.argoproj.io/refresh=normal", "--overwrite"); err != nil {
-		c.Fatalf("refresh Application %s: %v", telemetrylab.CollectorApp, err)
-	}
-	c.Logf("F18 workaround: committed %s to %s:%s and refreshed Application %s",
-		telemetrylab.F18Gate, repo, telemetrylab.CollectorValues, telemetrylab.CollectorApp)
-	l.Note("phase 7 (F18): %s in %s carries %s; a re-render of the telemetry files drops it", telemetrylab.CollectorValues, repo, telemetrylab.F18Gate)
-}
-
 // p7ServedConfig returns config with its OTLP endpoint moved to a port on
 // which homelab-gateway serves the endpoint's host, recording F20 when
 // Booty's port is not one.
@@ -572,22 +498,6 @@ func p7GatewayF21(c *labtest.C) {
 	}
 	c.Logf("F21 workaround: restarted %s, which now forwards to %s", telemetrylab.TelemetryGateway, platform.TelemetryCollectorOTLP)
 	l.Note("phase 7 (F21): restarted %s so it forwards to the in-cluster collector", telemetrylab.TelemetryGateway)
-}
-
-// p7GiteaPut sends body to Gitea's "update a file" API at apiPath as
-// gitea-admin, like p5Gitea, with the body on stdin.
-func p7GiteaPut(c *labtest.C, apiPath string, body []byte) {
-	script := `set -euo pipefail
-s() { ` + zfsK0s + ` -n gitea get secret gitea-admin -o "jsonpath={.data.$1}" | base64 -d; }
-u=$(s username)
-p=$(s password)
-curl -fsS --max-time 30 -K <(printf 'user = "%s:%s"\n' "$u" "$p") -X PUT -H 'Content-Type: application/json' -H 'Accept: application/json' --data-binary @- ` +
-		labenv.ShellQuote(platform.DefaultGiteaHostURL+apiPath) + ` >/dev/null`
-	cmd := c.Lab().Node1.Command(c.Ctx(), script)
-	cmd.Stdin = bytes.NewReader(body)
-	if _, err := labenv.Output(cmd); err != nil {
-		c.Fatalf("Gitea PUT %s: %v", apiPath, err)
-	}
 }
 
 // p7WaitSeries waits until every query returns at least one sample.

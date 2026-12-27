@@ -54,10 +54,6 @@
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123
   reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run
-- id: phase7/enable-telemetry
-  defect: F18
-  issue: https://github.com/jeefy/booty/issues/148
-  reason: Booty's fleet-telemetry values enable the Prometheus exporter's resource_to_telemetry_conversion (pkg/platform/telemetry.go renderTelemetryValues), and chart 0.184.1's default image, collector-contrib 0.166.0, refuses it while the exporter.prometheus.DisableResourceToTelemetryConversion feature gate is on, so the collector crash-loops; the item records F18 and works around it by committing the gate's opt-out to fleet-telemetry/values.yaml
 - id: phase7/fleet-telemetry
   defect: F19
   issue: https://github.com/jeefy/booty/issues/134
