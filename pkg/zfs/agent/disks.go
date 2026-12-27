@@ -27,6 +27,12 @@ type Disk struct {
 	Bus string
 	// SizeBytes from sysfs (0 when unreadable).
 	SizeBytes int64
+	// Serial, WWN and Model come from the host's udev database, with a
+	// sysfs fallback for the serial and model ("" when unknown). They need
+	// no smartctl and do not wake the disk; SMART values take precedence.
+	Serial string
+	WWN    string
+	Model  string
 }
 
 // Host reads the host's /dev and /sys under Root ("/" or, in the agent's
@@ -79,6 +85,7 @@ func (h Host) Disks() ([]Disk, error) {
 		sort.Strings(d.Aliases)
 		d.Bus = h.bus(d.Kernel)
 		d.SizeBytes = h.sizeBytes(d.Kernel)
+		d.Serial, d.WWN, d.Model = h.identity(d.Kernel)
 		out = append(out, *d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ByID < out[j].ByID })
@@ -221,4 +228,80 @@ func (h Host) sizeBytes(kernel string) int64 {
 		return 0
 	}
 	return n * 512
+}
+
+// identity reads a disk's serial, WWN and model from udev's database for
+// the device (ID_SERIAL_SHORT, ID_WWN, ID_MODEL_ENC or ID_MODEL), falling
+// back to sysfs (device/serial or serial, device/model) for the serial and
+// model. udev spells NVMe and SCSI WWNs differently from smartctl, so the
+// WWN has no sysfs fallback in yet another spelling.
+func (h Host) identity(kernel string) (serial, wwn, model string) {
+	props := h.udevProps(kernel)
+	serial = props["ID_SERIAL_SHORT"]
+	wwn = props["ID_WWN"]
+	model = udevUnescape(props["ID_MODEL_ENC"])
+	if model == "" {
+		model = props["ID_MODEL"]
+	}
+	if serial == "" {
+		serial = h.sysfsAttr(kernel, "device/serial", "serial")
+	}
+	if model == "" {
+		model = h.sysfsAttr(kernel, "device/model")
+	}
+	return serial, wwn, model
+}
+
+// udevProps returns the E: properties udev recorded for a block device in
+// /run/udev/data/b<major>:<minor> (nil when there are none).
+func (h Host) udevProps(kernel string) map[string]string {
+	dev, err := os.ReadFile(h.p(filepath.Join("/sys/class/block", kernel, "dev")))
+	if err != nil {
+		return nil
+	}
+	b, err := os.ReadFile(h.p(filepath.Join("/run/udev/data", "b"+strings.TrimSpace(string(dev)))))
+	if err != nil {
+		return nil
+	}
+	props := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if kv, ok := strings.CutPrefix(line, "E:"); ok {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				props[k] = v
+			}
+		}
+	}
+	return props
+}
+
+// udevUnescape decodes udev's \xHH escapes (ID_MODEL_ENC keeps the model's
+// spaces that way) and trims the padding.
+func udevUnescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && s[i+1] == 'x' {
+			if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// sysfsAttr returns the first non-empty attribute among names under
+// /sys/class/block/<kernel>, trimmed.
+func (h Host) sysfsAttr(kernel string, names ...string) string {
+	for _, n := range names {
+		b, err := os.ReadFile(h.p(filepath.Join("/sys/class/block", kernel, n)))
+		if err != nil {
+			continue
+		}
+		if v := strings.TrimSpace(string(b)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

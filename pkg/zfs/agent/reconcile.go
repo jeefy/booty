@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -324,13 +325,14 @@ func (a *Agent) reconcileDisks(ctx context.Context, disks []DiskObs, refs map[st
 	var errs []error
 	seen := map[string]bool{}
 	for _, d := range disks {
+		serial, wwn := d.Disk.Serial, d.Disk.WWN
+		if d.SMART != nil {
+			serial, wwn = cmp.Or(d.SMART.Serial, serial), cmp.Or(d.SMART.WWN, wwn)
+		}
 		obj := findDisk(existing, d.Disk)
 		if obj == nil {
 			name := objectName(a.Node, filepath.Base(d.Disk.ByID))
-			spec := zfsv1.ZFSBlockDeviceSpec{NodeName: a.Node, ByIDPath: d.Disk.ByID}
-			if d.SMART != nil {
-				spec.WWN, spec.Serial = d.SMART.WWN, d.SMART.Serial
-			}
+			spec := zfsv1.ZFSBlockDeviceSpec{NodeName: a.Node, ByIDPath: d.Disk.ByID, WWN: wwn, Serial: serial}
 			o, err := a.adopt(ctx, KindBlockDevice, name, spec, false)
 			if err != nil {
 				errs = append(errs, err)
@@ -338,6 +340,8 @@ func (a *Agent) reconcileDisks(ctx context.Context, disks []DiskObs, refs map[st
 			}
 			obj = &zfsv1.ZFSBlockDevice{ObjectMeta: o}
 			obj.Spec = spec
+		} else if err := a.backfillIdentity(ctx, obj, serial, wwn); err != nil {
+			errs = append(errs, err)
 		}
 		seen[obj.Name] = true
 		refs[d.Disk.Kernel] = objectRef{Kind: KindBlockDevice, Name: obj.Name, UID: string(obj.UID)}
@@ -363,6 +367,25 @@ func (a *Agent) reconcileDisks(ctx context.Context, disks []DiskObs, refs map[st
 	return errors.Join(errs...)
 }
 
+// backfillIdentity fills an existing object's empty spec.serial and
+// spec.wwn, e.g. when the disk was asleep or smartctl was missing at
+// adoption. A value already set is never overwritten: the first writer
+// wins, because udev and smartctl spell some WWNs differently. The apply
+// repeats the adoption's metadata and identity fields, which the agent's
+// field manager owns, and nothing else.
+func (a *Agent) backfillIdentity(ctx context.Context, obj *zfsv1.ZFSBlockDevice, serial, wwn string) error {
+	spec := zfsv1.ZFSBlockDeviceSpec{NodeName: obj.Spec.NodeName, ByIDPath: obj.Spec.ByIDPath, Serial: obj.Spec.Serial, WWN: obj.Spec.WWN}
+	if (spec.Serial != "" || serial == "") && (spec.WWN != "" || wwn == "") {
+		return nil
+	}
+	spec.Serial, spec.WWN = cmp.Or(spec.Serial, serial), cmp.Or(spec.WWN, wwn)
+	if _, err := a.adopt(ctx, KindBlockDevice, obj.Name, spec, false); err != nil {
+		return err
+	}
+	obj.Spec.Serial, obj.Spec.WWN = spec.Serial, spec.WWN
+	return nil
+}
+
 // findDisk matches an existing object by any of the disk's by-id aliases,
 // so an object created against a WWN link still matches.
 func findDisk(existing map[string]*zfsv1.ZFSBlockDevice, d Disk) *zfsv1.ZFSBlockDevice {
@@ -380,6 +403,7 @@ func blockDeviceStatus(d DiskObs, conds []metav1.Condition, now time.Time) zfsv1
 		BusType:        zfsv1.BusType(d.Bus),
 		CapacityBytes:  d.Disk.SizeBytes,
 		SMARTHealth:    "UNKNOWN",
+		Model:          d.Disk.Model,
 		PoolAssignment: d.Pool,
 		LastUpdated:    &t,
 		Conditions:     append([]metav1.Condition(nil), conds...),
@@ -392,7 +416,7 @@ func blockDeviceStatus(d DiskObs, conds []metav1.Condition, now time.Time) zfsv1
 	}
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: CondSMARTAvailable, Status: metav1.ConditionTrue, Reason: "Read", Message: s.Protocol})
 	st.IsSMR = s.SMR
-	st.Model = s.Model
+	st.Model = cmp.Or(s.Model, st.Model)
 	st.Firmware = s.Firmware
 	if s.CapacityBytes > 0 {
 		st.CapacityBytes = s.CapacityBytes

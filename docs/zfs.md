@@ -56,6 +56,12 @@ namespace through `nsenter -t 1 -m --`, the host's own under
 
 - Existing pools and datasets are adopted, never created implicitly. Disks
   report bus, SMR, temperature, NVMe wear, SMART health and pool membership.
+- A disk's `spec.serial` and `spec.wwn` and its `status.model` come from
+  SMART when `smartctl` reads them, otherwise from the host's udev database
+  (`/run/udev/data`), with a sysfs fallback for the serial and model, so a
+  disk asleep at adoption, or a host without `smartctl`, still gets them.
+  An empty `spec.serial` or `spec.wwn` is filled in later; a value once set
+  is never changed.
 - `GET /metrics` exposes pool health/capacity/fragmentation, vdev errors,
   scan progress, ARC/L2ARC and disk SMART data. A ServiceMonitor scrapes it.
 - `zed` events become Kubernetes Events on the matching resource.

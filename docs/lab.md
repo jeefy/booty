@@ -242,7 +242,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase3/list-devices` | Z4 | The agent takes a disk's serial and WWN only from `smartctl` and never backfills them, and Bluefin Server has no `smartctl` (Z13), so every ZFSBlockDevice has an empty `spec.serial`. |
 | `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots, and the agent tries `zpool create` again instead of importing it. The item imports `tank` from the host. |
 | `phase4/snapshot-restore` | Z16 | The snapshot-controller runs without `--enable-distributed-snapshotting`, so the node-deployed csi-snapshotter never sees the VolumeSnapshotContent and the zfs-dataset VolumeSnapshot never becomes ready. |
@@ -275,11 +274,10 @@ The current entries:
 
 The defects the lab tracks, and the items they fail:
 - **ZFS:**
-  - Z4: the agent takes a disk's serial and WWN only from SMART and never backfills them. `phase3/list-devices`.
   - Z8: the Argo CD owner is looked up by a label Argo CD v3.6.7 does not write. `phase5/gitops-tracked`, `phase5/gitops-apply-not-direct`.
   - Z9: the UI prints each vdev's `type`, not its `layout`. `phase5/ui-pool-vdevs`.
   - Z10: the UI and `zfs list jobs` read `status.progress`, but the agent writes `progressPct`. `phase5/ui-job-progress`, `phase5/cli-job-progress`.
-  - Z13: no `smartctl` on Bluefin Server. `phase3/smart`, and through Z4 `phase3/list-devices`.
+  - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
   - Z16: the snapshot-controller runs without `--enable-distributed-snapshotting`. Five phase 4 items.
   - Z17: the UI's replication table reads `phase` and `lastSuccessfulSync`, but the CRD's fields are `state` and `lastSyncTime`. No item.
@@ -343,7 +341,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` |  |
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |
 | 52 | `--auth=none` logs the startup warning. | `phase2/auth-none-warning` |  |
-| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Z4: the agent takes serials only from `smartctl`, which Bluefin Server lacks (Z13), so the disks have no serials. |
+| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Bluefin Server has no `smartctl` (Z13), so the serials come from udev. |
 | 57 | **DESTRUCTIVE**: `bootyctl zfs preview -f pool.yaml` (mirror of the two spare disks), then `bootyctl zfs apply -f pool.yaml --confirm tank`. | `phase3/pool-preview`<br>`phase3/pool-mirror-apply` | The mirror uses node1's spares LABN1D1 and LABN1D2. |
 | 59 | Create a dataset with `bootyctl zfs apply -f dataset.yaml --confirm tank/data`. `zfs get all tank/data` shows the requested properties. | `phase3/dataset-properties`<br>`phase3/datasets-mounted` | `phase3/datasets-mounted` checks from the host that `tank` and `tank/data` are mounted. |
 | 60 | `bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank`. Expected: progress in `bootyctl zfs get jobs ...`, Events, and `zpool status` shows the scrub. | `phase3/scrub-job`<br>`phase5/cli-job-progress` | Z10: the CLI reads `status.progress`, the agent writes `status.progressPct`. |
