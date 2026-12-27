@@ -500,7 +500,7 @@ func ValidateRolloutPolicy(r *RolloutPolicy) []error {
 }
 
 // ValidateFleet checks what Booty can check before flightctl sees the
-// fleet (flightctl validates the device template itself).
+// fleet (flightctl validates the rest of the device template itself).
 func ValidateFleet(f Fleet) error {
 	var errs []error
 	if !resourceName.MatchString(f.Metadata.Name) {
@@ -511,6 +511,7 @@ func ValidateFleet(f Fleet) error {
 	if f.Spec.Template.Spec == nil {
 		errs = append(errs, errors.New("spec.template.spec is required"))
 	}
+	errs = append(errs, validateTemplateRefs(f.Spec.Template.Spec)...)
 	if len(errs) == 0 {
 		return nil
 	}
