@@ -14,6 +14,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   node-health script there, and `bootyctl up` expects the `booty` binary
   there. Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the
   writable `/var/usrlocal`, keep the `/usr/local` paths.
+- **`local-path/` in the data directory is no longer served** over `/data/`
+  or TFTP, and the template editor no longer opens files in it. Homelab
+  hosts set up with `bootyctl up` kept their local-path PersistentVolumes
+  in `/var/lib/booty/local-path`, inside the default data directory, so
+  anyone who could reach Booty and knew a volume's path could read its
+  files, and the template editor could overwrite its `.yaml`, `.yml` and
+  `.bu` files.
 
 ### Security
 

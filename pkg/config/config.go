@@ -380,11 +380,19 @@ const FlatcarPinFile = "flatcar_pin.txt"
 // DataDir).
 const AuthDir = "auth"
 
+// LocalPathDir is the DataDir-relative tree that holds the
+// local-path-provisioner PersistentVolumes of homelab hosts bootstrapped with
+// /var/lib/booty/local-path as their storage dir. The volumes belong to the
+// cluster's workloads, so Booty never serves or edits them.
+const LocalPathDir = "local-path"
+
 // DeniedDataPath reports whether a DataDir-relative path must never be served
-// over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
-// temp files and the registry, cluster (CA keys), platform (tokens) and auth
-// (session signing key) trees, plus the bin and libexec trees `bootyctl up`
-// and `join` install into on hosts with a read-only /usr/local.
+// over the unauthenticated /data/ HTTP route or TFTP, or opened by the
+// template editor: the hardware map, pins, temp files and the registry,
+// cluster (CA keys), platform (tokens) and auth (session signing key) trees,
+// the bin and libexec trees `bootyctl up` and `join` install into on hosts
+// with a read-only /usr/local, and the LocalPathDir volumes of homelab
+// hosts.
 func DeniedDataPath(p string) bool {
 	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
 }
@@ -404,8 +412,9 @@ func DeniedDataPathFor(p, hardwareMap string) bool {
 		return true
 	}
 	// bin and libexec hold the binaries and node-health script of
-	// pkg/platform's VarLib install layout under the default data dir.
-	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec"} {
+	// pkg/platform's VarLib install layout under the default data dir;
+	// LocalPathDir holds the cluster's volumes on homelab hosts.
+	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", LocalPathDir} {
 		if rel == dir || strings.HasPrefix(rel, dir+"/") {
 			return true
 		}
