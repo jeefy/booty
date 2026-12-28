@@ -22,6 +22,8 @@ import (
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/login"
 	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 )
 
@@ -31,6 +33,14 @@ const (
 	p2ProbeHost  = "lab-auth-probe"
 	p2EnrollMAC  = "52:54:00:77:00:92"
 	p2EnrollHost = "lab-enroll-probe"
+)
+
+// Hosts item register-anon-limits registers without credentials:
+// locally administered MACs that no lab VM has.
+const (
+	p2AnonCPMAC     = "02:00:00:77:00:a1"
+	p2AnonIgnMAC    = "02:00:00:77:00:a2"
+	p2AnonWorkerMAC = "02:00:00:77:00:a3"
 )
 
 // phase2 carries what one item of phase 2 learns for later ones.
@@ -63,6 +73,7 @@ func phase2Login(t *testing.T, l *labtest.Lab) {
 		{"token-cache", 2 * time.Minute, p.tokenCache},
 		{"browser-login", 10 * time.Minute, p.browserLogin},
 		{"machine-endpoints", 5 * time.Minute, p.machineEndpoints},
+		{"register-anon-limits", 5 * time.Minute, p.registerAnonLimits},
 		{"enroll-bad-token", 2 * time.Minute, p.enrollBadToken},
 		{"enroll-minted-token", 5 * time.Minute, p.enrollMintedToken},
 		{"watchdog-history-admin", 2 * time.Minute, p.watchdogHistoryAdmin},
@@ -716,6 +727,96 @@ func (p *phase2) machineEndpoints(c *labtest.C) {
 	}
 	if h.Hostname != p2ProbeHost {
 		c.Errorf("admin GET %s: hostname %q, want %q", hosts, h.Hostname, p2ProbeHost)
+	}
+}
+
+// registerAnonLimits (A10): without credentials /register creates only
+// workers. A control-plane host, whose node config carries the cluster CA,
+// and an ignitionFile need the operator role; the refused MACs stay
+// unregistered, so their node config is not served.
+func (p *phase2) registerAnonLimits(c *labtest.C) {
+	p.requireOIDC(c)
+	since := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339)
+	l := c.Lab()
+	admin, anon := p2API(l, p2AdminToken(c)), p2API(l, "")
+	for _, mac := range []string{p2AnonCPMAC, p2AnonIgnMAC, p2AnonWorkerMAC} {
+		p2Unregister(c, admin, mac)
+		defer p2Unregister(c, admin, mac)
+	}
+
+	for _, tc := range []struct {
+		mac, field string
+		host       map[string]string
+	}{
+		{p2AnonCPMAC, "control-plane", map[string]string{"mac": p2AnonCPMAC, "hostname": "lab-anon-cp", "os": "bluefin", "role": hardware.RoleControlPlane}},
+		{p2AnonIgnMAC, "ignitionFile", map[string]string{"mac": p2AnonIgnMAC, "hostname": "lab-anon-ign", "os": "bluefin", "role": hardware.RoleWorker, "ignitionFile": config.DefaultIgnitionFile}},
+	} {
+		res, err := anon.Do(c.Ctx(), http.MethodPost, "/register", tc.host)
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if err := res.Expect(http.StatusForbidden); err != nil {
+			c.Errorf("anonymous POST /register with %s: %v", tc.field, err)
+		} else if msg := res.ErrorMessage(); !strings.Contains(msg, tc.field) || !strings.Contains(msg, "operator") {
+			c.Errorf("anonymous POST /register with %s: error %q does not name %s and the operator role", tc.field, msg, tc.field)
+		}
+		p2NoControllerConfig(c, anon, tc.mac, http.StatusNotFound)
+		hosts := "/hosts?" + url.Values{"mac": {tc.mac}}.Encode()
+		res, err = admin.Do(c.Ctx(), http.MethodGet, hosts, nil)
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if err := res.Expect(http.StatusNotFound); err != nil {
+			c.Errorf("admin GET %s after the refusal: %v", hosts, err)
+		}
+	}
+	p2Audit(c, admin, url.Values{"route": {"/register"}, "result": {"denied"}, "since": {since}}, func(e auth.AuditEntry) bool {
+		return e.Target == "mac="+p2AnonCPMAC && e.Status == http.StatusForbidden
+	})
+
+	worker := map[string]string{"mac": p2AnonWorkerMAC, "hostname": "lab-anon-worker", "os": "bluefin", "role": hardware.RoleWorker}
+	res, err := anon.Do(c.Ctx(), http.MethodPost, "/register", worker)
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	if err := res.Expect(http.StatusOK); err != nil {
+		c.Fatalf("anonymous POST /register of a worker: %v", err)
+	}
+	var reg login.RegisterResponse
+	if err := res.Decode(&reg); err != nil {
+		c.Fatalf("%v", err)
+	}
+	if reg.Host.MAC != p2AnonWorkerMAC || reg.Host.Role != hardware.RoleWorker || reg.Host.IgnitionFile != "" {
+		c.Errorf("anonymous POST /register of a worker saved mac %q, role %q, ignitionFile %q", reg.Host.MAC, reg.Host.Role, reg.Host.IgnitionFile)
+	}
+	p2NoControllerConfig(c, anon, p2AnonWorkerMAC, http.StatusOK)
+}
+
+// p2ControllerFiles are files only a k0s controller's node config holds:
+// the cluster CA, etcd CA and service-account keys, and the manifest with
+// the bootstrap tokens.
+var p2ControllerFiles = []string{k0s.PKIDir + "/ca.key", k0s.PKIDir + "/etcd/ca.key", k0s.PKIDir + "/sa.key", k0s.TokensManifest}
+
+// p2NoControllerConfig GETs mac's Bluefin node config anonymously as a
+// preview, which mints no token and records no boot, and checks its status
+// and that it names none of p2ControllerFiles. It never logs the body.
+func p2NoControllerConfig(c *labtest.C, anon login.API, mac string, want int) {
+	ign := "/bluefin/" + mac + "/bluefin-node.ign?preview=1"
+	res, err := anon.Do(c.Ctx(), http.MethodGet, ign, nil)
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	if err := res.Expect(want); err != nil {
+		c.Errorf("anonymous GET %s: %v", ign, err)
+	}
+	var found []string
+	for _, f := range p2ControllerFiles {
+		if strings.Contains(string(res.Body), f) {
+			found = append(found, f)
+		}
+	}
+	if len(found) > 0 {
+		c.Errorf("anonymous GET %s: HTTP %d holds the controller files %v", ign, res.Status, found)
 	}
 }
 
