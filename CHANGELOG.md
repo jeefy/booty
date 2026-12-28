@@ -33,6 +33,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "Backups of local-path volumes" in the
   [README](README.md#homelab-platform-solo---fleet) describes; a Velero
   backup of a volume made as `hostPath` holds none of its data.
+- **The startup temp-file sweep skips `local-path/`.** When Booty starts, it
+  deletes `*.tmp` files older than five minutes from its data directory.
+  It no longer enters `local-path/`, so the `*.tmp` files of applications
+  whose volumes live there are left alone.
 
 ### Security
 

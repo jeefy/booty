@@ -383,7 +383,7 @@ const AuthDir = "auth"
 // LocalPathDir is the DataDir-relative tree that holds the
 // local-path-provisioner PersistentVolumes of homelab hosts bootstrapped with
 // /var/lib/booty/local-path as their storage dir. The volumes belong to the
-// cluster's workloads, so Booty never serves or edits them.
+// cluster's workloads, so Booty never serves, edits or sweeps them.
 const LocalPathDir = "local-path"
 
 // DeniedDataPath reports whether a DataDir-relative path must never be served

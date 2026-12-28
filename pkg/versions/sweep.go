@@ -16,7 +16,9 @@ const staleTempAge = 5 * time.Minute
 // SweepStaleTemp removes "*.tmp" leftovers of interrupted writes from the
 // data directory: every temp file in an OS tree whose update lock it can
 // take (no sync is writing there), and elsewhere those untouched for
-// staleTempAge. Call it at startup, before StartScheduler.
+// staleTempAge, except in the local-path volumes older homelab hosts keep
+// there (config.LocalPathDir), whose files belong to the cluster's
+// workloads. Call it at startup, before StartScheduler.
 func SweepStaleTemp() {
 	locks := map[string]func() (func(), bool){
 		OSFlatcar: state.TryLockFlatcarUpdate,
@@ -36,7 +38,7 @@ func SweepStaleTemp() {
 			slog.Warn("Temp file sweep failed", "os", osName, "error", err)
 		}
 	}
-	n, err := config.SweepStaleTemp(config.DataPath(), staleTempAge)
+	n, err := config.SweepStaleTemp(config.DataPath(), staleTempAge, config.DataPath(config.LocalPathDir))
 	total += n
 	if err != nil {
 		slog.Warn("Temp file sweep failed", "dir", config.DataPath(), "error", err)
