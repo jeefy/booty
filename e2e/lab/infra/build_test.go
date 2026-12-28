@@ -58,6 +58,30 @@ func TestImageRef(t *testing.T) {
 	}
 }
 
+// The lab builds and pushes the ZFS agent image next to the Booty image,
+// under the name the rendered DaemonSet uses (platform.ZFSAgentImage).
+func TestLabImages(t *testing.T) {
+	ims := labImages("10.77.0.1:5000/booty:0123abcd")
+	want := []labImage{{Ref: "10.77.0.1:5000/booty:0123abcd"}, {Target: "zfs-agent", Ref: "10.77.0.1:5000/booty:0123abcd-zfs-agent"}}
+	if !slices.Equal(ims, want) {
+		t.Fatalf("labImages = %+v, want %+v", ims, want)
+	}
+	common := "build --file Dockerfile --build-arg BOOTY_VERSION=v1.1.0-3-gabc --build-arg BOOTY_TIMESTAMP=2026-12-21T10:00:00Z"
+	for i, wantArgs := range []string{
+		common + " --tag 10.77.0.1:5000/booty:0123abcd .",
+		common + " --target zfs-agent --tag 10.77.0.1:5000/booty:0123abcd-zfs-agent .",
+	} {
+		if got := strings.Join(ims[i].buildArgs("v1.1.0-3-gabc", "2026-12-21T10:00:00Z"), " "); got != wantArgs {
+			t.Errorf("podman %s\nwant podman %s", got, wantArgs)
+		}
+	}
+	// :latest derives no agent tag. Never build the agent under the Booty
+	// image's own ref.
+	if ims := labImages("10.77.0.1:5000/booty:latest"); len(ims) != 1 {
+		t.Errorf("labImages(:latest) = %+v, want only the Booty image", ims)
+	}
+}
+
 // gitT runs git in the fixture repo dir with the scrubbed environment and
 // no hooks. An inherited GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE (a hook
 // or `git rebase -x` in a linked worktree exports them) would win over -C

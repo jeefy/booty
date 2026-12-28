@@ -240,6 +240,8 @@ jobs:
     outputs:
       image: ${{ steps.image.outputs.image }}
       digest: ${{ steps.build-and-push.outputs.digest }}
+      agent_image: ${{ steps.image.outputs.agent_image }}
+      agent_digest: ${{ steps.build-and-push-agent.outputs.digest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -316,6 +318,56 @@ jobs:
         # against the sigstore community Fulcio instance.
         run: cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build-and-push.outputs.digest }}
 
+      # The ZFS agent image (Dockerfile target zfs-agent): the agent plus
+      # smartmontools, published next to every Booty tag as <tag>-zfs-agent
+      # (pkg/platform.ZFSAgentImage renders that name). It reads the Booty
+      # build's cache for the shared Go stage and writes its own scope, so
+      # neither build evicts the other's layers.
+      - name: Extract Docker metadata (ZFS agent)
+        id: meta-agent
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            suffix=-zfs-agent,onlatest=true
+          # The Booty image's tags, each with the suffix.
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{raw}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+          # metadata-action sets the licenses label to the repository's (MIT)
+          # by default; the image also ships smartmontools (GPL-2.0-or-later).
+          labels: |
+            org.opencontainers.image.description=Booty per-node ZFS agent with smartmontools
+            org.opencontainers.image.licenses=MIT AND GPL-2.0-or-later
+
+      - name: Build and push the ZFS agent image
+        id: build-and-push-agent
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          target: zfs-agent
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta-agent.outputs.tags }}
+          labels: ${{ steps.meta-agent.outputs.labels }}
+          cache-from: |
+            type=gha
+            type=gha,scope=zfs-agent
+          cache-to: type=gha,mode=max,scope=zfs-agent
+          build-args: |
+            BOOTY_VERSION=${{ github.ref_name }}
+            BOOTY_TIMESTAMP=${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
+
+      - name: Sign the published ZFS agent image
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          COSIGN_EXPERIMENTAL: "true"
+          AGENT_DIGEST: ${{ steps.build-and-push-agent.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${AGENT_DIGEST}"
+
       - name: Output image
         id: image
         run: |
@@ -325,6 +377,7 @@ jobs:
           # form "sha256:<digest>"
           image_name="${REGISTRY}/${IMAGE_NAME}:${{ github.ref_name }}"
           echo "image=$image_name" >> "$GITHUB_OUTPUT"
+          echo "agent_image=${image_name}-zfs-agent" >> "$GITHUB_OUTPUT"
 
   # Generate SLSA provenance for the image
   # Upload the provenance to ghcr.io
@@ -348,13 +401,31 @@ jobs:
     secrets:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
 
-  # Verify the created provenance attestation.
+  # The same provenance for the ZFS agent image (<tag>-zfs-agent).
+  provenance-zfs-agent:
+    needs: [build]
+    if: github.event_name != 'pull_request'
+    permissions:
+      id-token: write # For signing.
+      actions: read # For reading workflow info.
+      packages: write # For uploading attestations.
+    # Pinned by tag, as on the provenance job above.
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0
+    with:
+      image: ${{ needs.build.outputs.agent_image }}
+      digest: ${{ needs.build.outputs.agent_digest }}
+      registry-username: ${{ github.actor }}
+      compile-generator: true
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
+
+  # Verify the created provenance attestations.
   verify:
     # NOTE: this name is used as the status check name and by protected
     # branches for required status checks. It should have a unique name among
     # other pre-submits.
     name: verify container provenance
-    needs: [build, provenance]
+    needs: [build, provenance, provenance-zfs-agent]
     permissions:
       packages: read # For reading attestations.
     runs-on: ubuntu-latest
@@ -367,6 +438,8 @@ jobs:
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ needs.build.outputs.image }}
           IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+          AGENT_IMAGE: ${{ needs.build.outputs.agent_image }}
+          AGENT_DIGEST: ${{ needs.build.outputs.agent_digest }}
         # slsa-github-generator v2.1.0 attaches the provenance as a legacy
         # OCI .att tag, while cosign v3's `cosign sign` stores its signature
         # as a Sigstore bundle. cosign v3 auto-detects bundles and then only
@@ -379,15 +452,18 @@ jobs:
         # Identities are pinned: the provenance must come from the SLSA
         # generator's reusable workflow (any release tag, so Dependabot bumps
         # keep passing) and the signature from this repository's workflow.
+        # Both images are checked: Booty and its ZFS agent image.
         run: |
-          COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
-            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-            --type slsaprovenance "${IMAGE_NAME}@${IMAGE_DIGEST}"
-          cosign verify \
-            --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/v.*)$' \
-            "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          for ref in "${IMAGE_NAME}@${IMAGE_DIGEST}" "${AGENT_IMAGE}@${AGENT_DIGEST}"; do
+            COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
+              --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+              --type slsaprovenance "$ref"
+            cosign verify \
+              --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp='^https://github\.com/jeefy/booty/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/v.*)$' \
+              "$ref"
+          done
       # TODO(github.com/slsa-framework/slsa-verifier/issues/92): Add step to verify using slsa-verifier
 
   # Cross-compile standalone booty + bootyctl binaries and attach them (with

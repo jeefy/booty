@@ -43,6 +43,7 @@ make lint-go    # golangci-lint
 make lint-web   # eslint + prettier --check + vue-tsc
 make fmt-check  # fails when any Go file is not gofmt-clean (for CI)
 make image      # multi-stage container build (VERSION/TIMESTAMP stamped into /info)
+make image-zfs-agent # the ZFS agent image (the agent plus smartmontools), $(IMAGE):dev-zfs-agent, which the DaemonSet runs for --booty-image $(IMAGE):dev, so also run docker tag $(IMAGE) $(IMAGE):dev
 make ipxe       # rebuild boot/*.kpxe|*.efi from the pinned iPXE release in a container (only when bumping iPXE or editing boot/embed.ipxe)
 ```
 

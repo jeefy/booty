@@ -15,6 +15,10 @@ const (
 	rolloutNew    = "10.77.0.1:5000/booty:new"
 	rolloutDigest = "10.77.0.1:5000/booty@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	zfsSelector   = "booty.dev/zfs"
+	// The ZFS agent images of rolloutOld and rolloutNew
+	// (platform.ZFSAgentImage), which the agent DaemonSet runs.
+	rolloutOldAgent = rolloutOld + platform.ZFSAgentSuffix
+	rolloutNewAgent = rolloutNew + platform.ZFSAgentSuffix
 )
 
 // testWorkload is one item of a `kubectl get … -o json` List.
@@ -354,6 +358,33 @@ func TestInClusterRollout(t *testing.T) {
 			wantWorkloads: []string{"cronjob renovate/renovate-pr-gate", "daemonset booty-zfs/booty-zfs-agent"},
 			wantLagging:   []string{"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:new, want " + rolloutDigest},
 		},
+		// The agent DaemonSet runs the Booty image's ZFS agent image, the
+		// same repository with platform.ZFSAgentSuffix on the tag. That
+		// counts as the Booty image; an older build's agent image does not.
+		"zfs agent image rolled out": {
+			items:         []testWorkload{zfsAgent(rolloutNewAgent, nil), prGate(rolloutNew)},
+			wantWorkloads: []string{"cronjob renovate/renovate-pr-gate", "daemonset booty-zfs/booty-zfs-agent"},
+		},
+		"zfs agent image mid-rollout": {
+			items: []testWorkload{zfsAgent(rolloutNewAgent, map[string]any{
+				"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1,
+			})},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2"},
+		},
+		"old zfs agent image": {
+			items:         []testWorkload{zfsAgent(rolloutOldAgent, nil)},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old-zfs-agent, want 10.77.0.1:5000/booty:new"},
+		},
+		// :latest derives no agent image (platform.ZFSAgentImage), so a
+		// latest-zfs-agent is not current.
+		"wanted :latest, agent on latest-zfs-agent": {
+			items:         []testWorkload{zfsAgent("10.77.0.1:5000/booty:latest-zfs-agent", nil)},
+			image:         "10.77.0.1:5000/booty:latest",
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:latest-zfs-agent, want 10.77.0.1:5000/booty:latest"},
+		},
 		// Phase 6's wave B shuts node2 off for good but leaves its Node
 		// behind until phase 7. With RollingUpdate's default
 		// maxUnavailable of 1, node2's pod, which can never become
@@ -481,6 +512,28 @@ func TestInClusterRollout(t *testing.T) {
 			gone:          []string{"node2"},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
 			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has 2 pods on node1 running 10.77.0.1:5000/booty:new (node2 is shut off)"},
+		},
+		"shut-off node2, node1's old zfs agent pod": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNewAgent, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 0, "numberAvailable": 1}),
+				agentPod("n1old", "node1", rolloutOldAgent, true, false),
+				agentPod("n2old", "node2", rolloutOldAgent, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1old on node1 running 10.77.0.1:5000/booty:old-zfs-agent (node2 is shut off)"},
+			wantDeletes:   []string{"booty-zfs/booty-zfs-agent-n1old on node1"},
+		},
+		"shut-off node2, node1's new zfs agent pod ready": {
+			items: []testWorkload{
+				labNode("node1", zfs), labNode("node2", zfs),
+				zfsAgent(rolloutNewAgent, map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 2, "updatedNumberScheduled": 1, "numberAvailable": 1}),
+				agentPod("n1new", "node1", rolloutNewAgent, true, false),
+				agentPod("n2old", "node2", rolloutOldAgent, false, false),
+			},
+			gone:          []string{"node2"},
+			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
 		},
 		// Only the DaemonSet's own pods count: owner references name its
 		// uid.

@@ -4,6 +4,14 @@ WHOAMI=$(shell whoami)
 VERSION ?= $(shell git describe --tags --always --dirty)
 TIMESTAMP ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 IMAGE ?= $(WHOAMI)/booty
+# The ZFS agent image is the Booty image's tag plus -zfs-agent
+# (pkg/platform.ZFSAgentImage), so this default is the one the DaemonSet
+# runs for --booty-image $(IMAGE):dev. `make image` tags only $(IMAGE),
+# which is :latest, and a :latest or untagged Booty image runs its own
+# agent with the host's smartctl. To run this agent image, also tag the
+# Booty image $(IMAGE):dev (docker tag $(IMAGE) $(IMAGE):dev). Set
+# ZFS_AGENT_IMAGE too when IMAGE carries a tag.
+ZFS_AGENT_IMAGE ?= $(IMAGE):dev-zfs-agent
 
 # Root package (embed.go) plus cmd, pkg and the lab harness; explicit patterns
 # keep ./... from wandering into web/node_modules or other non-Go trees.
@@ -79,6 +87,11 @@ image:
 image-push: image
 	docker push $(IMAGE)
 
+# The agent plus smartmontools (Dockerfile target zfs-agent). The DaemonSet
+# runs it; CI publishes it as <tag>-zfs-agent next to every Booty tag.
+image-zfs-agent:
+	docker build --target zfs-agent --build-arg BOOTY_VERSION=$(VERSION) --build-arg BOOTY_TIMESTAMP=$(TIMESTAMP) -t $(ZFS_AGENT_IMAGE) .
+
 # The image runs as nonroot (distroless :nonroot, uid 65532) with file
 # capabilities on /booty (cap_net_bind_service,cap_net_raw, see Dockerfile).
 # The --cap-add flags below are REQUIRED: setcap +ep makes execve fail with
@@ -110,4 +123,4 @@ test-zfs-integration:
 clean:
 	rm -rf bin/ web/dist/
 
-.PHONY: generate generate-check test-zfs-integration web build build-go run test test-go test-e2e test-e2e-cluster test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-run clean
+.PHONY: generate generate-check test-zfs-integration web build build-go run test test-go test-e2e test-e2e-cluster test-web lint lint-go lint-web vet fmt fmt-check ipxe image image-push image-zfs-agent image-run clean

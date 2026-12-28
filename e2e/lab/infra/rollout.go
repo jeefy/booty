@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 // inClusterKinds is what UpgradeInPlace lists to find the in-cluster
@@ -53,12 +55,14 @@ func (s rolloutPodSpec) images(repo string) []string {
 	return imgs
 }
 
-// staleImages returns imgs other than image, sorted and without
-// duplicates.
+// staleImages returns imgs other than image and its ZFS agent image
+// (platform.ZFSAgentImage), sorted and without duplicates. The agent
+// DaemonSet runs the agent image, which is built from the same commit.
 func staleImages(imgs []string, image string) []string {
+	agent := platform.ZFSAgentImage(image)
 	var stale []string
 	for _, img := range imgs {
-		if img != image && !slices.Contains(stale, img) {
+		if img != image && img != agent && !slices.Contains(stale, img) {
 			stale = append(stale, img)
 		}
 	}
@@ -231,8 +235,9 @@ func shutOff(nodes []string) string {
 // the lab deletes. Workloads off the repository do not count, so a
 // cluster without any has nothing that lags.
 //
-// A workload lags while one of its images on the repository is not image
-// exactly, or while it has not rolled out:
+// A workload lags while one of its images on the repository is neither
+// image nor its ZFS agent image, which the agent DaemonSet runs
+// (staleImages), or while it has not rolled out:
 //   - a DaemonSet while its controller has not observed its generation or
 //     its updated or available pods differ from desiredNumberScheduled;
 //   - a Deployment while its controller has not observed its generation
@@ -341,11 +346,12 @@ func inClusterRollout(list []byte, image string, gone []string) (rollout, error)
 }
 
 // daemonSetPods returns why ds, a DaemonSet whose template already runs
-// image and that targets the shut-off nodes w.off, has not rolled out on
-// the nodes w.on, and its pods there the lab deletes. pods are the List's
-// Pods; those of ds name it in their owner references. Pods on a shut-off
-// node, or not yet bound to a node, do not count. Each node of w.on needs
-// exactly one pod of ds that is not terminating: it runs image in every
+// image or its ZFS agent image (staleImages) and that targets the
+// shut-off nodes w.off, has not rolled out on the nodes w.on, and its
+// pods there the lab deletes. pods are the List's Pods; those of ds name
+// it in their owner references. Pods on a shut-off node, or not yet bound
+// to a node, do not count. Each node of w.on needs exactly one pod of ds
+// that is not terminating: it runs image or its agent image in every
 // container on repo and is Ready. Every other pod of ds there that is not
 // terminating is stale and is deleted, so the DaemonSet controller
 // recreates it from the template; a new pod still missing or not ready
@@ -356,7 +362,7 @@ func daemonSetPods(ds rolloutObject, w rolloutWorkload, pods []rolloutObject, re
 		return []string{fmt.Sprintf("has generation %d not yet observed (observed %d)", g, ds.Status.ObservedGeneration)}, nil
 	}
 	for _, node := range w.on {
-		var current []string // pods that run image
+		var current []string // pods that run image or its agent image
 		stale := false
 		for _, p := range pods {
 			if p.Metadata.Namespace != ds.Metadata.Namespace || !p.ownedBy(ds.Metadata.UID) || p.Spec.NodeName != node || p.Metadata.DeletionTimestamp != nil {

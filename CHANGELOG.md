@@ -61,6 +61,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `go.mod` now matches it, so CI tests the toolchain that ships. go1.26.10
   is affected by net/http vulnerabilities GO-2026-6859, GO-2026-7049,
   GO-2026-7051 and GO-2026-7052.
+- **A ZFS agent image is published next to every Booty tag**, as
+  `<tag>-zfs-agent` (for example `ghcr.io/jeefy/booty:v1.2.0-zfs-agent`). It
+  is the Dockerfile's `zfs-agent` target: the agent on Alpine 3.25 with
+  smartmontools 7.x. CI signs it and attests its SLSA provenance, as for the
+  Booty image. `make image-zfs-agent` builds it locally.
 
 ## [1.1.0] - 2026-10-29
 

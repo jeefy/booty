@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jeefy/booty/e2e/lab/labenv"
+	"github.com/jeefy/booty/pkg/platform"
 )
 
 // PRBranch is PR #104's branch. The lab branch is stacked on it and merges
@@ -31,7 +32,9 @@ type Build struct {
 	Booty, Bootyctl string
 	// Image is 10.77.0.1:5000/booty:<lab HEAD SHA>, with "-dirty" appended
 	// when the checkout has uncommitted changes. It is built from the lab
-	// checkout, which is what the binaries are built from too.
+	// checkout, which is what the binaries are built from too. The ZFS
+	// agent image, platform.ZFSAgentImage(Image), is built and pushed with
+	// it.
 	Image string
 }
 
@@ -73,6 +76,38 @@ func imageRef(headSHA string, dirty bool) string {
 	return labenv.RegistryAddr + "/booty:" + tag
 }
 
+// labImage is one image BuildArtifacts builds from the Dockerfile and
+// pushes to the lab registry.
+type labImage struct {
+	// Target is the Dockerfile stage; "" builds the last one, the Booty
+	// image.
+	Target string
+	Ref    string
+}
+
+// labImages are the Booty image and the ZFS agent image the rendered
+// DaemonSet names (platform.ZFSAgentImage), built from the Dockerfile's
+// zfs-agent stage. imageRef's tags always derive one. A ref that derives
+// none, such as :latest, gets only the Booty image, which the DaemonSet
+// then runs, so the agent never overwrites the Booty image's ref.
+func labImages(image string) []labImage {
+	ims := []labImage{{Ref: image}}
+	if agent := platform.ZFSAgentImage(image); agent != image {
+		ims = append(ims, labImage{Target: "zfs-agent", Ref: agent})
+	}
+	return ims
+}
+
+// buildArgs are the `podman build` arguments for im, with the release
+// version and timestamp the Dockerfile stamps into the binaries.
+func (im labImage) buildArgs(version, timestamp string) []string {
+	args := []string{"build", "--file", "Dockerfile", "--build-arg", "BOOTY_VERSION=" + version, "--build-arg", "BOOTY_TIMESTAMP=" + timestamp}
+	if im.Target != "" {
+		args = append(args, "--target", im.Target)
+	}
+	return append(args, "--tag", im.Ref, ".")
+}
+
 func git(ctx context.Context, env labenv.Env, repo string, args ...string) (string, error) {
 	out, err := labenv.Output(env.Command(ctx, "git", append([]string{"-C", repo}, args...)...))
 	return strings.TrimSpace(out), err
@@ -94,8 +129,9 @@ func PRSHA(ctx context.Context, env labenv.Env, repo string) (string, error) {
 // BuildArtifacts builds what the lab runs from the checkout at repo, the
 // way the Makefile and Dockerfile do: the web UI (npm ci, npm run build),
 // booty and bootyctl with CGO_ENABLED=0, -trimpath and the release
-// ldflags into <state>/bin, and the Dockerfile image, which it pushes to
-// the lab registry. It writes <state>/build.json and returns it.
+// ldflags into <state>/bin, and the Dockerfile's Booty and ZFS agent
+// images (labImages), which it pushes to the lab registry. It writes
+// <state>/build.json and returns it.
 func BuildArtifacts(ctx context.Context, env labenv.Env, repo string) (Build, error) {
 	st := env.State
 	head, err := git(ctx, env, repo, "rev-parse", "HEAD")
@@ -150,19 +186,22 @@ func BuildArtifacts(ctx context.Context, env labenv.Env, repo string) (Build, er
 		}
 	}
 
-	build := env.Command(ctx, "podman", "build", "--file", "Dockerfile",
-		"--build-arg", "BOOTY_VERSION="+version, "--build-arg", "BOOTY_TIMESTAMP="+timestamp,
-		"--tag", b.Image, ".")
-	build.Dir = repo
-	if _, err := labenv.Output(build); err != nil {
-		return b, fmt.Errorf("image: %w", err)
+	images := labImages(b.Image)
+	for _, im := range images {
+		build := env.Command(ctx, "podman", im.buildArgs(version, timestamp)...)
+		build.Dir = repo
+		if _, err := labenv.Output(build); err != nil {
+			return b, fmt.Errorf("image %s: %w", im.Ref, err)
+		}
 	}
 	certDir, err := pushCertDir(st)
 	if err != nil {
 		return b, err
 	}
-	if _, err := labenv.Output(env.Command(ctx, "podman", "push", "--cert-dir", certDir, b.Image)); err != nil {
-		return b, fmt.Errorf("push: %w", err)
+	for _, im := range images {
+		if _, err := labenv.Output(env.Command(ctx, "podman", "push", "--cert-dir", certDir, im.Ref)); err != nil {
+			return b, fmt.Errorf("push %s: %w", im.Ref, err)
+		}
 	}
 	return b, SaveBuild(st, b)
 }
