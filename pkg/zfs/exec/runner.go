@@ -1,5 +1,6 @@
-// Package exec runs zpool, zfs and smartctl on the host and parses their
-// JSON output (OpenZFS 2.3+ `-jp`, smartmontools `-j`).
+// Package exec runs zpool, zfs and smartctl and parses their JSON output
+// (OpenZFS 2.3+ `-jp`, smartmontools `-j`). zpool and zfs always run on the
+// host; smartctl runs from the agent image when it ships one (SplitRunner).
 package exec
 
 import (
