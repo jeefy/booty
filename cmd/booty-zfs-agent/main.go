@@ -1,8 +1,10 @@
 // Command booty-zfs-agent is Booty's per-node ZFS agent. It runs as a
 // privileged DaemonSet pod (hostPID, nodes labelled booty.dev/zfs=true) and
-// executes the host's zpool, zfs and smartctl in the host mount namespace:
-// chrooted into --host-root (/proc/1/root) to find the host's binaries, and
-// through the host's `nsenter -t 1 -m --`.
+// executes the host's zpool and zfs in the host mount namespace: chrooted
+// into --host-root (/proc/1/root) to find the host's binaries, and through
+// the host's `nsenter -t 1 -m --`. smartctl runs from the agent's own image
+// when the image ships it (the -zfs-agent variant does), and on the host
+// otherwise.
 //
 // Disks, pools and datasets found on the host are adopted into
 // ZFSBlockDevice/ZFSPool/ZFSDataset objects (adopted objects are only
@@ -20,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -76,7 +79,8 @@ func newRootCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return run(ctx, o, hostRunner(o))
+			r, smartctl := agentRunner(o, osexec.LookPath)
+			return run(ctx, o, r, smartctl)
 		},
 	}
 	f := cmd.Flags()
@@ -109,13 +113,28 @@ func hostRunner(o options) zexec.HostRunner {
 	return r
 }
 
-func run(ctx context.Context, o options, r zexec.Runner) error {
+// agentRunner runs host tools through hostRunner, and smartctl from the
+// agent's own image when the image ships one: the -zfs-agent variant
+// carries smartmontools, so SMART works on hosts without smartctl (Bluefin
+// Server). The Booty image has none, and an agent run from it keeps using
+// the host's smartctl. The string says which smartctl runs, for the
+// startup log.
+func agentRunner(o options, lookPath func(string) (string, error)) (zexec.Runner, string) {
+	host := hostRunner(o)
+	bin, err := lookPath("smartctl")
+	if err != nil || !filepath.IsAbs(bin) {
+		return host, "host"
+	}
+	return zexec.SplitRunner{Host: host, Local: zexec.HostRunner{}, Paths: map[string]string{"smartctl": bin}}, bin
+}
+
+func run(ctx context.Context, o options, r zexec.Runner, smartctl string) error {
 	level := slog.LevelInfo
 	if o.debug {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter)
+	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter, "smartctl", smartctl)
 
 	a := &agent.Agent{Node: o.nodeName, Runner: r, Host: agent.Host{Root: o.hostRoot}, Log: log, SMARTInterval: o.smartEvery, MaxDatasets: o.maxDatasets, SSHDir: o.sshDir}
 	if o.exclude != "" {

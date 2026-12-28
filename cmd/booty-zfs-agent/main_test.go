@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	osexec "os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +91,30 @@ func TestHostRunnerFlagDefaults(t *testing.T) {
 	want := zexec.HostRunner{Chroot: "/proc/1/root", Nsenter: true}
 	if got := hostRunner(options{hostRoot: root, nsenter: nsenter}); got != want {
 		t.Errorf("hostRunner(--host-root=/proc/1/root) = %+v, want %+v", got, want)
+	}
+}
+
+func TestAgentRunnerUsesTheImageSmartctl(t *testing.T) {
+	o := options{hostRoot: "/proc/1/root", nsenter: true}
+	host := hostRunner(o)
+
+	r, where := agentRunner(o, func(string) (string, error) { return "/usr/sbin/smartctl", nil })
+	s, ok := r.(zexec.SplitRunner)
+	if !ok {
+		t.Fatalf("runner = %T, want zexec.SplitRunner when the image ships smartctl", r)
+	}
+	if where != "/usr/sbin/smartctl" || s.Paths["smartctl"] != "/usr/sbin/smartctl" || len(s.Paths) != 1 {
+		t.Errorf("smartctl = %q, paths %v; want only /usr/sbin/smartctl", where, s.Paths)
+	}
+	if s.Local != zexec.Runner(zexec.HostRunner{}) {
+		t.Errorf("image runner = %+v, want no chroot and no nsenter", s.Local)
+	}
+	if s.Host != zexec.Runner(host) {
+		t.Errorf("host runner = %+v, want %+v", s.Host, host)
+	}
+
+	r, where = agentRunner(o, func(string) (string, error) { return "", osexec.ErrNotFound })
+	if r != zexec.Runner(host) || where != "host" {
+		t.Errorf("without smartctl in the image: runner %+v (%q), want the host runner", r, where)
 	}
 }
