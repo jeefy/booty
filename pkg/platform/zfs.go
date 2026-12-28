@@ -61,6 +61,35 @@ func ValidateZFSDatasetName(field, name string) error {
 //go:embed manifests/zfs/crds/*.yaml
 var zfsCRDs embed.FS
 
+// ZFSAgentSuffix turns a Booty image tag into the tag of the ZFS agent
+// image built from the same commit: the Dockerfile's zfs-agent target,
+// which ships smartmontools. CI publishes both under every tag.
+const ZFSAgentSuffix = "-zfs-agent"
+
+// ZFSAgentImage is the agent image for the Booty image image: the same
+// repository, with ZFSAgentSuffix appended to the tag. Three kinds of ref
+// come back unchanged, and the agent then runs the Booty image and uses
+// the host's smartctl. A latest or untagged ref, because latest-zfs-agent
+// is published only by stable releases built with this change, while main
+// and dev builds default to :latest. A digest-pinned ref, because the
+// variant's digest differs and cannot be derived. And a tag that the
+// suffix would make longer than 128 characters.
+func ZFSAgentImage(image string) string {
+	if strings.Contains(image, "@") {
+		return image
+	}
+	// No tag: no colon after the last slash. A registry port is not a tag.
+	i := strings.LastIndex(image, ":")
+	if i <= strings.LastIndex(image, "/") {
+		return image
+	}
+	name, tag := image[:i], image[i+1:]
+	if tag == "latest" || len(tag)+len(ZFSAgentSuffix) > 128 {
+		return image
+	}
+	return name + ":" + tag + ZFSAgentSuffix
+}
+
 // RenderZFSFiles renders the ZFS GitOps directory: CRDs, RBAC, the agent
 // DaemonSet and, with Prometheus monitoring, a ServiceMonitor and rules.
 func RenderZFSFiles(repoURL, image string, st State) map[string][]byte {

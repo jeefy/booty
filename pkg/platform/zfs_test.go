@@ -31,3 +31,33 @@ func TestRenderZFSFiles(t *testing.T) {
 		t.Error("monitoring rendered without prometheus")
 	}
 }
+
+func TestZFSAgentImage(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	fits, tooLong := strings.Repeat("t", 128-len(ZFSAgentSuffix)), strings.Repeat("t", 129-len(ZFSAgentSuffix))
+	for _, tc := range []struct{ in, want string }{
+		{"ghcr.io/jeefy/booty:v1.2.0", "ghcr.io/jeefy/booty:v1.2.0-zfs-agent"},
+		{"ghcr.io/jeefy/booty:main", "ghcr.io/jeefy/booty:main-zfs-agent"},
+		{"10.77.0.1:5000/booty:0123abc-dirty", "10.77.0.1:5000/booty:0123abc-dirty-zfs-agent"},
+		{"ghcr.io/jeefy/booty:" + fits, "ghcr.io/jeefy/booty:" + fits + "-zfs-agent"},
+		// Kept: only stable releases publish latest-zfs-agent, so main and
+		// dev builds, whose default is :latest, would get an image that
+		// may not exist. A registry port is not a tag.
+		{"ghcr.io/jeefy/booty:latest", "ghcr.io/jeefy/booty:latest"},
+		{"ghcr.io/jeefy/booty", "ghcr.io/jeefy/booty"},
+		{"10.77.0.1:5000/booty", "10.77.0.1:5000/booty"},
+		// Kept: the variant's digest cannot be derived, and a tag may not
+		// exceed 128 characters.
+		{"ghcr.io/jeefy/booty:v1.2.0" + digest, "ghcr.io/jeefy/booty:v1.2.0" + digest},
+		{"ghcr.io/jeefy/booty" + digest, "ghcr.io/jeefy/booty" + digest},
+		{"ghcr.io/jeefy/booty:" + tooLong, "ghcr.io/jeefy/booty:" + tooLong},
+	} {
+		got := ZFSAgentImage(tc.in)
+		if got != tc.want {
+			t.Errorf("ZFSAgentImage(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if err := ValidateImageRef(got); err != nil {
+			t.Errorf("ZFSAgentImage(%q): %v", tc.in, err)
+		}
+	}
+}
