@@ -312,7 +312,9 @@ func (s *Server) recordBluefinNetboot(r *http.Request, mac string, host *hardwar
 // means the install failed and it is served again. It returns the host as
 // it should be answered. 'booted' behaves the same for Bluefin: the
 // installed disk runs no booty-booted.service, so it never POSTs /booted,
-// and waiting for it would reinstall on every boot.
+// and waiting for it would reinstall on every boot. The live install boot
+// does POST /booted, before the disk is written, so handleBootedRequest
+// leaves a pending Bluefin install alone.
 func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardware.Host {
 	if !host.DoInstall || viper.GetString(config.DoInstallClearOn) == config.ClearOnIgnition {
 		return host

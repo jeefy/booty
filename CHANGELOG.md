@@ -47,6 +47,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   smartctl. A `--booty-image` that names a self-built tag needs its
   `-zfs-agent` sibling (`make image-zfs-agent`).
 
+### Fixed
+
+- **`POST /booted` no longer marks a Bluefin host installed.** The live
+  install boot runs `booty-booted.service` too, so its `POST /booted` marked
+  the host `installed` and cleared `doInstall` before `systemd-sysinstall`
+  had written the disk. A failed install then looked installed, and its next
+  netboot got a 404. On Bluefin, `/booted` now records only `booted` and the
+  IP, and `--doInstallClearOn` alone decides when the install is done. On a
+  host without `doInstall` it also drops a leftover `installServedAt`, so
+  setting `doInstall` again starts a new install instead of marking the host
+  installed. "Host reported install complete" is logged only when the request
+  cleared a pending `doInstall`; every other `/booted` logs "Host reported
+  booted" (#146).
+
 ### Security
 
 - **Without a login, `/register` creates only workers.** With

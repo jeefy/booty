@@ -693,17 +693,141 @@ func TestBluefinInstallClearsOnNextBoot(t *testing.T) {
 		})
 	}
 
-	t.Run("POST /booted", func(t *testing.T) {
-		srv, _ := newTestServer(t)
-		viper.Set(config.DoInstallClearOn, config.ClearOnBooted)
-		register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
-		if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
-			t.Fatalf("%+v", r)
+	for _, mode := range []string{config.ClearOnNextBoot, config.ClearOnBooted} {
+		t.Run("POST /booted/"+mode, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			viper.Set(config.DoInstallClearOn, mode)
+			viper.Set(config.InstallMinDuration, 3*time.Minute)
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("install boot: %+v", r)
+			}
+			if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
+				t.Fatalf("%+v", r)
+			}
+			h, _ := hardware.Get(bluefinMAC)
+			if !h.DoInstall || h.Installed() || h.InstallServedAt == "" || h.Booted == "" {
+				t.Fatalf("%s: the install boot's own POST /booted leaves the install pending: %+v", mode, h)
+			}
+		})
+	}
+}
+
+// TestBluefinBootedWithoutInstallDiskKeepsNetbooting: a doInstall host
+// without installDisk never installs, so its POST /booted must not mark it
+// installed; the next netboot, right away, still gets the UKI.
+func TestBluefinBootedWithoutInstallDiskKeepsNetbooting(t *testing.T) {
+	for _, mode := range []string{config.ClearOnIgnition, config.ClearOnNextBoot, config.ClearOnBooted} {
+		t.Run(mode, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			viper.Set(config.DoInstallClearOn, mode)
+			viper.Set(config.InstallMinDuration, 3*time.Minute)
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true}`)
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("netboot: %+v", r)
+			}
+			if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
+				t.Fatalf("booted: %+v", r)
+			}
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("%s: a host with nothing on disk keeps netbooting after POST /booted: %+v", mode, r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() {
+				t.Fatalf("%s: POST /booted leaves the host as it was: %+v", mode, h)
+			}
+		})
+	}
+}
+
+// TestBootedLogsInstallCompleteOnlyWhenCleared: "install complete" is
+// logged only when the POST /booted cleared a pending install.
+func TestBootedLogsInstallCompleteOnlyWhenCleared(t *testing.T) {
+	srv, dir := newTestServer(t)
+	installBluefinFixture(t, dir)
+	viper.Set(config.DoInstallClearOn, config.ClearOnBooted)
+	viper.Set(config.InstallMinDuration, 3*time.Minute)
+	register(t, srv.URL, `{"mac":"aa:bb:cc:dd:ee:03","hostname":"n3","os":"coreos"}`)
+	register(t, srv.URL, `{"mac":"aa:bb:cc:dd:ee:04","hostname":"n4","os":"coreos","doInstall":true}`)
+	register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
+
+	for _, tc := range []struct {
+		mac      string
+		complete bool
+	}{
+		{"aa:bb:cc:dd:ee:03", false},
+		{"aa:bb:cc:dd:ee:04", true},
+		{bluefinMAC, false},
+	} {
+		logs := captureLogs(t)
+		if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+tc.mac, ""); r.status != 200 {
+			t.Fatalf("%s: %+v", tc.mac, r)
 		}
-		if h, _ := hardware.Get(bluefinMAC); h.DoInstall || !h.Installed() {
-			t.Fatalf("POST /booted marks an installing bluefin host installed: %+v", h)
+		if got := strings.Contains(logs.String(), "install complete"); got != tc.complete {
+			t.Errorf("%s: logged install complete = %v, want %v:\n%s", tc.mac, got, tc.complete, logs)
 		}
-	})
+		if !tc.complete && !strings.Contains(logs.String(), "Host reported booted") {
+			t.Errorf("%s: every other POST /booted logs Host reported booted:\n%s", tc.mac, logs)
+		}
+	}
+}
+
+// TestBluefinBootedDropsStampOfCancelledInstall: the UI sends a Bluefin
+// host's whole record back on an edit, installServedAt included. A stamp
+// left on a host whose doInstall was turned off must not survive its next
+// POST /booted, or turning doInstall on again would find an old stamp and
+// mark the host installed without installing it.
+func TestBluefinBootedDropsStampOfCancelledInstall(t *testing.T) {
+	for _, mode := range []string{config.ClearOnNextBoot, config.ClearOnBooted} {
+		t.Run(mode, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			viper.Set(config.DoInstallClearOn, mode)
+			viper.Set(config.InstallMinDuration, 3*time.Minute)
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
+			// echo re-registers the host the way the UI's edit does.
+			echo := func(doInstall bool) {
+				t.Helper()
+				h, _ := hardware.Get(bluefinMAC)
+				h.DoInstall = doInstall
+				body, err := json.Marshal(h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				register(t, srv.URL, string(body))
+			}
+
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("install boot: %+v", r)
+			}
+			old := time.Now().Add(-4 * time.Minute).UTC().Format(time.RFC3339)
+			if _, err := hardware.Update(bluefinMAC, func(h *hardware.Host) { h.InstallServedAt = old }); err != nil {
+				t.Fatal(err)
+			}
+			echo(false)
+			if h, _ := hardware.Get(bluefinMAC); h.InstallServedAt != old {
+				t.Fatalf("the edit carries the stamp back: %+v", h)
+			}
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("diskless netboot: %+v", r)
+			}
+			if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
+				t.Fatalf("booted: %+v", r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); h.InstallServedAt != "" || h.DoInstall || h.Installed() {
+				t.Errorf("%s: POST /booted drops the stamp of a host that is not installing: %+v", mode, h)
+			}
+
+			echo(true)
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("%s: turning doInstall on again installs: %+v", mode, r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() || h.InstallServedAt == "" {
+				t.Fatalf("%s: the reinstall is pending and stamped: %+v", mode, h)
+			}
+		})
+	}
 }
 
 func TestBluefinNodeIgnitionMergesHostTemplate(t *testing.T) {

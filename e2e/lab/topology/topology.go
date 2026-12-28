@@ -36,9 +36,9 @@ func NetbootDone(h hardware.Host) error {
 }
 
 // InstallDone accepts a host record that Booty marked installed:
-// mode=installed and doInstall off. At HEAD the install boot's own
-// booty-booted.service does that (P6), so it does not mean the disk is
-// written; phase 0's disk-boot item waits for that.
+// mode=installed and doInstall off. Under --doInstallClearOn=next-boot
+// Booty sets them at the first netboot at least --installMinDuration after
+// the install boot, so the disk is written and the host is booting it.
 func InstallDone(h hardware.Host) error {
 	if h.Mode != hardware.ModeInstalled || h.DoInstall {
 		return fmt.Errorf("mode is %q and doInstall %t, want %q and false (installServedAt=%q)", h.Mode, h.DoInstall, hardware.ModeInstalled, h.InstallServedAt)

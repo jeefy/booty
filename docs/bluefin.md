@@ -120,7 +120,7 @@ which copies the running DDI's `/usr` and disk UKI to the disk, registers the bo
 
 * `ignition` (default): the `bluefin-node.ign` `GET` that carries the install unit.
 * `next-boot`: Booty stamps `installServedAt` on every UKI fetch while `doInstall` is set; the first UKI fetch at least `--installMinDuration` (default `3m`) later counts as "rebooted after installing" and is answered 404 (so that very boot goes to the disk). An earlier fetch means the install failed, and it runs again.
-* `booted`: behaves like `next-boot` for Bluefin (the installed disk runs no `booty-booted.service`, so it never POSTs `/booted`; waiting for it would reinstall on every boot). `POST /booted` still marks an installing Bluefin host installed.
+* `booted`: the same as `next-boot` for Bluefin. The installed disk runs no `booty-booted.service`, so it never POSTs `/booted`, and waiting for it would reinstall on every boot. `POST /booted` never changes a pending Bluefin install: the live install boot POSTs it too, before the disk is written. It records `booted` and the IP. On a host without `doInstall` it also drops a leftover `installServedAt` (an edit in the UI sends the whole record back), so setting `doInstall` again starts a new install.
 
 Installed nodes are managed by the image from then on: they update themselves with systemd-sysupdate and do not fetch Booty's Ignition config again. They only fetch their sysexts from Booty, once.
 

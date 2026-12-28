@@ -182,10 +182,16 @@ func handleDataRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hardware.Snapshot())
 }
 
-// handleBootedRequest is the install-complete callback POSTed by the
-// installed system (see examples/*.but). It is the only place doInstall is
-// cleared when --doInstallClearOn=booted; a Bluefin host that was
-// installing becomes mode installed.
+// handleBootedRequest is the callback booty-booted.service POSTs once a
+// host is up (see examples/*.but). It stamps booted and the IP and feeds the
+// power tracker and the autopilot. For Flatcar and CoreOS it is the only
+// place doInstall is cleared when --doInstallClearOn=booted. It never
+// changes a pending Bluefin install: the live install boot runs
+// booty-booted.service too, so its POST arrives before systemd-sysinstall
+// has written the disk. bluefinInstallDone and serveBluefinNodeConfig own
+// that transition. A Bluefin host without doInstall only loses a leftover
+// installServedAt (an edit sends the whole record back), so turning
+// doInstall on again starts a new install instead of finding an old stamp.
 func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -202,14 +208,19 @@ func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := remoteIP(r)
+	cleared := false
 	host, err := hardware.Update(mac, func(h *hardware.Host) {
 		h.Booted = time.Now().UTC().Format(time.RFC3339)
 		if ip != "" {
 			h.IP = ip
 		}
-		if h.OS == "bluefin" && h.DoInstall {
-			h.Mode = hardware.ModeInstalled
+		if h.OS == "bluefin" {
+			if !h.DoInstall {
+				h.InstallServedAt = ""
+			}
+			return
 		}
+		cleared = h.DoInstall
 		h.DoInstall = false
 		h.InstallServedAt = ""
 	})
@@ -224,7 +235,11 @@ func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.powerBooted(mac)
 	s.autopilotBooted(mac, strings.TrimSpace(r.URL.Query().Get("running")))
-	slog.Info("Host reported install complete", "mac", mac, "ip", ip)
+	if cleared {
+		slog.Info("Host reported install complete", "mac", mac, "ip", ip)
+	} else {
+		slog.Info("Host reported booted", "mac", mac, "ip", ip)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "host": host})
 }
 

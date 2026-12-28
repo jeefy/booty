@@ -19,9 +19,10 @@ import (
 
 // Phase 0 limits. Both nodes install at the same time; an install pulls
 // the Bluefin image from the lab Booty and reboots once. Booty marks a
-// host installed at the start of its install boot (P6), so the disk-boot
-// wait covers the install itself, then up to 10 minutes for the zfs
-// sysext fetch (topology.SysextFetchedScript) and the power cycle.
+// host installed at the netboot after the install, so the install wait
+// covers the image pull, the disk write and the reboot. The disk-boot
+// wait covers the disk boot, up to 10 minutes for the zfs sysext fetch
+// (topology.SysextFetchedScript) and the power cycle.
 const (
 	p0NetbootTimeout   = 15 * time.Minute
 	p0InstallTimeout   = 45 * time.Minute
@@ -99,19 +100,17 @@ func phase0Topology(t *testing.T, l *labtest.Lab) {
 	for _, m := range p0Nodes {
 		l.Item(t, m.Name+"-disk-boot", p0DiskBootTimeout, func(c *labtest.C) {
 			need(c, m.Name+"-installed")
-			// mode=installed does not mean the disk is written: the install
-			// boot's own booty-booted.service POSTs /booted (P6), so the live
-			// system may still be installing. Only the disk lets root in (the
-			// live system's root is locked), so poll root SSH and forget the
-			// host key before every try: accept-new would otherwise pin the
-			// live system's key. Let that first disk boot finish (it applies
-			// the installed Ignition config and fetches the zfs sysext) before
+			// mode=installed means the netboot after the install got the
+			// 404, so the firmware is booting the disk. Forget the host key
+			// once (the disk makes a new one on every install), then poll
+			// root SSH. Let that first disk boot finish (it applies the
+			// installed Ignition config and fetches the zfs sysext) before
 			// the power cycle that puts the disk first for good.
 			r := l.Env.Remote(m)
+			if err := infra.ForgetHost(c.Ctx(), l.Env, m.IP); err != nil {
+				c.Fatalf("%v", err)
+			}
 			err := labenv.Eventually(c.Ctx(), p0SSHTimeout, p0Poll, func(ctx context.Context) error {
-				if err := infra.ForgetHost(ctx, l.Env, m.IP); err != nil {
-					return err
-				}
 				_, err := r.Run(ctx, "true")
 				return err
 			})
