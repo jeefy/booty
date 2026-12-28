@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- **`--tftp=false` starts no TFTP server**, for networks that boot over UEFI
+  HTTP Boot only or use another TFTP server (default `true`). With
+  `--proxyDHCP`, PXE clients are still told to fetch their bootloader over
+  TFTP from `--serverIP`, so Booty logs a warning at startup. See
+  [Without TFTP](docs/booting.md#booting-dhcp-and-the-ipxe-bootloaders) (#167).
+
 ### Changed
 
 - **`bin/` and `libexec/` in the data directory are no longer served** over

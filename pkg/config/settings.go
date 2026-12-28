@@ -15,7 +15,7 @@ import (
 var Keys = []string{
 	FlatcarChannel, FlatcarVersion, CoreOSChannel, IgnitionFile, HardwareMap,
 	CoreOSArchitecture, FlatcarArchitecture, Debug, UpdateSchedule, HttpPort,
-	TFTPPort, TFTPBlockSize, WebDir, DataDir, FlatcarURL, CoreOSURL, ServerIP,
+	TFTPPort, TFTPBlockSize, TFTP, WebDir, DataDir, FlatcarURL, CoreOSURL, ServerIP,
 	ServerHttpPort, JoinString, JoinStringFile, KubeadmJoin, JoinTokenTTL,
 	Profile, K8sVersion, CNIVersion, CrictlVersion, ContainerdDisk,
 	KubeletUnitsURL, DoInstallClearOn, Builtin,

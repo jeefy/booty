@@ -62,6 +62,7 @@ func init() {
 	flags.Int(config.HttpPort, 8080, "Port to use for the HTTP server")
 	flags.Int(config.TFTPPort, 69, "UDP port to use for the TFTP server")
 	flags.Int(config.TFTPBlockSize, 1468, "TFTP block size to negotiate with clients")
+	flags.Bool(config.TFTP, true, "Serve the iPXE bootloaders and booty.ipxe over TFTP on --tftpPort; false starts no TFTP server (UEFI HTTP Boot only, or another TFTP server)")
 	flags.Bool(config.Debug, false, "Enable debug logging")
 	flags.String(config.UpdateSchedule, "*/5 * * * *", "Cron schedule for the Flatcar/CoreOS/Bluefin version checks")
 	flags.String(config.DataDir, "/data", "Directory to store stateful data")
@@ -332,6 +333,9 @@ func logStartupSettings(s startupSettings) {
 			slog.Warn("--secureBoot without --proxyDHCP: the signed shim is only ever handed out through the ProxyDHCP HTTP Boot OFFER, so no Secure Boot client will reach Booty")
 		}
 	}
+	if viper.GetBool(config.ProxyDHCP) && !viper.GetBool(config.TFTP) {
+		slog.Warn("--proxyDHCP with --tftp=false: ProxyDHCP still tells PXE clients to fetch their iPXE bootloader over TFTP from --serverIP, so only UEFI HTTP Boot clients boot unless another TFTP server answers there", "serverIP", viper.GetString(config.ServerIP))
+	}
 }
 
 // subsystems is everything the servers and background loops share.
@@ -502,19 +506,24 @@ type runningServers struct {
 	errCh chan error
 }
 
-// startServers starts TFTP, HTTP and (with --proxyDHCP) ProxyDHCP, stopping
-// the ones already running when a later one fails. ctx bounds background
-// work the HTTP handlers start (the version check after a pin change).
+// startServers starts TFTP (unless --tftp=false, which leaves srv.tftp
+// nil), HTTP and (with --proxyDHCP) ProxyDHCP, stopping the ones already
+// running when a later one fails. ctx bounds background work the HTTP
+// handlers start (the version check after a pin change).
 func startServers(ctx context.Context, subs *subsystems) (*runningServers, error) {
 	srv := &runningServers{errCh: make(chan error, 4)}
 	var err error
-	srv.tftp, err = tftp.Start(tftp.Config{
-		Port:      viper.GetInt(config.TFTPPort),
-		BlockSize: viper.GetInt(config.TFTPBlockSize),
-		BootFiles: subs.bootFiles,
-	}, srv.errCh)
-	if err != nil {
-		return nil, err
+	if viper.GetBool(config.TFTP) {
+		srv.tftp, err = tftp.Start(tftp.Config{
+			Port:      viper.GetInt(config.TFTPPort),
+			BlockSize: viper.GetInt(config.TFTPBlockSize),
+			BootFiles: subs.bootFiles,
+		}, srv.errCh)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		slog.Info("TFTP disabled (--tftp=false)")
 	}
 
 	webFS, err := fs.Sub(booty.WebDist, "web/dist")

@@ -117,8 +117,11 @@ func (s *Server) Addr() *net.UDPAddr {
 // Shutdown stops accepting requests and waits (bounded) for in-flight
 // transfers. The socket is closed first because pin/tftp's single-port loop
 // blocks in ReadFrom without a deadline and would otherwise never observe
-// the quit signal.
+// the quit signal. A nil Server (--tftp=false) has nothing to stop.
 func (s *Server) Shutdown(timeout time.Duration) {
+	if s == nil {
+		return
+	}
 	config.CloseQuietly(s.conn, "tftp socket")
 	done := make(chan struct{})
 	go func() {

@@ -46,6 +46,8 @@ dhcp-boot=undionly.kpxe,,192.168.1.10
 
 If Booty listens on a non-standard TFTP port (`--tftpPort`), UEFI firmware cannot fetch the bootloader from it -- run a TFTP relay or serve the bootloader from another TFTP server (`GET /boot/<name>` gives you the exact bytes); the embedded script still reaches Booty over HTTP through `--serverHttpPort`.
 
+**Without TFTP.** `--tftp=false` starts no TFTP server. Use it when every client boots over UEFI HTTP Boot (Bluefin hosts, and [Secure Boot](secure-boot.md#secure-boot-uefi-http-boot) clients through ProxyDHCP), or when another TFTP server hands out the bootloader (`GET /boot/<name>` gives you the exact bytes). The bootloader's embedded script chains `tftp://${next-server}/booty.ipxe` first and falls back to `http://${next-server}/booty.ipxe?mac=${mac}` on port 80, so that other TFTP server must also serve a `booty.ipxe` that chains to `http://<serverIP>:<port>/booty.ipxe?mac=${mac}`, unless Booty answers HTTP on port 80 there. With `--proxyDHCP`, Booty still names `--serverIP` as the TFTP server in its PXE answers, so PXE clients boot only if another TFTP server answers on that address; Booty logs a warning at startup.
+
 ### How a host boots
 
 1. DHCP hands the machine `next-server` = Booty and `filename` = `undionly.kpxe` / `ipxe.efi` as above; the firmware fetches it over TFTP.

@@ -112,6 +112,7 @@ Flags:
       --serviceCIDR string                 Service network CIDR of the cluster (default "10.96.0.0/12")
       --sshAuthorizedKeys strings          SSH public key added to the 'core' user by the sshkeys builtin (repeatable)
       --sshAuthorizedKeysFile string       File with SSH public keys (one per line) added to the 'core' user by the sshkeys builtin
+      --tftp                               Serve the iPXE bootloaders and booty.ipxe over TFTP on --tftpPort; false starts no TFTP server (UEFI HTTP Boot only, or another TFTP server) (default true)
       --tftpBlockSize int                  TFTP block size to negotiate with clients (default 1468)
       --tftpPort int                       UDP port to use for the TFTP server (default 69)
       --updateSchedule string              Cron schedule for the Flatcar/CoreOS/Bluefin version checks (default "*/5 * * * *")

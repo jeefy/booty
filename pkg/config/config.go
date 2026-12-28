@@ -33,6 +33,7 @@ const (
 	HttpPort            = "httpPort"
 	TFTPPort            = "tftpPort"
 	TFTPBlockSize       = "tftpBlockSize"
+	TFTP                = "tftp"
 	WebDir              = "webDir"
 	DataDir             = "dataDir"
 	FlatcarURL          = "flatcarURL"
@@ -542,6 +543,7 @@ func LoadConfig() {
 	viper.SetDefault(HardwareMap, "hardware.json")
 	viper.SetDefault(TFTPPort, 69)
 	viper.SetDefault(TFTPBlockSize, 1468)
+	viper.SetDefault(TFTP, true)
 	viper.SetDefault(WebDir, "./web/dist")
 	viper.SetDefault(DoInstallClearOn, ClearOnIgnition)
 	viper.SetDefault(Builtin, DefaultBuiltin)
