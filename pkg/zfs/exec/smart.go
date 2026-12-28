@@ -201,11 +201,38 @@ func SmartctlWith(ctx context.Context, r Runner, dev string, opts ...string) (*S
 	args := append(append([]string{"-j", "-a"}, opts...), dev)
 	b, err := r.Run(ctx, "smartctl", args...)
 	var ee *ExitError
-	if errors.As(err, &ee) && ee.Code&smartctlFatalBits == 0 && len(ee.Stdout) > 0 {
-		b, err = ee.Stdout, nil
+	if errors.As(err, &ee) && len(ee.Stdout) > 0 {
+		if ee.Code&smartctlFatalBits == 0 {
+			b, err = ee.Stdout, nil
+		} else if msg := smartctlMessage(ee.Stdout); msg != "" && strings.TrimSpace(ee.Stderr) == "" {
+			err = &smartctlError{ExitError: ee, reason: msg}
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	return ParseSmartctl(b)
+}
+
+// smartctlError is a fatal smartctl exit whose reason smartctl -j reported
+// in its JSON messages instead of on stderr, such as "Unable to detect
+// device type". It unwraps to the *ExitError, whose Stderr stays empty.
+type smartctlError struct {
+	*ExitError
+	reason string
+}
+
+func (e *smartctlError) Error() string {
+	return fmt.Sprintf("%s: exit status %d: %s", e.Cmd, e.Code, e.reason)
+}
+
+func (e *smartctlError) Unwrap() error { return e.ExitError }
+
+// smartctlMessage is the first message in smartctl -j output, or "".
+func smartctlMessage(b []byte) string {
+	var d smartDoc
+	if json.Unmarshal(b, &d) != nil || len(d.Smartctl.Messages) == 0 {
+		return ""
+	}
+	return d.Smartctl.Messages[0].String
 }

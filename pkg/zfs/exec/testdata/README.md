@@ -10,6 +10,7 @@
 | `arcstats` | Captured `/proc/spl/kstat/zfs/arcstats` (OpenZFS 2.4.3). |
 | `smartctl_nvme.json` | Captured `smartctl -j -a` (smartmontools 7.x) from a real NVMe SSD; serial and timestamp scrubbed, error log dropped. |
 | `smartctl_sata_smr.json` | Hand-written from the smartmontools JSON schema (WD Red SMR SATA disk). Not captured from hardware. |
+| `smartctl_open_failed.json` | Captured `smartctl -j -a -n standby` (smartmontools 7.5, the agent image's Alpine package) for a by-id path the container cannot see: exit status 1, and the reason only in `messages`. `platform_info` scrubbed. |
 
 The `zfsintegration` build-tag test re-runs the parsers against live output
 from file-backed pools in CI.

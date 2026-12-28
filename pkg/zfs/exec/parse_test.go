@@ -216,6 +216,26 @@ func TestSmartctlRunnerExitBits(t *testing.T) {
 	}
 }
 
+// smartctl -j reports why it could not open a device in its JSON
+// messages, not on stderr. The agent image's smartctl gives exactly this
+// for a by-id path the container cannot see (no host /dev mounted).
+func TestSmartctlFatalExitKeepsReason(t *testing.T) {
+	f := NewFakeRunner()
+	dev := "/dev/disk/by-id/ata-QEMU_HARDDISK_LABN1D1"
+	f.Set("smartctl -j -a -n standby "+dev, nil, &ExitError{Cmd: "smartctl", Code: 1, Stdout: fixture(t, "smartctl_open_failed.json")})
+	_, err := SmartctlWith(context.Background(), f, dev, "-n", "standby")
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 1 {
+		t.Fatalf("err = %v, want the *ExitError", err)
+	}
+	if want := "smartctl: exit status 1: " + dev + ": Unable to detect device type"; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+	if ee.Stderr != "" {
+		t.Errorf("Stderr = %q, want it left empty", ee.Stderr)
+	}
+}
+
 func TestFakeRunnerAndHelpers(t *testing.T) {
 	ctx := context.Background()
 	f := NewFakeRunner()
