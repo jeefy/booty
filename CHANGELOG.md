@@ -60,6 +60,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   installed. "Host reported install complete" is logged only when the request
   cleared a pending `doInstall`; every other `/booted` logs "Host reported
   booted" (#146).
+- **A Bluefin host with `doInstall` but no `installDisk` keeps netbooting.**
+  Every UKI fetch stamped `installServedAt`, so under
+  `--doInstallClearOn=next-boot` or `booted` the netboot
+  `--installMinDuration` later marked the host `installed` and answered 404,
+  although nothing was ever installed. Only a netboot that installs
+  (`doInstall` with `installDisk`) is stamped now (#170).
 
 ### Security
 

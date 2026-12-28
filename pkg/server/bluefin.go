@@ -269,9 +269,10 @@ func bluefinBootHost(w http.ResponseWriter, r *http.Request, mac, platform strin
 // recordBluefinNetboot records a real netboot: a GET stamps the platform
 // and the release served (the initrd's checksum fetch depends on it) and,
 // when the fetch came from the host itself (fromHost), booted, the IP and
-// L0 for the autopilot and the power tracker; an EFI boot of a host with
-// doInstall stamps installServedAt. A BIOS boot never installs, so it
-// stamps nothing that could later count as a finished install.
+// L0 for the autopilot and the power tracker; an EFI boot that installs
+// (doInstall with an installDisk) stamps installServedAt. A BIOS boot never
+// installs, so it stamps nothing that could later count as a finished
+// install.
 func (s *Server) recordBluefinNetboot(r *http.Request, mac string, host *hardware.Host, platform, version, file string, now time.Time) {
 	if isPreview(r) {
 		return
@@ -334,9 +335,12 @@ func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardwar
 }
 
 // recordInstallServed stamps installServedAt when this boot of a Bluefin
-// host will install, so bluefinInstallDone can measure from it.
+// host will install, so bluefinInstallDone can measure from it. A doInstall
+// host without an installDisk is never served the install unit, so it is
+// not stamped: its next netboot must not count as the reboot after an
+// install.
 func recordInstallServed(mac string, host *hardware.Host, now time.Time) {
-	if host == nil || !host.DoInstall || host.OS != "bluefin" {
+	if host == nil || host.OS != "bluefin" || !bluefinInstallsNow(host) {
 		return
 	}
 	stamp := now.UTC().Format(time.RFC3339)

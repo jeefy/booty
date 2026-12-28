@@ -741,6 +741,43 @@ func TestBluefinBootedWithoutInstallDiskKeepsNetbooting(t *testing.T) {
 	}
 }
 
+// TestBluefinDoInstallWithoutDiskStaysNetbooting: a doInstall host without
+// installDisk is never served an install, so its netboot stamps no
+// installServedAt, and a netboot installMinDuration later is not taken for
+// the reboot after an install: it still gets the UKI.
+func TestBluefinDoInstallWithoutDiskStaysNetbooting(t *testing.T) {
+	for _, mode := range []string{config.ClearOnNextBoot, config.ClearOnBooted} {
+		t.Run(mode, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			viper.Set(config.DoInstallClearOn, mode)
+			viper.Set(config.InstallMinDuration, 3*time.Minute)
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true}`)
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("netboot: %+v", r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); h.InstallServedAt != "" {
+				t.Errorf("%s: a netboot that installs nothing stamps no installServedAt: %+v", mode, h)
+			}
+
+			old := time.Now().Add(-4 * time.Minute).UTC().Format(time.RFC3339)
+			if _, err := hardware.Update(bluefinMAC, func(h *hardware.Host) {
+				if h.InstallServedAt != "" {
+					h.InstallServedAt = old
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("%s: the netboot installMinDuration later still gets the UKI: %+v", mode, r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() {
+				t.Fatalf("%s: a host with nothing on disk is not marked installed: %+v", mode, h)
+			}
+		})
+	}
+}
+
 // TestBootedLogsInstallCompleteOnlyWhenCleared: "install complete" is
 // logged only when the POST /booted cleared a pending install.
 func TestBootedLogsInstallCompleteOnlyWhenCleared(t *testing.T) {
