@@ -82,6 +82,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--installMinDuration` later marked the host `installed` and answered 404,
   although nothing was ever installed. Only a netboot that installs
   (`doInstall` with `installDisk`) is stamped now (#170).
+- **Bluefin hosts with the `zfs` extension import their pools at boot.**
+  Bluefin Server's zfs sysext enables only `zfs-import-scan.service`, which
+  is skipped once `/etc/zfs/zpool.cache` is not empty, and `zpool create`
+  writes that file, so a pool the agent created was gone after a reboot.
+  Booty's Ignition config now links `zfs-import-cache.service` and
+  `zfs-import.target` in, on the netbooted system and on the installed disk.
+  Hosts installed before this release, or not provisioned by Booty, need
+  `sudo systemctl enable zfs-import-cache.service zfs-import.target` once;
+  see [Pools at boot](docs/zfs.md#pools-at-boot) (#123).
 
 ### Security
 

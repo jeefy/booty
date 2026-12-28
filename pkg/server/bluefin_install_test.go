@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -241,5 +242,56 @@ func TestBluefinInstallFetchesSysextsOneAtATime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// bluefinLinkLines prints Ignition links as "path -> target overwrite=X
+// hard=Y" (an unset field prints as <nil>), to compare and report them.
+func bluefinLinkLines(links []ign36.Link) []string {
+	lines := []string{}
+	for _, l := range links {
+		target, overwrite, hard := "<nil>", "<nil>", "<nil>"
+		if l.Target != nil {
+			target = *l.Target
+		}
+		if l.Overwrite != nil {
+			overwrite = strconv.FormatBool(*l.Overwrite)
+		}
+		if l.Hard != nil {
+			hard = strconv.FormatBool(*l.Hard)
+		}
+		lines = append(lines, l.Path+" -> "+target+" overwrite="+overwrite+" hard="+hard)
+	}
+	return lines
+}
+
+// TestBluefinZFSHostsImportPoolsAtBoot checks that a host with the zfs
+// extension gets the two links `systemctl enable zfs-import-cache.service
+// zfs-import.target` makes, on the live system and on the installed disk,
+// so the pools in /etc/zfs/zpool.cache are imported at every boot, and
+// that a host without zfs gets none (Z15).
+func TestBluefinZFSHostsImportPoolsAtBoot(t *testing.T) {
+	srv, dir := newTestServer(t)
+	installBluefinFixture(t, dir)
+	zfsLinks := []string{
+		"/etc/systemd/system/zfs-import.target.wants/zfs-import-cache.service -> /usr/lib/systemd/system/zfs-import-cache.service overwrite=true hard=false",
+		"/etc/systemd/system/zfs.target.wants/zfs-import.target -> /usr/lib/systemd/system/zfs-import.target overwrite=true hard=false",
+	}
+	for _, tc := range []struct {
+		exts string
+		want []string
+	}{
+		{exts: `["zfs","k0s"]`, want: zfsLinks},
+		{exts: `["kubestellar","k0s"]`, want: []string{}},
+	} {
+		register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda","extensions":`+tc.exts+`}`)
+		live, files, _ := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+		if got := bluefinLinkLines(live.Storage.Links); !slices.Equal(got, tc.want) {
+			t.Errorf("extensions %s: the live system's links\n got %q\nwant %q", tc.exts, got, tc.want)
+		}
+		installed, _, _ := installedNode(t, files)
+		if got := bluefinLinkLines(installed.Storage.Links); !slices.Equal(got, tc.want) {
+			t.Errorf("extensions %s: the installed disk's links\n got %q\nwant %q", tc.exts, got, tc.want)
+		}
 	}
 }

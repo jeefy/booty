@@ -77,11 +77,11 @@ After each passing phase the lab takes a checkpoint into `checkpoints/phase<N>`.
 
 After a checkpoint, and when `run --from` has restored one, the lab boots the VMs again and waits until they are ready, in this order:
 1. SSH as root on every running VM.
-2. The ZFS pools, which the lab imports (see below).
+2. The ZFS pools: the lab imports any pool a node did not import at boot (see below).
 3. Once node1 has k0s: the API server's `/readyz` and node1 Ready. Then, once each is deployed, Gitea's `/api/healthz`, Dex's discovery document and Flight Control's API through the gateway, each asked from node1 as Booty reaches it.
 4. Once node1 has `booty.service`: Booty's `/healthz`.
 
-Nothing imports a ZFS pool when a node boots (Z15). So once SSH answers, on each running node the lab imports, over SSH, every pool the node's disks hold that is not imported (`zpool import -d /dev/disk/by-id/ <pool>`: node1's `tank`, node2's `backup`), and adds a note for each pool it imported. It does this before the cluster checks because a check can depend on a volume on a pool: Flight Control's database is on `zfs-dataset`, so its API cannot answer until `tank` is imported.
+A node imports its ZFS pools when it boots: Booty's Ignition config enables `zfs-import-cache.service` on nodes with the `zfs` extension (see [Pools at boot](zfs.md#pools-at-boot)). Once SSH answers, on each running node the lab then imports, over SSH, every pool the node's disks hold that is still not imported (`zpool import -d /dev/disk/by-id/ <pool>`: node1's `tank`, node2's `backup`), and adds a note for each pool it imported. A run from a fresh install has no such note; a note means the node's boot import failed (Z15), or its disk was installed by a Booty without the fix. The lab does this before the cluster checks because a check can depend on a volume on a pool: Flight Control's database is on `zfs-dataset`, so its API cannot answer until `tank` is imported.
 
 ws1's and ws2's disks are overlays of `images/ws-v1.qcow2`, which a checkpoint does not copy, and `up` rebuilds that base when v1 changes. A checkpoint therefore records which v1 the base was built from, and `run --from` refuses a checkpoint holding ws disks on another base; run `run --fresh` instead.
 
@@ -190,7 +190,7 @@ The run stops at the first failed phase, so later phases are missing from its re
 The Notes record:
 - the wave B drain
 - the checkpoint and upgrade of a resumed run
-- each ZFS pool the lab imported after a checkpoint boot (Z15)
+- each ZFS pool a node did not import at a checkpoint boot, which the lab then imported (Z15)
 - the workaround of phase 7: node2's Node deleted so Argo CD can finish the monitoring syncs
 - phase 8 putting fleet `bluefin` back on its image, when a probe left it on another
 - where the debug bundle is
@@ -243,7 +243,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
 | `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
 | `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
 | `shadow/no-notify-token-write` | S2 | #104 PATCHes `renovate/booty-notify-token` also with `--platform=off`. |
@@ -251,8 +250,6 @@ The current entries:
 ### Defects
 
 The defects the lab tracks, and the items they fail:
-- **ZFS:**
-  - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
 - **Fleet:**
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Provisioning:**
@@ -307,7 +304,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 62 | SMART: `smartctl` data is shown for real disks (fixtures only so far). | `phase3/smart` | Bluefin Server ships no `smartctl`, so the agent runs the one in its image (`<tag>-zfs-agent`) against the host's `/dev`. QEMU emulates the spares' SMART data. |
 | 63 | Metrics: `booty_zfs_*` appear in Prometheus. Pull a disk, or `zpool offline` one, and check that the DEGRADED alert fires. | `phase3/metrics`<br>`phase3/degraded-alert` |  |
 | 64 | Snapshot policy: snapshots are created on schedule and pruned per retention. | `phase3/snapshot-policy` |  |
-| 65 | Encryption: a dataset with a keyfile Secret in the agent namespace unlocks after a node reboot. | `phase3/encryption-setup`<br>`phase3/reboot-pool-imported`<br>`phase3/encryption-locked-after-reboot`<br>`phase3/encryption-unlock-job` | Z1: HEAD does not unlock at boot. The item expects the key unavailable after the reboot and loaded by the unlock job. Z15: nothing imports `tank` at boot, so the lab imports it from the host. |
+| 65 | Encryption: a dataset with a keyfile Secret in the agent namespace unlocks after a node reboot. | `phase3/encryption-setup`<br>`phase3/reboot-pool-imported`<br>`phase3/encryption-locked-after-reboot`<br>`phase3/encryption-unlock-job` | Z1: HEAD does not unlock at boot. The item expects the key unavailable after the reboot and loaded by the unlock job. |
 | 66 | Replication to node2 (ssh Secret per zfs.md): the first full send and an incremental send succeed. A wrong `known_hosts` is refused. | `phase3/replication-full`<br>`phase3/replication-incremental`<br>`phase3/replication-known-hosts-refused`<br>`phase3/replication-cleanup` |  |
 | 68 | TPM2/Tang key providers: test if the hardware exists, otherwise note them as untested. | `phase3/tpm2-tang`<br>manual: node1 has no TPM and the lab runs no Tang server, so the item always skips as untested; the tpm2 and tang-clevis providers need real hardware | Listed under manual-only in the sign-off. |
 | 72 | `bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset --snapshot-parent-dataset tank/k8s-snapshots`. | `phase4/storage-datasets`<br>`phase4/storage-enable` |  |

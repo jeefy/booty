@@ -177,8 +177,8 @@ func (l *lab) resume(ctx context.Context, phase int) ([]string, error) {
 	if err := vm.StartRunning(ctx, l.env, man); err != nil {
 		return nil, err
 	}
-	// The VMs booted cold, and nothing imports their ZFS pools at boot
-	// (Z15), so WaitBooted imports them before the cluster checks.
+	// The VMs booted cold. WaitBooted imports any ZFS pool a node did not
+	// import at boot (Z15), before the cluster checks.
 	imported, err := vm.WaitBooted(ctx, l.env, man, readyTimeout)
 	if err != nil {
 		return nil, err

@@ -658,7 +658,35 @@ func addBluefinExtensions(cfg *ign36.Config, mac string, release versions.Bluefi
 			cfg.Systemd.Units = append(cfg.Systemd.Units, ign36.Unit{Name: bluefinK0sFirstBoot, Enabled: boolPtr(true)})
 			continue
 		}
+		if name == hardware.ExtensionZFS {
+			addBluefinZFSImport(cfg)
+		}
 		cfg.Storage.Files = append(cfg.Storage.Files, bluefinRemoteFile(filepath.Join(bluefinExtensionsDir, bluefinSysextFile(name, sysext)), source, sysext.Sha256))
+	}
+}
+
+// bluefinZFSImportLinks are the links, path then target, that `systemctl
+// enable zfs-import-cache.service zfs-import.target` makes.
+var bluefinZFSImportLinks = [][2]string{
+	{"/etc/systemd/system/zfs-import.target.wants/zfs-import-cache.service", "/usr/lib/systemd/system/zfs-import-cache.service"},
+	{"/etc/systemd/system/zfs.target.wants/zfs-import.target", "/usr/lib/systemd/system/zfs-import.target"},
+}
+
+// addBluefinZFSImport makes a host with the zfs sysext import its pools at
+// every boot. Bluefin Server's sysext has zfs.target want only
+// zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is not
+// empty, and zpool create writes that cachefile, so a pool was not imported
+// again after a reboot. zfs-import-cache.service imports the pools the
+// cachefile lists, so a pool exported on purpose stays exported, and
+// zfs-import.target orders zfs-mount.service after the import. They are
+// links, not enabled units: Ignition enables a unit through a preset, and
+// these units come with the sysext, which an installed disk merges only
+// after Ignition has run on its first boot.
+func addBluefinZFSImport(cfg *ign36.Config) {
+	for _, l := range bluefinZFSImportLinks {
+		n := bluefinOverwrite()
+		n.Path = l[0]
+		cfg.Storage.Links = append(cfg.Storage.Links, ign36.Link{Node: n, LinkEmbedded1: ign36.LinkEmbedded1{Target: strPtr(l[1]), Hard: boolPtr(false)}})
 	}
 }
 
@@ -685,9 +713,10 @@ func bluefinSysextFile(name string, sysext versions.BluefinSysext) string {
 // node must keep: the hostname, root's SSH keys with sshd enabled (the
 // image ships root locked, so root gets passwordHash "*", like core on the
 // live system), core exactly as the live system has it, because the SSH
-// actuator logs in as core (pkg/autopilot/actuator/ssh.go), and per
+// actuator logs in as core (pkg/autopilot/actuator/ssh.go), per
 // extension a unit that fetches the sysext from Booty once, checked by
-// sha256. Booty's own units and k0s stay on the live system.
+// sha256, and with zfs the links that import the pools at boot
+// (addBluefinZFSImport). Booty's own units and k0s stay on the live system.
 func bluefinInstalledNode(mac string, host *hardware.Host, release versions.BluefinManifest, exts []string, hostname bool, keys []string) ign36.Config {
 	var cfg ign36.Config
 	cfg.Ignition.Version = ign36.MaxVersion.String()
@@ -713,6 +742,9 @@ func bluefinInstalledNode(mac string, host *hardware.Host, release versions.Blue
 			unit := "booty-sysext-" + name + ".service"
 			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(unit, bluefinSysextUnitContents(name, release.Version, sysext, fetchers)))
 			fetchers = append(fetchers, unit)
+			if name == hardware.ExtensionZFS {
+				addBluefinZFSImport(&cfg)
+			}
 		}
 	}
 	return cfg

@@ -27,12 +27,14 @@ done`
 // it imported. WaitBooted calls it once SSH answers and before WaitReady,
 // whenever a checkpoint has started the VMs again.
 //
-// Nothing imports a pool when a node boots (Z15): Bluefin Server's
-// zfs-import-scan.service is skipped once /etc/zfs/zpool.cache is not
-// empty, and zfs-import-cache.service is disabled. A checkpoint shuts the
-// VMs down and boots them again, so without this the next phase would find
-// node1's tank and node2's backup gone, not as the last phase left them.
-// phase3/reboot-pool-imported imports tank from the host the same way.
+// A node imports its pools at boot through zfs-import-cache.service, which
+// Booty's Ignition config enables on hosts with the zfs extension (Z15). A
+// checkpoint shuts the VMs down and boots them again, so a node whose boot
+// import failed, or whose disk an older Booty installed, would leave the
+// next phase without node1's tank or node2's backup. This imports them and
+// notes it; a run from a fresh install imports nothing.
+// phase3/reboot-pool-imported imports tank from the host the same way when
+// it finds tank not imported.
 func ImportPools(ctx context.Context, env labenv.Env, man Manifest) ([]string, error) {
 	var notes []string
 	for _, d := range man.Running {
@@ -45,7 +47,7 @@ func ImportPools(ctx context.Context, env labenv.Env, man Manifest) ([]string, e
 			return notes, fmt.Errorf("%s: import ZFS pools: %w", d, err)
 		}
 		for _, p := range strings.Fields(out) {
-			notes = append(notes, fmt.Sprintf("%s did not import ZFS pool %s when it booted after checkpoint phase %d (Z15: nothing imports a pool at boot), so the lab imported it from the host: zpool import -d %s %s",
+			notes = append(notes, fmt.Sprintf("%s did not import ZFS pool %s when it booted after checkpoint phase %d (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d %s %s",
 				m.Name, p, man.Phase, poolDevDir, p))
 		}
 	}

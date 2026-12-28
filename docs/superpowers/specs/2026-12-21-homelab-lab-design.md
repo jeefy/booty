@@ -262,7 +262,7 @@ All three run under rootless podman, as `booty-lab-registry`, `booty-lab-cache` 
   2. Copy each VM's directory (disks and NVRAM, reflinked where possible), its inactive domain XML, and its swtpm state (a tar taken under sudo that keeps SELinux labels and xattrs).
   3. Copy the lab Booty data dir, the registry and MinIO data, and the lab's saved values and MinIO credentials. The docker.io pull-through cache stays in the user cache dir (§4.4) and is not checkpointed.
   4. Write `manifest.json` with the #104 SHA, lab SHA, Bluefin version, image digests (including a stamp of the ws base qcow2), the running VMs and the date.
-  5. Start the VMs that were running again, wait for root SSH, import the nodes' ZFS pools (nothing imports them at boot, Z15), then wait until k0s and Booty are ready.
+  5. Start the VMs that were running again, wait for root SSH, import any ZFS pool a node did not import at boot (Z15), then wait until k0s and Booty are ready.
 
   The checkpoint is written as `phaseN.tmp` and renamed when complete. There is no qcow2 overlay chain.
 - `run --from N` (N is 1–8) restores the checkpoint of phase N-1:

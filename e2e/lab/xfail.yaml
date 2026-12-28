@@ -34,7 +34,3 @@
     (pkg/server/http.go:240-242), also with --platform=off, and PATCHes
     renovate/booty-notify-token through --kubeconfig. M0 gates the loop on
     the platform mode.
-- id: phase3/reboot-pool-imported
-  defect: Z15
-  issue: https://github.com/jeefy/booty/issues/123
-  reason: nothing imports tank when node1 boots; Bluefin Server's zfs sysext has zfs.target want only zfs-import-scan.service, which is skipped once /etc/zfs/zpool.cache is non-empty, the agent's zpool create writes that default cachefile, and zfs-import-cache.service stays disabled; the agent only reports the ZFSPool Importable and leaves the import to a pool.import job; the item imports tank from the host so the later items run

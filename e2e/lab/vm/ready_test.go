@@ -390,8 +390,8 @@ esac
 exit 0
 `
 
-// tankListing is `zpool import -d /dev/disk/by-id/` on node1 after a cold
-// boot: tank is importable, not imported.
+// tankListing is `zpool import -d /dev/disk/by-id/` on node1 after a boot
+// that did not import tank (Z15): tank is importable, not imported.
 const tankListing = `   pool: tank
      id: 11086964320339106158
   state: ONLINE
@@ -418,12 +418,12 @@ func bootFake(t *testing.T) (string, labenv.Env) {
 	return fake, env
 }
 
-// TestWaitBootedImportsPoolsFirst: nothing imports node1's tank at boot
-// (Z15), and Flight Control's database is on zfs-dataset, so after a
-// checkpoint boot its API cannot answer until tank is imported. WaitReady
-// alone times out here: so did the checkpoint hook and `run --from` when
-// they called it before ImportPools. WaitBooted imports the pools once SSH
-// answers, before the cluster checks, and returns the import's note.
+// TestWaitBootedImportsPoolsFirst: node1 did not import tank at boot (Z15),
+// and Flight Control's database is on zfs-dataset, so after the checkpoint
+// boot its API cannot answer until tank is imported. WaitReady alone times
+// out here: so did the checkpoint hook and `run --from` when they called it
+// before ImportPools. WaitBooted imports the pools once SSH answers, before
+// the cluster checks, and returns the import's note.
 func TestWaitBootedImportsPoolsFirst(t *testing.T) {
 	fake, env := bootFake(t)
 	man := Manifest{Phase: 6, Running: []string{labenv.Node1.Domain(), labenv.WS1.Domain()}}
@@ -437,7 +437,7 @@ func TestWaitBootedImportsPoolsFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WaitBooted = %v", err)
 	}
-	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 6 (Z15: nothing imports a pool at boot), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
+	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 6 (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
 	if !reflect.DeepEqual(notes, []string{wantNote}) {
 		t.Errorf("notes = %q, want %q", notes, []string{wantNote})
 	}

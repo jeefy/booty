@@ -113,6 +113,36 @@ The listing reads the labels of every disk, which wakes disks that are
 spun down, so while the pool stays not imported the agent repeats it at
 most once per `--smart-interval` (30m).
 
+## Pools at boot
+
+A host imports its pools at boot with `zfs-import-cache.service`, which
+imports the pools listed in `/etc/zfs/zpool.cache`. `zpool create` and
+`zpool import` add a pool to that cachefile and `zpool export` removes it,
+so a pool exported on purpose stays exported. Bluefin Server's zfs sysext
+enables only `zfs-import-scan.service`, which is skipped once the cachefile
+is not empty, so without `zfs-import-cache.service` a pool the agent
+created is not imported again after a reboot.
+
+For a Bluefin host with the `zfs` extension, Booty's Ignition config writes
+the two links `systemctl enable zfs-import-cache.service zfs-import.target`
+makes, on the netbooted system and on the installed disk:
+
+- `/etc/systemd/system/zfs-import.target.wants/zfs-import-cache.service`
+- `/etc/systemd/system/zfs.target.wants/zfs-import.target`, which orders
+  `zfs-mount.service` after the import
+
+A host Booty did not provision, or one installed by an older Booty, needs
+them once. Run on the host:
+
+```sh
+sudo systemctl enable zfs-import-cache.service zfs-import.target
+```
+
+The agent never imports a pool on its own: a managed pool that is on the
+disks but not imported is reported `Importable` (see
+[Z3: Jobs and guardrails](#z3-jobs-and-guardrails)), and a `pool.import`
+job imports it.
+
 ## Z4: Protection
 
 ### Snapshot policies

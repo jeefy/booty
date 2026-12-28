@@ -122,10 +122,10 @@ cat "$FAKE/$1.out" 2>/dev/null
 exit $(cat "$FAKE/ssh.status" 2>/dev/null || echo 0)
 `
 
-// TestImportPools: nothing imports a ZFS pool when a node boots (Z15), so
-// after a checkpoint starts the VMs again ImportPools imports, on every
-// running lab node and only there, the pools its disks hold, and returns a
-// report note for each pool it imported.
+// TestImportPools: after a checkpoint starts the VMs again, ImportPools
+// imports, on every running lab node and only there, the pools its disks
+// hold that the node did not import at boot (Z15), and returns a report
+// note for each pool it imported.
 func TestImportPools(t *testing.T) {
 	fake := t.TempDir()
 	if err := os.WriteFile(filepath.Join(fake, "ssh"), []byte(fakePoolSSH), 0o755); err != nil {
@@ -147,7 +147,7 @@ func TestImportPools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 3 (Z15: nothing imports a pool at boot), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
+	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 3 (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
 	if !reflect.DeepEqual(notes, []string{wantNote}) {
 		t.Errorf("notes = %q, want %q", notes, []string{wantNote})
 	}
