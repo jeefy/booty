@@ -23,7 +23,11 @@ const (
 	LocalPathProvisionerVersion = "v0.0.35"
 	LocalPathImage              = "rancher/local-path-provisioner:" + LocalPathProvisionerVersion
 	LocalPathHelperImage        = "busybox:1.37"
-	LocalPathStorageDir         = "/var/lib/booty/local-path"
+	// LocalPathStorageDir holds the local-path volumes. It sits next to
+	// DefaultDataDir, not in it, so that no serving channel can reach the
+	// volumes; hosts set up before the move keep theirs in
+	// DefaultDataDir/local-path (config.LocalPathDir), which is denied.
+	LocalPathStorageDir = "/var/lib/booty-local-path"
 )
 
 // SoloControllerUnit renders the systemd unit for a solo-mode (fleet-ready)

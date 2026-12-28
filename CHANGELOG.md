@@ -21,6 +21,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   anyone who could reach Booty and knew a volume's path could read its
   files, and the template editor could overwrite its `.yaml`, `.yml` and
   `.bu` files.
+- **New homelab hosts keep local-path volumes in
+  `/var/lib/booty-local-path`**, next to the data directory instead of in
+  it. On an existing host, the next `bootyctl up` or
+  `bootyctl platform bootstrap` points the provisioner there, and new
+  claims get their volumes there from then on. Volumes that already exist
+  stay in `/var/lib/booty/local-path` and keep working: the provisioner
+  keeps each volume's own path and deletes it there, and Booty no longer
+  serves that directory. Nothing needs to move. To move a volume anyway,
+  copy its data into a new claim with a pod on the same node, as
+  "Backups of local-path volumes" in the
+  [README](README.md#homelab-platform-solo---fleet) describes; a Velero
+  backup of a volume made as `hostPath` holds none of its data.
 
 ### Security
 
