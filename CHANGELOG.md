@@ -49,6 +49,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **Without a login, `/register` creates only workers.** With
+  `--oidcIssuer`, a request without credentials, or from a viewer or a
+  user with no role, could register a new MAC as `role: control-plane`.
+  Under `--controlPlane=managed` the boot endpoints then served that
+  control-plane host's Ignition, with the cluster CA key and the bootstrap
+  tokens (with k0s also the etcd CA and service-account keys, under
+  kubeadm the certificate key), to anyone who knew the MAC. Such a request
+  could also set a new host's `ignitionFile`, which picks the template the
+  host boots with. Both now need the operator role. `--auth=none` and
+  v1.1.x, which has no login, are unchanged: there every caller can
+  register any host. If a build from before this fix ran with
+  `--oidcIssuer` and a managed control plane, look for control-plane hosts
+  you did not register. If the Ignition of one may have been fetched,
+  treat the cluster CA and the bootstrap tokens as disclosed.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and

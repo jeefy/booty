@@ -99,7 +99,7 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 - P1 is accepted as designed. `docs/booting.md:54` documents it, so it has no row.
 - Z13's `NotInstalled` slice lands in M0. The SMART source stays in Z13's own plan.
 - F8's `resume --override-image-check` is parity only.
-- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9, F13–F22, P7, P8, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
+- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9, A10, F13–F22, P7, P8, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
 
 ### M0b: v1.1.1 backport
 
@@ -450,7 +450,7 @@ This goes in `docs/releases/` with the release that carries #104.
 
 ## Appendix A: defect IDs
 
-The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes.
+The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes. A10 was found on 2026-12-28 by a review of what `/register` accepts without a login.
 
 - **B (platform):**
   - B1: wrong `bootstrap` hint
@@ -502,6 +502,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - A6: Dex connector types
   - A7: OIDC flags missing from the docs
   - A9: an operator can set the Dex identity fields (`addons.dex` admin email and password hash, connector, client and connector secrets) through `POST /platform/config` and so log in as an admin
+  - A10: with `--oidcIssuer`, `POST /register` below the operator role, even without a login, could add a new MAC as `role: control-plane`, and under `--controlPlane=managed` the boot endpoints then served that control-plane host's Ignition, with the cluster CA key and the bootstrap tokens, to anyone who knew the MAC. Such a request could also set a new host's `ignitionFile`
 - **F (fleet):**
   - F1: checklist approves before the fleet exists
   - F2: no pause API; suspension comes from batch thresholds
@@ -543,4 +544,4 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map (also in v1.1.0's `/data/`)
   - S9: the startup `*.tmp` sweep walks the whole data dir, so it deletes `*.tmp` files inside local-path volumes
 
-Refuted or by design, so no action: B6 (k0s v1.36.4's applier skips an unchanged manifest and patches from its last-applied copy, so it does not fight Booty's coredns addon; the addon owns the Corefile in `kube-system/coredns`, turning the addon off leaves Booty's Corefile in place, and `phase1/coredns-addon` stays as a guard for k0s upgrades), B9 (a non-zero exit on a sync warning is intended), A8 (`/register` creates new MACs anonymously by design), F9 (409 during a running scan), S6 (v1.1.0's flags stay compatible with #104), C11 (ProxyDHCP does not tell PXE clients a non-standard TFTP port: DHCP has no option for one, `docs/booting.md` documents the limit, and the lab's port 16969 deliberately falls through to HTTP boot).
+Refuted or by design, so no action: B6 (k0s v1.36.4's applier skips an unchanged manifest and patches from its last-applied copy, so it does not fight Booty's coredns addon; the addon owns the Corefile in `kube-system/coredns`, turning the addon off leaves Booty's Corefile in place, and `phase1/coredns-addon` stays as a guard for k0s upgrades), B9 (a non-zero exit on a sync warning is intended), A8 (`/register` creates new worker MACs anonymously by design; a control-plane host or an `ignitionFile` without a login was A10), F9 (409 during a running scan), S6 (v1.1.0's flags stay compatible with #104), C11 (ProxyDHCP does not tell PXE clients a non-standard TFTP port: DHCP has no option for one, `docs/booting.md` documents the limit, and the lab's port 16969 deliberately falls through to HTTP boot).

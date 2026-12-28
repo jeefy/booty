@@ -96,8 +96,14 @@ user credentials, so these stay open (kept in sync with `machinePaths` /
 | `/ui/` | static UI assets (its API calls are protected) |
 | `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`, `/auth/config` | the login flow |
 
-`/register` is special: without credentials it may only add a **new** MAC
-(auto-registration); changing an existing host needs operator.
+`/register` is special: below operator (no credentials, a viewer, or role
+`none`) it may only add a **new** MAC as a worker (`role` empty or `worker`,
+no `ignitionFile`), which is all a machine registering itself needs.
+Registering a control-plane host, setting `ignitionFile` or changing an
+existing host needs operator and gets 403 otherwise: with
+`--controlPlane=managed`, a control-plane host's Ignition carries the
+cluster CA key to anyone who knows its MAC
+([cluster.md](cluster.md#trust-model-and-the-cluster-ca)).
 
 These endpoints are still unauthenticated, so the boot-VLAN trust model in
 [trust-model.md](trust-model.md) still applies to them.
