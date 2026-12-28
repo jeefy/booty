@@ -36,14 +36,20 @@ type Server struct {
 
 // Start binds both UDP sockets synchronously (so bind errors are returned)
 // and serves in the background. Fatal read errors are reported on errCh.
+//
+// Without relay, port 67 only needs the clients' broadcast DISCOVERs, so
+// unless Listen is an IP address it binds 255.255.255.255: a DHCP server on
+// the same host (dnsmasq) then keeps the unicast renewals sent to its
+// wildcard socket. Relay mode gets unicast from the relay on 67, so it
+// binds 0.0.0.0 there; port 4011 always does.
 func Start(c Config, errCh chan<- error) (*Server, error) {
 	c = c.withDefaults()
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
 	s := &Server{cfg: c}
-	for _, port := range []int{c.Port67, c.Port4011} {
-		conn, err := listen(c.Listen, port)
+	for i, port := range []int{c.Port67, c.Port4011} {
+		conn, err := listen(c.Listen, port, i == 0 && !c.Relay)
 		if err != nil {
 			s.closeAll()
 			return nil, err
@@ -52,7 +58,11 @@ func Start(c Config, errCh chan<- error) (*Server, error) {
 		s.wg.Add(1)
 		go s.serve(conn, errCh)
 	}
-	slog.Info("ProxyDHCP server started", "listen", describeListen(c.Listen), "ports", []int{c.Port67, c.Port4011}, "serverIP", c.ServerIP, "relay", c.Relay)
+	addrs := make([]string, 0, len(s.conns))
+	for _, a := range s.Addrs() {
+		addrs = append(addrs, a.String())
+	}
+	slog.Info("ProxyDHCP server started", "listen", describeListen(c.Listen), "addrs", addrs, "serverIP", c.ServerIP, "relay", c.Relay)
 	return s, nil
 }
 
@@ -134,10 +144,17 @@ func (s *Server) warnTruncated(src *net.UDPAddr, n int, now time.Time) bool {
 	return true
 }
 
-// listen binds 0.0.0.0:port (optionally restricted to an interface) or
-// ip:port, with SO_BROADCAST so replies can go to 255.255.255.255.
-func listen(target string, port int) (*net.UDPConn, error) {
+// listen binds ip:port when target is an IPv4 address. Otherwise it binds
+// 0.0.0.0:port, or 255.255.255.255:port when broadcastOnly is set (such a
+// socket receives only limited broadcasts; the kernel still picks the
+// source of its replies by route), restricted to the interface target names
+// unless target is empty. Every socket gets SO_BROADCAST, so replies can go
+// to 255.255.255.255, and SO_REUSEADDR.
+func listen(target string, port int, broadcastOnly bool) (*net.UDPConn, error) {
 	addr := &net.UDPAddr{Port: port}
+	if broadcastOnly {
+		addr.IP = net.IPv4bcast
+	}
 	var iface string
 	switch {
 	case target == "":

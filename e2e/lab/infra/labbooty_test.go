@@ -53,7 +53,7 @@ func TestSystemdRunArgs(t *testing.T) {
 
 // Listings as `ss -Hulnp` and `ss -Htlnp` print them on the lab host.
 const (
-	goodUDP = `UNCONN 0      0      0.0.0.0%virbr-blab:67    0.0.0.0:* users:(("booty",pid=372322,fd=9))
+	goodUDP = `UNCONN 0      0      255.255.255.255%virbr-blab:67    0.0.0.0:* users:(("booty",pid=372322,fd=9))
 UNCONN 0      0      0.0.0.0%virbr-blab:67    0.0.0.0:* users:(("dnsmasq",pid=274851,fd=3))
 UNCONN 0      0          0.0.0.0%virbr0:67    0.0.0.0:* users:(("dnsmasq",pid=3864797,fd=3))
 UNCONN 0      0      0.0.0.0%virbr-blab:4011  0.0.0.0:* users:(("booty",pid=372322,fd=10))
@@ -72,9 +72,19 @@ func TestCheckBindings(t *testing.T) {
 		udp, tcp, want string
 	}{
 		"unbound 67": {
-			udp:  strings.Replace(goodUDP, "0.0.0.0%virbr-blab:67    0.0.0.0:* users:((\"booty\"", "0.0.0.0:67    0.0.0.0:* users:((\"booty\"", 1),
+			udp:  strings.Replace(goodUDP, "255.255.255.255%virbr-blab:67    0.0.0.0:* users:((\"booty\"", "255.255.255.255:67    0.0.0.0:* users:((\"booty\"", 1),
 			tcp:  goodTCP,
-			want: "ProxyDHCP listens on 0.0.0.0:67",
+			want: "ProxyDHCP listens on 255.255.255.255:67",
+		},
+		"67 on every address": {
+			udp:  strings.Replace(goodUDP, "255.255.255.255%virbr-blab:67    0.0.0.0:* users:((\"booty\"", "0.0.0.0%virbr-blab:67    0.0.0.0:* users:((\"booty\"", 1),
+			tcp:  goodTCP,
+			want: "ProxyDHCP listens on 0.0.0.0%virbr-blab:67, not 255.255.255.255%virbr-blab:67",
+		},
+		"4011 on the broadcast address": {
+			udp:  strings.Replace(goodUDP, "0.0.0.0%virbr-blab:4011", "255.255.255.255%virbr-blab:4011", 1),
+			tcp:  goodTCP,
+			want: "ProxyDHCP listens on 255.255.255.255%virbr-blab:4011, not 0.0.0.0%virbr-blab:4011",
 		},
 		"4011 on another interface": {
 			udp:  strings.Replace(goodUDP, "%virbr-blab:4011", "%enp3s0:4011", 1),

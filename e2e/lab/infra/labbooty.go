@@ -216,19 +216,26 @@ func CheckLabBooty(ctx context.Context, env labenv.Env) error {
 
 // checkBindings checks the `ss -Hulnp` and `ss -Htlnp` listings for the
 // sockets of pid: ProxyDHCP's UDP 67 and 4011 bound to virbr-blab with
-// SO_BINDTODEVICE (ss prints 0.0.0.0%virbr-blab:67), TFTP on UDP 16969,
-// HTTP on TCP 18080, and no other listener. TFTP and HTTP listen on every
-// interface; the lab nft table drops them on all but virbr-blab and lo.
+// SO_BINDTODEVICE, 67 on the limited broadcast address so libvirt's
+// dnsmasq keeps its unicast renewals (ss prints
+// 255.255.255.255%virbr-blab:67 and 0.0.0.0%virbr-blab:4011), TFTP on UDP
+// 16969, HTTP on TCP 18080, and no other listener. TFTP and HTTP listen on
+// every interface; the lab nft table drops them on all but virbr-blab and
+// lo.
 func checkBindings(udp, tcp string, pid int) error {
-	dhcpLocal := "0.0.0.0%" + labenv.Bridge
+	dhcpLocal := map[string]string{
+		"67":                        "255.255.255.255%" + labenv.Bridge,
+		strconv.Itoa(proxyDHCPPort): "0.0.0.0%" + labenv.Bridge,
+	}
 	var errs []error
 	var dhcpPorts []string
 	for _, local := range socketsOf(udp, pid) {
 		host, port := splitLocal(local)
+		want, isDHCP := dhcpLocal[port]
 		switch {
-		case port == "67" || port == strconv.Itoa(proxyDHCPPort):
-			if host != dhcpLocal {
-				errs = append(errs, fmt.Errorf("ProxyDHCP listens on %s, not %s:%s", local, dhcpLocal, port))
+		case isDHCP:
+			if host != want {
+				errs = append(errs, fmt.Errorf("ProxyDHCP listens on %s, not %s:%s", local, want, port))
 				continue
 			}
 			dhcpPorts = append(dhcpPorts, port)
@@ -269,7 +276,7 @@ func socketsOf(listing string, pid int) []string {
 	return out
 }
 
-// splitLocal splits an ss local address ("0.0.0.0%virbr-blab:67",
+// splitLocal splits an ss local address ("255.255.255.255%virbr-blab:67",
 // "*:18080", "[::]:16969") at its last colon.
 func splitLocal(local string) (host, port string) {
 	i := strings.LastIndex(local, ":")

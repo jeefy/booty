@@ -46,6 +46,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   image pinned by digest, the agent runs the Booty image and uses the host
   smartctl. A `--booty-image` that names a self-built tag needs its
   `-zfs-agent` sibling (`make image-zfs-agent`).
+- **ProxyDHCP binds UDP 67 to `255.255.255.255`** when `--proxyDHCPRelay` is
+  off and `--proxyDHCPListen` is empty or an interface name (still bound to
+  that interface). The socket receives only broadcasts, so a DHCP server on
+  the same host, such as dnsmasq, keeps the unicast renewals its clients send
+  to port 67; before, Booty's socket took them. Relay mode and an IP
+  `--proxyDHCPListen` bind as before. See
+  [Zero-touch DHCP](docs/booting.md#zero-touch-dhcp-proxydhcp) for running
+  Booty next to dnsmasq (#168).
 
 ### Fixed
 

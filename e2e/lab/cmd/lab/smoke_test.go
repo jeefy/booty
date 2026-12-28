@@ -210,7 +210,7 @@ func TestSmokeDestroy(t *testing.T) {
 	defer func() { infra.LabBootyURL = old }()
 
 	const pid = "4242"
-	udp := `UNCONN 0 0 0.0.0.0%virbr-blab:67 0.0.0.0:* users:(("booty",pid=4242,fd=9))
+	udp := `UNCONN 0 0 255.255.255.255%virbr-blab:67 0.0.0.0:* users:(("booty",pid=4242,fd=9))
 UNCONN 0 0 0.0.0.0%virbr-blab:4011 0.0.0.0:* users:(("booty",pid=4242,fd=10))
 UNCONN 0 0 *:16969 *:* users:(("booty",pid=4242,fd=4))
 `
