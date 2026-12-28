@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -179,6 +181,93 @@ func TestVeleroGCPAndAzureProviders(t *testing.T) {
 			t.Errorf("provider %s: expected plugin %q in:\n%s", tc.provider, tc.plugin, vals)
 		}
 	}
+}
+
+// veleroExcludeLabel keeps a resource out of every Velero backup.
+const veleroExcludeLabel = "velero.io/exclude-from-backup"
+
+// B25: Velero's repository-maintenance Job pods run for a few seconds, with
+// two emptyDir volumes, in a namespace both Schedules back up by file
+// system. A pod that finishes during a backup fails its PodVolumeBackups,
+// and the Backup ends PartiallyFailed. The global entry of the chart's
+// velero-repo-maintenance ConfigMap labels every maintenance Job pod.
+func TestRenderVeleroValuesExcludeMaintenancePods(t *testing.T) {
+	for _, provider := range []BackupProvider{BackupProviderS3, BackupProviderGCP, BackupProviderAzure} {
+		st := DefaultState(ModeSolo, "192.0.2.10")
+		st.Addons.Backups.Enabled = true
+		st.Addons.Backups.Provider = provider
+		st.Addons.Backups.Bucket = "homelab-backups"
+		values := renderVeleroValues(st, st.Addons.Backups)
+		got, _ := valueAt(t, values, "configuration", "repositoryMaintenanceJob", "repositoryConfigData", "global", "podLabels", veleroExcludeLabel)
+		if got != "true" {
+			t.Errorf("provider %s: configuration.repositoryMaintenanceJob.repositoryConfigData.global.podLabels[%s] = %#v, want \"true\":\n%s",
+				provider, veleroExcludeLabel, got, values)
+		}
+	}
+}
+
+// TestVeleroChartLabelsMaintenancePods renders the pinned Velero chart with
+// Booty's values (B25). The chart turns the global entry into the
+// velero-repo-maintenance ConfigMap that Velero reads for every new
+// maintenance Job, keeps its own keepLatestMaintenanceJobs default next to
+// Booty's podLabels, and points the server at the ConfigMap. The server and
+// node-agent pods do not get the label: they stay in the backups.
+func TestVeleroChartLabelsMaintenancePods(t *testing.T) {
+	st := DefaultState(ModeSolo, "192.0.2.10")
+	st.Addons.Backups.Enabled = true
+	st.Addons.Backups.Bucket = "homelab-backups"
+	st.Addons.Backups.Endpoint = "http://192.0.2.10:9000"
+	files := RenderAddonFiles("http://gitea.example/homelab/homelab.git", st)
+	// Argo CD uses the Application name as the release name.
+	docs := helmTemplate(t, "velero", "velero", "velero", "https://vmware-tanzu.github.io/helm-charts",
+		VeleroChartVersion, string(files["velero/values.yaml"]))
+
+	cm := findObject(docs, "ConfigMap", "velero-repo-maintenance")
+	if cm == nil {
+		t.Fatal("chart renders no ConfigMap velero-repo-maintenance")
+	}
+	data, _ := cm["data"].(map[string]any)
+	global, _ := data["global"].(string)
+	// The fields of Velero's JobConfigs that this test reads.
+	var cfg struct {
+		KeepLatestMaintenanceJobs *int              `json:"keepLatestMaintenanceJobs"`
+		PodLabels                 map[string]string `json:"podLabels"`
+	}
+	if err := json.Unmarshal([]byte(global), &cfg); err != nil {
+		t.Fatalf("velero-repo-maintenance global entry is not JSON (%v):\n%s", err, global)
+	}
+	if cfg.PodLabels[veleroExcludeLabel] != "true" {
+		t.Errorf("velero-repo-maintenance global podLabels = %v, want %s: \"true\":\n%s", cfg.PodLabels, veleroExcludeLabel, global)
+	}
+	if cfg.KeepLatestMaintenanceJobs == nil {
+		t.Errorf("velero-repo-maintenance global lost the chart's keepLatestMaintenanceJobs:\n%s", global)
+	}
+
+	server := findObject(docs, "Deployment", "velero")
+	if server == nil {
+		t.Fatal("chart renders no Deployment velero")
+	}
+	if args := containerArgs(server, "velero"); !slices.Contains(args, "--repo-maintenance-job-configmap=velero-repo-maintenance") {
+		t.Errorf("velero server args %q lack --repo-maintenance-job-configmap=velero-repo-maintenance", args)
+	}
+	for _, obj := range []struct{ kind, name string }{{"Deployment", "velero"}, {"DaemonSet", "node-agent"}} {
+		o := findObject(docs, obj.kind, obj.name)
+		if o == nil {
+			t.Fatalf("chart renders no %s %s", obj.kind, obj.name)
+		}
+		if v, ok := podTemplateLabels(o)[veleroExcludeLabel]; ok {
+			t.Errorf("%s %s pods carry %s=%v: they must stay in the backups", obj.kind, obj.name, veleroExcludeLabel, v)
+		}
+	}
+}
+
+// podTemplateLabels returns the pod template labels of a rendered workload.
+func podTemplateLabels(obj map[string]any) map[string]any {
+	spec, _ := obj["spec"].(map[string]any)
+	tmpl, _ := spec["template"].(map[string]any)
+	md, _ := tmpl["metadata"].(map[string]any)
+	labels, _ := md["labels"].(map[string]any)
+	return labels
 }
 
 func TestAddonsValidationAndDeletePaths(t *testing.T) {

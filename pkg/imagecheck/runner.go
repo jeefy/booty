@@ -208,7 +208,11 @@ func podManifest(name, namespace, image, trivyServer string, p Policy, im Images
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": map[string]any{
 			"name": name, "namespace": namespace,
-			"labels": map[string]string{"app.kubernetes.io/managed-by": "booty", "booty.dev/imagecheck": "true"},
+			// Velero leaves the pod and its emptyDir out of every backup.
+			// Without the label, a backup that lists a running scan pod backs
+			// the emptyDir up, which fails once the pod has finished or been
+			// deleted (B25).
+			"labels": map[string]string{"app.kubernetes.io/managed-by": "booty", "booty.dev/imagecheck": "true", "velero.io/exclude-from-backup": "true"},
 		},
 		"spec": map[string]any{
 			"restartPolicy": "Never", "activeDeadlineSeconds": 900, "automountServiceAccountToken": false,

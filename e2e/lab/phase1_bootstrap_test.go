@@ -847,6 +847,193 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if got = strings.TrimSpace(got); err != nil || got != value {
 			c.Errorf("B22: after a Velero backup and restore of a local-path claim, %s holds %q (%v), want %q; see podvolumebackups.yaml", marker, got, err, value)
 		}
+		if !c.Failed() {
+			passed["velero-fsb"] = true
+		}
+	})
+
+	// B25: Velero runs a repository-maintenance Job for each kopia
+	// repository every hour, in namespace velero, and the Job's pod has the
+	// server's emptyDir volumes. Both Schedules back up namespace velero by
+	// file system. A backup that lists such a pod while it runs makes
+	// PodVolumeBackups for those volumes, which fail once the pod has
+	// finished, and the Backup ends PartiallyFailed. Booty's Velero values
+	// give every maintenance pod Velero's exclude label through the global
+	// podLabels of the chart's velero-repo-maintenance ConfigMap. Check the
+	// ConfigMap, start a maintenance Job of phase1/velero-fsb's repository
+	// by lowering its maintenance frequency, and check the label on the
+	// Job's pod. Then back up namespace velero while that finished pod is
+	// still there: the Backup must list no maintenance pod. A finished pod
+	// races nothing, so without the fix the Backup completes and lists it.
+	// The Backup is a plain one, not one made from a Schedule, so it counts
+	// toward no Argo CD Application's health. Then `velero backup delete`,
+	// which B25's upgrade note gives for a PartiallyFailed Backup, must
+	// remove the Backup for good: the backup sync undoes a `kubectl delete`.
+	// Last, the velero Application must still be Synced and Healthy.
+	l.Item(t, "velero-maint-excluded", 40*time.Minute, func(c *labtest.C) {
+		need(c, "velero", "velero-fsb")
+		ctx := c.Ctx()
+		repo := bootstrap.VeleroFSBNamespace + "-default-kopia"
+		out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "configmap", "velero-repo-maintenance", "-o", "json")
+		if err != nil {
+			c.Fatalf("ConfigMap velero/velero-repo-maintenance: %v", err)
+		}
+		c.Artifact("velero-repo-maintenance.json", []byte(out))
+		if labels, err := bootstrap.VeleroMaintenancePodLabels([]byte(out)); err != nil {
+			c.Errorf("ConfigMap velero/velero-repo-maintenance: %v; see velero-repo-maintenance.json", err)
+		} else if labels[bootstrap.VeleroExcludeLabel] != "true" {
+			c.Errorf("B25: the global podLabels of ConfigMap velero/velero-repo-maintenance are %v, without %s=true; see velero-repo-maintenance.json", labels, bootstrap.VeleroExcludeLabel)
+		}
+
+		phase, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "backuprepositories.velero.io", repo, "-o", "jsonpath={.status.phase}")
+		if phase = strings.TrimSpace(phase); err != nil || phase != "Ready" {
+			c.Fatalf("BackupRepository velero/%s is %q (%v); phase1/velero-fsb's Backup makes it", repo, phase, err)
+		}
+		freq, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "backuprepositories.velero.io", repo, "-o", "jsonpath={.spec.maintenanceFrequency}")
+		if freq = strings.TrimSpace(freq); err != nil || freq == "" {
+			c.Fatalf("maintenance frequency of BackupRepository velero/%s: %q, %v", repo, freq, err)
+		}
+		jobNames := func(ctx context.Context) ([]string, error) {
+			out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "jobs.batch", "-l", "velero.io/repo-name="+repo, "-o", "jsonpath={.items[*].metadata.name}")
+			return strings.Fields(out), err
+		}
+		before, err := jobNames(ctx)
+		if err != nil {
+			c.Fatalf("list the maintenance Jobs of %s: %v", repo, err)
+		}
+		setFreq := func(ctx context.Context, f string) error {
+			_, err := l.Node1.Kubectl(ctx, "-n", "velero", "patch", "backuprepositories.velero.io", repo, "--type=merge", "-p", `{"spec":{"maintenanceFrequency":"`+f+`"}}`)
+			return err
+		}
+		restored := false
+		restore := func(ctx context.Context) {
+			if restored {
+				return
+			}
+			if err := setFreq(ctx, freq); err != nil {
+				c.Errorf("set the maintenance frequency of BackupRepository velero/%s back to %s: %v", repo, freq, err)
+				return
+			}
+			restored = true
+		}
+		defer restore(context.WithoutCancel(ctx))
+		// phase1/velero-fsb made the repository more than a minute ago, so a
+		// 1m frequency makes it due. A spec change makes Velero reconcile
+		// the repository at once, and Velero reconciles every repository
+		// every 5 minutes anyway.
+		if err := setFreq(ctx, "1m"); err != nil {
+			c.Fatalf("lower the maintenance frequency of BackupRepository velero/%s: %v", repo, err)
+		}
+		var job string
+		var complete bool
+		err = labenv.Eventually(ctx, 10*time.Minute, p1Poll, func(ctx context.Context) error {
+			names, err := jobNames(ctx)
+			if err != nil {
+				return err
+			}
+			for _, n := range names {
+				if slices.Contains(before, n) {
+					continue
+				}
+				out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "jobs.batch", n, "-o", `jsonpath={.status.conditions[?(@.status=="True")].type}`)
+				if err != nil {
+					return err
+				}
+				conds := strings.Fields(out)
+				if !slices.Contains(conds, "Complete") && !slices.Contains(conds, "Failed") {
+					return fmt.Errorf("maintenance Job velero/%s has not finished (conditions %q)", n, conds)
+				}
+				job, complete = n, slices.Contains(conds, "Complete")
+				return nil
+			}
+			return fmt.Errorf("no new maintenance Job of %s yet (it had %q)", repo, before)
+		})
+		restore(ctx)
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if !complete {
+			if out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "jobs.batch", job, "-o", "yaml"); err == nil {
+				c.Artifact("job.yaml", []byte(out))
+			}
+			c.Fatalf("maintenance Job velero/%s failed; see job.yaml", job)
+		}
+		out, err = l.Node1.Kubectl(ctx, "-n", "velero", "get", "pods", "-l", "batch.kubernetes.io/job-name="+job, "-o", "json")
+		if err != nil {
+			c.Fatalf("pods of Job velero/%s: %v", job, err)
+		}
+		pods, err := bootstrap.ObjectLabels([]byte(out))
+		if err != nil || len(pods) == 0 {
+			c.Fatalf("pods of Job velero/%s: %d, %v", job, len(pods), err)
+		}
+		for pod, labels := range pods {
+			if labels[bootstrap.VeleroExcludeLabel] != "true" {
+				c.Errorf("B25: maintenance pod %s has the labels %v, without %s=true", pod, labels, bootstrap.VeleroExcludeLabel)
+			}
+		}
+
+		backup := "lab-maint-" + strconv.FormatInt(time.Now().Unix(), 10)
+		velero := func(ctx context.Context, args ...string) (string, error) {
+			return l.Node1.Kubectl(ctx, append([]string{"-n", "velero", "exec", "deploy/velero", "-c", "velero", "--", "/velero"}, args...)...)
+		}
+		deleted := false
+		defer func() {
+			if deleted {
+				return
+			}
+			if _, err := velero(context.WithoutCancel(ctx), "backup", "delete", backup, "--confirm"); err != nil {
+				c.Logf("delete Backup %s: %v", backup, err)
+			}
+		}()
+		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroBackup(backup, "velero"))); err != nil {
+			c.Fatalf("create Backup %s: %v", backup, err)
+		}
+		p1WaitVelero(c, "backups.velero.io", "Backup", backup)
+		out, err = velero(ctx, "backup", "describe", backup, "--details", "-o", "json")
+		c.Artifact("backup-describe.json", []byte(out))
+		if err != nil {
+			c.Fatalf("velero backup describe %s: %v", backup, err)
+		}
+		listed, err := bootstrap.VeleroBackupPods([]byte(out))
+		if err != nil {
+			c.Fatalf("%v; see backup-describe.json", err)
+		}
+		// The server pod is in every backup of namespace velero, so its entry
+		// shows that the resource list was read.
+		if !slices.ContainsFunc(listed, func(p string) bool {
+			return strings.HasPrefix(p, "velero/velero-") && !strings.Contains(p, "maintain-job-")
+		}) {
+			c.Errorf("Backup %s lists no Velero server pod (%q), so its resource list cannot show which pods it leaves out; see backup-describe.json", backup, listed)
+		}
+		if m := bootstrap.VeleroMaintenancePods(listed); len(m) > 0 {
+			c.Errorf("B25: Backup %s of namespace velero lists the repository-maintenance pods %q; see backup-describe.json", backup, m)
+		}
+
+		if _, err := velero(ctx, "backup", "delete", backup, "--confirm"); err != nil {
+			c.Fatalf("velero backup delete %s --confirm: %v", backup, err)
+		}
+		deleted = true
+		// The backup sync is due every minute but skips a location synced
+		// less than a minute ago, so it runs about every two minutes: a
+		// Backup that it brings back from the bucket shows up within the
+		// 3-minute hold.
+		err = labenv.EventuallyStable(ctx, 5*time.Minute, p1Poll, 3*time.Minute, func(ctx context.Context) error {
+			out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "backups.velero.io", backup, "--ignore-not-found", "-o", "name")
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(out) != "" {
+				return fmt.Errorf("Backup velero/%s still exists", backup)
+			}
+			return nil
+		})
+		if err != nil {
+			c.Errorf("after velero backup delete %s --confirm: %v", backup, err)
+		}
+		// Argo CD counts the Backups of both Schedules toward the velero
+		// Application's health, and a PartiallyFailed one turns it Degraded.
+		// The lab's own Backups carry no tracking ID.
+		p1WaitApps(c, 5*time.Minute, "velero")
 	})
 
 	l.Item(t, "addons", 2*time.Minute, func(c *labtest.C) {

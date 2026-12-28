@@ -162,6 +162,32 @@ func TestPodManifest(t *testing.T) {
 	}
 }
 
+// TestPodManifestExcludedFromBackup pins the label that keeps every scan
+// pod and its emptyDir out of Velero backups. Without it, a backup that
+// lists a running scan pod backs the emptyDir up, which fails once the pod
+// has finished or been deleted (B25).
+func TestPodManifestExcludedFromBackup(t *testing.T) {
+	p := Policy{PublicKeys: []string{"k"}}
+	for _, c := range []struct{ scan, verify bool }{{true, true}, {true, false}, {false, true}} {
+		b, err := podManifest("n", Namespace, "quay.io/x:1", TrivyServerURL, p, DefaultImages(), c.scan, c.verify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pod struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(b, &pod); err != nil {
+			t.Fatal(err)
+		}
+		l := pod.Metadata.Labels
+		if l["velero.io/exclude-from-backup"] != "true" || l["booty.dev/imagecheck"] != "true" || l["app.kubernetes.io/managed-by"] != "booty" {
+			t.Errorf("scan=%v verify=%v: labels %v", c.scan, c.verify, l)
+		}
+	}
+}
+
 // fakeAPI is a minimal Kubernetes API for the scan pod.
 type fakeAPI struct {
 	mu       sync.Mutex

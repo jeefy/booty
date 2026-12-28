@@ -426,3 +426,80 @@ func EvictedPods(log string) []string {
 	}
 	return out
 }
+
+// VeleroExcludeLabel set to "true" keeps a resource out of every Velero
+// backup.
+const VeleroExcludeLabel = "velero.io/exclude-from-backup"
+
+// ObjectLabels maps "namespace/name" to metadata.labels for the items of a
+// `kubectl get … -o json` List.
+func ObjectLabels(data []byte) (map[string]map[string]string, error) {
+	items, err := decodeList[struct {
+		Metadata meta `json:"metadata"`
+	}]("objects", data)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]string, len(items))
+	for _, it := range items {
+		out[it.Metadata.Namespace+"/"+it.Metadata.Name] = it.Metadata.Labels
+	}
+	return out, nil
+}
+
+// VeleroMaintenancePodLabels returns the podLabels of the "global" entry of
+// Velero's velero-repo-maintenance ConfigMap (`kubectl get configmap -o
+// json`): the labels Velero gives the pod of every repository-maintenance
+// Job.
+func VeleroMaintenancePodLabels(data []byte) (map[string]string, error) {
+	cm, err := ConfigMapData(data)
+	if err != nil {
+		return nil, err
+	}
+	global, ok := cm["global"]
+	if !ok {
+		return nil, errors.New("the ConfigMap has no global entry")
+	}
+	var g struct {
+		PodLabels map[string]string `json:"podLabels"`
+	}
+	if err := json.Unmarshal([]byte(global), &g); err != nil {
+		return nil, fmt.Errorf("decode the global entry: %w (%.200s)", err, global)
+	}
+	return g.PodLabels, nil
+}
+
+// VeleroBackupPods returns the "namespace/name" of every pod in a Backup's
+// resource list, from `velero backup describe <name> --details -o json`.
+func VeleroBackupPods(data []byte) ([]string, error) {
+	var d struct {
+		Status struct {
+			ResourceList map[string][]string `json:"resourceList"`
+			Error        string              `json:"errorGettingResourceList"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, fmt.Errorf("decode velero backup describe: %w (output: %.200s)", err, data)
+	}
+	if d.Status.Error != "" {
+		return nil, fmt.Errorf("velero backup describe: %s", d.Status.Error)
+	}
+	if d.Status.ResourceList == nil {
+		return nil, errors.New("velero backup describe printed no resource list (run it with --details)")
+	}
+	return d.Status.ResourceList["v1/Pod"], nil
+}
+
+// VeleroMaintenancePods returns the entries ("namespace/name") of Velero's
+// repository-maintenance pods: Velero names each Job
+// "<repository>-maintain-job-<ms>", or "repo-maintain-job-<ms>" when that
+// is too long, and the Job names its pod after itself.
+func VeleroMaintenancePods(pods []string) []string {
+	var out []string
+	for _, p := range pods {
+		if strings.HasPrefix(p, "velero/") && strings.Contains(p, "maintain-job-") {
+			out = append(out, p)
+		}
+	}
+	return out
+}

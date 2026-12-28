@@ -289,3 +289,61 @@ I1226 10:00:04.000000       1 profile.go:350] "Total number of evictions/request
 		t.Errorf("EvictedPods of a log without evictions = %q, want none", got)
 	}
 }
+
+func TestObjectLabels(t *testing.T) {
+	got, err := ObjectLabels([]byte(`{"kind":"List","items":[{"metadata":{"name":"lab-velero-fsb-default-kopia-maintain-job-1798347754715-npd7x","namespace":"velero","labels":{"velero.io/exclude-from-backup":"true","velero.io/repo-name":"lab-velero-fsb-default-kopia"}}},{"metadata":{"name":"other","namespace":"velero"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := got["velero/lab-velero-fsb-default-kopia-maintain-job-1798347754715-npd7x"]; len(got) != 2 || l[VeleroExcludeLabel] != "true" || got["velero/other"] != nil {
+		t.Errorf("ObjectLabels = %v", got)
+	}
+	if _, err := ObjectLabels([]byte("No resources found")); err == nil {
+		t.Error("non-JSON output decoded")
+	}
+}
+
+func TestVeleroMaintenancePodLabels(t *testing.T) {
+	// The chart renders the global entry with toPrettyJson (B25).
+	cm := `{"kind":"ConfigMap","metadata":{"name":"velero-repo-maintenance"},"data":{"global":"{\n  \"keepLatestMaintenanceJobs\": 3,\n  \"podLabels\": {\n    \"velero.io/exclude-from-backup\": \"true\"\n  }\n}"}}`
+	got, err := VeleroMaintenancePodLabels([]byte(cm))
+	if err != nil || len(got) != 1 || got[VeleroExcludeLabel] != "true" {
+		t.Errorf("VeleroMaintenancePodLabels = %v, %v", got, err)
+	}
+	// The chart's default, before the fix: no podLabels.
+	got, err = VeleroMaintenancePodLabels([]byte(`{"data":{"global":"{\n  \"keepLatestMaintenanceJobs\": 3\n}"}}`))
+	if err != nil || got != nil {
+		t.Errorf("without podLabels = %v, %v", got, err)
+	}
+	if _, err := VeleroMaintenancePodLabels([]byte(`{"data":{}}`)); err == nil || !strings.Contains(err.Error(), "no global entry") {
+		t.Errorf("no global entry = %v", err)
+	}
+	if _, err := VeleroMaintenancePodLabels([]byte(`{"data":{"global":"keepLatestMaintenanceJobs: 3"}}`)); err == nil {
+		t.Error("a non-JSON global entry decoded")
+	}
+}
+
+func TestVeleroBackupPods(t *testing.T) {
+	// Trimmed `velero backup describe --details -o json` output of Velero v1.18.2.
+	out := `{"metadata":{"name":"lab-maint-1","namespace":"velero"},"phase":"Completed","status":{"resourceList":{"v1/Namespace":["velero"],"v1/Pod":["velero/lab-velero-fsb-default-kopia-maintain-job-1798347754715-npd7x","velero/node-agent-x2b7c","velero/repo-maintain-job-1798347754716-abcde","velero/velero-6d9c8b7f5-fghij"]}}}`
+	pods, err := VeleroBackupPods([]byte(out))
+	if err != nil || len(pods) != 4 {
+		t.Fatalf("VeleroBackupPods = %q, %v", pods, err)
+	}
+	want := []string{"velero/lab-velero-fsb-default-kopia-maintain-job-1798347754715-npd7x", "velero/repo-maintain-job-1798347754716-abcde"}
+	if got := VeleroMaintenancePods(pods); !slices.Equal(got, want) {
+		t.Errorf("VeleroMaintenancePods = %q, want %q", got, want)
+	}
+	if got := VeleroMaintenancePods([]string{"velero/velero-6d9c8b7f5-fghij", "lab/maintain-job-1"}); got != nil {
+		t.Errorf("VeleroMaintenancePods without maintenance pods = %q", got)
+	}
+	if _, err := VeleroBackupPods([]byte(`{"status":{"errorGettingResourceList":"<backup resource list not found>"}}`)); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("missing resource list = %v", err)
+	}
+	if _, err := VeleroBackupPods([]byte(`{"status":{"phase":"Completed"}}`)); err == nil || !strings.Contains(err.Error(), "--details") {
+		t.Errorf("no --details = %v", err)
+	}
+	if _, err := VeleroBackupPods([]byte("An error occurred: backups.velero.io \"x\" not found")); err == nil {
+		t.Error("non-JSON output decoded")
+	}
+}
