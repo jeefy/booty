@@ -73,6 +73,21 @@ func validateHost(h *hardware.Host) error {
 	return nil
 }
 
+// selfRegistrationRefusal says why a caller below operator may not
+// register h (already through validateHost), "" when it may: such a
+// caller only adds workers on the default template. Under
+// --controlPlane=managed a control-plane host's Ignition carries the
+// cluster CA key, and ignitionFile picks the template.
+func selfRegistrationRefusal(h *hardware.Host) string {
+	if h.Role != "" && h.Role != hardware.RoleWorker {
+		return fmt.Sprintf("registering a host with role %q requires the operator role; log in as an operator, or register it as a worker", h.Role)
+	}
+	if h.IgnitionFile != "" {
+		return "setting ignitionFile requires the operator role; log in as an operator, or register the host without one"
+	}
+	return ""
+}
+
 func handleRegistrationRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -86,13 +101,21 @@ func handleRegistrationRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Without credentials (a machine registering itself) only a new MAC
-	// may be created; changing an existing host needs operator.
+	// Below operator (no credentials, a viewer, role none) only a new MAC
+	// may be created, and only as a worker on the default template;
+	// changing an existing host needs operator.
 	operator := false
 	if id := auth.FromContext(r.Context()); id != nil {
 		operator = id.Role >= auth.RoleOperator
 	}
 	auth.SetAuditTarget(r, "mac="+h.MAC)
+	if !operator {
+		if msg := selfRegistrationRefusal(&h); msg != "" {
+			slog.Warn("Registration refused: it needs the operator role", "mac", h.MAC, "role", h.Role, "ignitionFile", h.IgnitionFile != "", "ip", remoteIP(r))
+			writeError(w, http.StatusForbidden, msg)
+			return
+		}
+	}
 	var saved *hardware.Host
 	var err error
 	if existing, ok := hardware.Get(h.MAC); ok {
