@@ -62,7 +62,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   register any host. If a build from before this fix ran with
   `--oidcIssuer` and a managed control plane, look for control-plane hosts
   you did not register. If the Ignition of one may have been fetched,
-  treat the cluster CA and the bootstrap tokens as disclosed.
+  treat every key and token listed above as disclosed. Booty cannot
+  rotate the cluster CA, so plan a rebuild with a new one.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
