@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/zfslab"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/zfs/agent"
 	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
 	zexec "github.com/jeefy/booty/pkg/zfs/exec"
@@ -48,6 +50,9 @@ const (
 	// spares' 20 MiB/s iotune cap.
 	p3FillMiB  = 4096
 	p3FillFile = "p3-fill.bin"
+	// p3ImageSmartctl is smartctl in the ZFS agent image (Alpine's
+	// smartmontools, Dockerfile target zfs-agent).
+	p3ImageSmartctl = "/usr/sbin/smartctl"
 )
 
 // phase3ZFS covers ZFS Z1-Z4 on node1 and node2: discovery, SMART, a
@@ -63,7 +68,26 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 		if buildErr != nil {
 			c.Fatalf("%v (run `hack/lab/lab up`)", buildErr)
 		}
-		zfsWait(c, "agent DaemonSet ready on node1 and node2", 9*time.Minute, 10*time.Second, func(ctx context.Context) error {
+		// The phases must test the agent of the build the report names
+		// (images["booty"]): its ZFS agent image, which ships smartctl. A
+		// resume moves the cluster onto it in upgrade-in-place, and Argo CD
+		// rolls the DaemonSet out.
+		image := platform.ZFSAgentImage(build.Image)
+		var ds zfslab.AgentDaemonSet
+		zfsWait(c, "agent DaemonSet rolled out with "+image+" and ready on node1 and node2", 9*time.Minute, 10*time.Second, func(ctx context.Context) error {
+			out, err := l.Node1.Kubectl(ctx, "-n", zfsNS, "get", "daemonset", "booty-zfs-agent", "-o", "json")
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(out), &ds); err != nil {
+				return err
+			}
+			if err := ds.RolledOut(image); err != nil {
+				if ds.AgentImage() != image {
+					return fmt.Errorf("%w (a resume that keeps the #104 SHA keeps the checkpoint's in-cluster image: use `run --fresh`)", err)
+				}
+				return err
+			}
 			for _, n := range []string{labenv.Node1.Name, labenv.Node2.Name} {
 				if _, ready, err := zfsAgentPod(ctx, l, n); err != nil {
 					return err
@@ -73,45 +97,20 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 			}
 			return nil
 		})
-		var ds struct {
-			Spec struct {
-				Template struct {
-					Spec struct {
-						Containers []struct {
-							Name  string `json:"name"`
-							Image string `json:"image"`
-						} `json:"containers"`
-					} `json:"spec"`
-				} `json:"template"`
-			} `json:"spec"`
-			Status struct {
-				Desired int `json:"desiredNumberScheduled"`
-				Ready   int `json:"numberReady"`
-				Updated int `json:"updatedNumberScheduled"`
-			} `json:"status"`
-		}
-		out := zfsKubectl(c, "-n", zfsNS, "get", "daemonset", "booty-zfs-agent", "-o", "json")
-		if err := json.Unmarshal([]byte(out), &ds); err != nil {
-			c.Fatalf("daemonset booty-zfs-agent: %v", err)
-		}
 		if ds.Status.Desired != 2 || ds.Status.Ready != 2 {
 			c.Errorf("daemonset booty-zfs-agent: desired %d ready %d, want 2 and 2 (node1 and node2 labelled booty.dev/zfs)", ds.Status.Desired, ds.Status.Ready)
 		}
-		// The phases must test the agent of the build the report names
-		// (images["booty"]); a resume moves the cluster onto it in
-		// upgrade-in-place.
-		if ds.Status.Updated != ds.Status.Desired {
-			c.Errorf("daemonset booty-zfs-agent: %d of %d pods updated, so the agent is still rolling out", ds.Status.Updated, ds.Status.Desired)
-		}
-		agent := "no agent container"
-		for _, ct := range ds.Spec.Template.Spec.Containers {
-			if ct.Name == "agent" {
-				agent = ct.Image
+		// cmd/booty-zfs-agent logs which smartctl it runs when it starts.
+		for _, n := range []string{labenv.Node1.Name, labenv.Node2.Name} {
+			pod, _, err := zfsAgentPod(c.Ctx(), l, n)
+			if err != nil {
+				c.Fatalf("%v", err)
+			}
+			if logs := zfsKubectl(c, "-n", zfsNS, "logs", pod); !strings.Contains(logs, "smartctl="+p3ImageSmartctl) {
+				c.Errorf("agent pod %s on %s does not run the image's smartctl: no smartctl=%s in its start log:\n%s", pod, n, p3ImageSmartctl, logs)
 			}
 		}
-		if agent != build.Image {
-			c.Errorf("daemonset booty-zfs-agent runs %s, want this run's Booty image %s (a resume that keeps the #104 SHA keeps the checkpoint's in-cluster image: use `run --fresh`)", agent, build.Image)
-		}
+		c.Logf("the agent pods run %s, with smartctl %s", image, p3ImageSmartctl)
 	})
 
 	l.Item(t, "list-devices", 5*time.Minute, func(c *labtest.C) {
@@ -127,20 +126,34 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 	})
 
 	l.Item(t, "smart", 5*time.Minute, func(c *labtest.C) {
-		for _, m := range []labenv.Machine{labenv.Node1, labenv.Node2} {
-			for _, s := range m.Spares {
-				d := zfsDevice(c, m.Name, s.Serial, time.Minute)
-				if err := zfsCond(d.Status.Conditions, agent.CondSMARTAvailable, "Read"); err != nil {
-					c.Errorf("ZFSBlockDevice %s: %v", d.Name, err)
-				}
-				if d.Status.SMARTHealth != "PASSED" {
-					c.Errorf("ZFSBlockDevice %s: smartHealth %q, want PASSED", d.Name, d.Status.SMARTHealth)
-				}
-				if want := int64(s.GiB) << 30; d.Status.CapacityBytes != want {
-					c.Errorf("ZFSBlockDevice %s: capacityBytes %d, want %d", d.Name, d.Status.CapacityBytes, want)
+		// A new agent pod reads SMART on its first pass over each disk, so
+		// a pod the rollout just started may not have got there yet.
+		zfsWait(c, "SMART data for the spares of node1 and node2", 4*time.Minute, 10*time.Second, func(ctx context.Context) error {
+			devs, err := zfsDevices(ctx, l)
+			if err != nil {
+				return err
+			}
+			var errs []error
+			for _, m := range []labenv.Machine{labenv.Node1, labenv.Node2} {
+				for _, s := range m.Spares {
+					d, err := zfsSpareDevice(devs, m.Name, s.Serial)
+					if err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					if err := zfsCond(d.Status.Conditions, agent.CondSMARTAvailable, "Read"); err != nil {
+						errs = append(errs, fmt.Errorf("ZFSBlockDevice %s: %w", d.Name, err))
+					}
+					if d.Status.SMARTHealth != "PASSED" {
+						errs = append(errs, fmt.Errorf("ZFSBlockDevice %s: smartHealth %q, want PASSED", d.Name, d.Status.SMARTHealth))
+					}
+					if want := int64(s.GiB) << 30; d.Status.CapacityBytes != want {
+						errs = append(errs, fmt.Errorf("ZFSBlockDevice %s: capacityBytes %d, want %d", d.Name, d.Status.CapacityBytes, want))
+					}
 				}
 			}
-		}
+			return errors.Join(errs...)
+		})
 	})
 
 	l.Item(t, "pool-preview", 2*time.Minute, func(c *labtest.C) {
@@ -943,25 +956,39 @@ func zfsAgentPod(ctx context.Context, l *labtest.Lab, node string) (string, bool
 func zfsDevice(c *labtest.C, node, serial string, timeout time.Duration) zfsv1.ZFSBlockDevice {
 	var found zfsv1.ZFSBlockDevice
 	zfsWait(c, "ZFSBlockDevice for "+serial+" on "+node, timeout, 10*time.Second, func(ctx context.Context) error {
-		out, err := c.Lab().Node1.Bootyctl(ctx, "zfs", "list", "devices", "--json")
+		devs, err := zfsDevices(ctx, c.Lab())
 		if err != nil {
 			return err
 		}
-		var list struct {
-			Items []zfsv1.ZFSBlockDevice `json:"items"`
-		}
-		if err := json.Unmarshal([]byte(out), &list); err != nil {
-			return err
-		}
-		for _, d := range list.Items {
-			if d.Spec.NodeName == node && path.Base(d.Spec.ByIDPath) == zfslab.ByIDName(serial) {
-				found = d
-				return nil
-			}
-		}
-		return fmt.Errorf("no device with by-id path %s on %s among %d", zfslab.ByIDPath(serial), node, len(list.Items))
+		found, err = zfsSpareDevice(devs, node, serial)
+		return err
 	})
 	return found
+}
+
+// zfsDevices lists the ZFSBlockDevices with `bootyctl zfs list devices --json`.
+func zfsDevices(ctx context.Context, l *labtest.Lab) ([]zfsv1.ZFSBlockDevice, error) {
+	out, err := l.Node1.Bootyctl(ctx, "zfs", "list", "devices", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Items []zfsv1.ZFSBlockDevice `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return nil, err
+	}
+	return list.Items, nil
+}
+
+// zfsSpareDevice finds the ZFSBlockDevice of a spare by node and by-id path.
+func zfsSpareDevice(devs []zfsv1.ZFSBlockDevice, node, serial string) (zfsv1.ZFSBlockDevice, error) {
+	for _, d := range devs {
+		if d.Spec.NodeName == node && path.Base(d.Spec.ByIDPath) == zfslab.ByIDName(serial) {
+			return d, nil
+		}
+	}
+	return zfsv1.ZFSBlockDevice{}, fmt.Errorf("no device with by-id path %s on %s among %d", zfslab.ByIDPath(serial), node, len(devs))
 }
 
 // zfsNodeIP is a node's InternalIP, the address the agent sends to.

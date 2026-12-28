@@ -34,10 +34,6 @@
     (pkg/server/http.go:240-242), also with --platform=off, and PATCHes
     renovate/booty-notify-token through --kubeconfig. M0 gates the loop on
     the platform mode.
-- id: phase3/smart
-  defect: Z13
-  issue: https://github.com/jeefy/booty/issues/121
-  reason: Bluefin Server has no smartctl, so the agent reads no SMART data and every ZFSBlockDevice is SMARTAvailable=False/NotInstalled with smartHealth UNKNOWN
 - id: phase3/reboot-pool-imported
   defect: Z15
   issue: https://github.com/jeefy/booty/issues/123

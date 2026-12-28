@@ -2,24 +2,40 @@
 
 Booty manages ZFS on cluster nodes through `booty-zfs-agent`, a privileged
 DaemonSet (namespace `booty-zfs`) on nodes labelled `booty.dev/zfs=true`.
-The agent runs the host's own `zpool`/`zfs`/`smartctl` in the host mount
+The agent runs the host's own `zpool` and `zfs` in the host mount
 namespace: chrooted into `/proc/1/root` to find them, and through the
 host's `nsenter -t 1 -m`, so what `zfs` mounts is mounted on the host. The
 host needs `/usr/bin/env` and util-linux `nsenter` besides OpenZFS. The
 agent reconciles the `storage.bluefin.io/v1alpha1` resources below. CRDs
 live in `pkg/platform/manifests/zfs/crds/`.
 
+SMART data comes from the `smartctl` in the agent's image (smartmontools
+7.x), which reads the disks through the host's `/dev`, mounted into the
+pod, so the host needs no smartmontools. The DaemonSet runs
+`<tag>-zfs-agent`, an image published next to every Booty image tag (for
+example `ghcr.io/jeefy/booty:v1.2.0-zfs-agent`), so a registry mirror needs
+both tags. With the floating `:latest` image (or an untagged one), or a
+Booty image pinned by digest (`--booty-image <name>@sha256:...`), the agent
+runs the Booty image, which has no `smartctl`, and uses the host's. Without
+one on the host, every disk reports `SMARTAvailable=False` with reason
+`NotInstalled`. A `--booty-image` that names a self-built tag needs its
+`-zfs-agent` sibling in the same repository (`make image-zfs-agent`), or
+the agent pods stay in `ImagePullBackOff`.
+
 The agent's `/metrics`, `/healthz` and `/readyz` are open; the snapshot
 browse endpoints require the shared token described under
 [Browse and diff](#browse-and-diff-agent-http-same-listener).
 
-The agent runs Booty's image, as the in-cluster `pr-gate`, `deploy-watchdog`
-and Renovate jobs do: the last `bootyctl platform bootstrap --booty-image`,
-else `$BOOTY_IMAGE` on the Booty server, else the server's release image
-(`ghcr.io/jeefy/booty:<tag>`, prereleases included), else
-`ghcr.io/jeefy/booty:latest`. A default image is derived again on every
-bootstrap and config sync, so it follows a Booty upgrade. `bootyctl platform
-status` prints the image of the last bootstrap and where it came from.
+The agent's image follows Booty's image, the one the in-cluster `pr-gate`,
+`deploy-watchdog` and Renovate jobs run: the last
+`bootyctl platform bootstrap --booty-image`, else `$BOOTY_IMAGE` on the
+Booty server, else the server's release image (`ghcr.io/jeefy/booty:<tag>`,
+prereleases included), else `ghcr.io/jeefy/booty:latest`. The DaemonSet
+runs that image's `-zfs-agent` sibling, or the image itself when it is
+`:latest`, untagged or pinned by digest (see the SMART paragraph above). A
+default image is derived again on every bootstrap and config sync, so it
+follows a Booty upgrade. `bootyctl platform status` prints the image of the
+last bootstrap and where it came from.
 
 ## Which nodes run the agent
 
@@ -59,7 +75,7 @@ namespace through `nsenter -t 1 -m --`, the host's own under
 - A disk's `spec.serial` and `spec.wwn` and its `status.model` come from
   SMART when `smartctl` reads them, otherwise from the host's udev database
   (`/run/udev/data`), with a sysfs fallback for the serial and model, so a
-  disk asleep at adoption, or a host without `smartctl`, still gets them.
+  disk asleep at adoption, or an agent without `smartctl`, still gets them.
   An empty `spec.serial` or `spec.wwn` is filled in later; a value once set
   is never changed.
 - `GET /metrics` exposes pool health/capacity/fragmentation, vdev errors,

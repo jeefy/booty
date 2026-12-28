@@ -83,8 +83,9 @@ exit 0
 // platform.VarLib.BinDir; the probe creates it when it is missing.
 // moduleDir is zfsModuleDir on a node: zfs runs only when it exists, so the
 // probe does not load ZFS either. smartctl is only reported: Bluefin Server
-// does not ship it (defect Z13). So is zfs-load-module.service's
-// ActiveState/Result, which shows whether the image's loader ran.
+// does not ship it, and the ZFS agent runs its own (Z13). So is
+// zfs-load-module.service's ActiveState/Result, which shows whether the
+// image's loader ran.
 func factsScript(binDir, moduleDir string) string {
 	dir, probe := labenv.ShellQuote(binDir), labenv.ShellQuote(filepath.Join(binDir, ".booty-lab-probe"))
 	mod, notLoaded := labenv.ShellQuote(moduleDir), labenv.ShellQuote("not run: "+moduleDir+" is missing, so the zfs module is not loaded")
@@ -102,10 +103,10 @@ exit 0
 }
 
 // infoFacts are the facts ProvisionNode reports but never requires.
-// Bluefin Server has no smartctl (defect Z13), so phase 3's SMART items
-// xfail instead of provisioning failing. zfs_load_module says whether the
-// image's zfs-load-module.service ran and how it ended; a ZFS that does not
-// answer fails the zfs_version check.
+// Bluefin Server has no smartctl, and none is needed: the ZFS agent image
+// ships its own (Z13). zfs_load_module says whether the image's
+// zfs-load-module.service ran and how it ended; a ZFS that does not answer
+// fails the zfs_version check.
 var infoFacts = []string{"smartctl", "zfs_load_module"}
 
 // setupScript trusts the lab CA, turns zram swap off for good (an empty

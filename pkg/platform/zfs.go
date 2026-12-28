@@ -92,10 +92,11 @@ func ZFSAgentImage(image string) string {
 
 // RenderZFSFiles renders the ZFS GitOps directory: CRDs, RBAC, the agent
 // DaemonSet and, with Prometheus monitoring, a ServiceMonitor and rules.
+// image is the Booty image; the DaemonSet runs ZFSAgentImage(image).
 func RenderZFSFiles(repoURL, image string, st State) map[string][]byte {
 	files := map[string][]byte{
 		"argocd-apps/zfs.yaml": []byte(renderZFSApp(repoURL)),
-		"zfs/agent.yaml":       []byte(renderZFSAgent(image)),
+		"zfs/agent.yaml":       []byte(renderZFSAgent(ZFSAgentImage(image))),
 	}
 	ents, _ := fs.ReadDir(zfsCRDs, "manifests/zfs/crds")
 	names := make([]string, 0, len(ents))
@@ -234,6 +235,8 @@ spec:
           image: %[3]s
           command: ["/booty-zfs-agent"]
           args: ["--host-root=/proc/1/root", "--listen=:9850"]
+          # Not the default /dev/termination-log: /dev is the host's.
+          terminationMessagePath: /tmp/termination-log
           env:
             - name: NODE_NAME
               valueFrom:
@@ -259,6 +262,8 @@ spec:
             - name: browse-token
               mountPath: /var/run/booty-zfs-agent
               readOnly: true
+            - name: dev
+              mountPath: /dev
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
@@ -269,6 +274,11 @@ spec:
           secret:
             secretName: %[4]s
             optional: true
+        # The host's /dev, for the image's smartctl: it opens the disks by
+        # the host's by-id paths (udev creates those links only on the
+        # host) and sees disks plugged in after the pod started.
+        - name: dev
+          hostPath: {path: /dev, type: Directory}
 ---
 apiVersion: v1
 kind: Service

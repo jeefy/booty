@@ -16,9 +16,26 @@ func TestRenderZFSFiles(t *testing.T) {
 		t.Errorf("zfs app does not recurse into zfs/crds and zfs/resources:\n%s", app)
 	}
 	a := string(f["zfs/agent.yaml"])
-	for _, w := range []string{"hostPID: true", "privileged: true", `booty.dev/zfs: "true"`, "image: ghcr.io/x/booty:1", "/booty-zfs-agent"} {
+	for _, w := range []string{
+		"hostPID: true", "privileged: true", `booty.dev/zfs: "true"`, "/booty-zfs-agent",
+		// The agent image ships smartctl and reads the host's devices,
+		// by-id links included, through /dev.
+		"image: ghcr.io/x/booty:1-zfs-agent\n",
+		"- name: dev\n              mountPath: /dev\n",
+		"- name: dev\n          hostPath: {path: /dev, type: Directory}\n",
+		// Not the default /dev/termination-log, which would be a file on
+		// the host's /dev.
+		"terminationMessagePath: /tmp/termination-log\n",
+	} {
 		if !strings.Contains(a, w) {
 			t.Errorf("agent.yaml missing %q", w)
+		}
+	}
+	// A digest-pinned or :latest Booty image derives no agent tag: the
+	// agent runs the Booty image itself, with the host's smartctl.
+	for _, img := range []string{"ghcr.io/x/booty@sha256:" + strings.Repeat("b", 64), "ghcr.io/x/booty:latest"} {
+		if a := string(RenderZFSFiles("u", img, State{})["zfs/agent.yaml"]); !strings.Contains(a, "image: "+img+"\n") {
+			t.Errorf("agent.yaml for %s does not run it:\n%s", img, a)
 		}
 	}
 	m := string(f["zfs/monitoring.yaml"])

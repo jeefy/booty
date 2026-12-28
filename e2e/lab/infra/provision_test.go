@@ -15,8 +15,8 @@ import (
 )
 
 // goodFacts is factsScript's output on a node that passes every check.
-// Bluefin Server has no smartctl (Z13), which is only reported, as is
-// zfs-load-module.service.
+// Bluefin Server has no smartctl, which is only reported (the ZFS agent
+// image ships its own), as is zfs-load-module.service.
 const goodFacts = `hostname=node1
 sshd=enabled/active
 sysext_files=zfs_42.20260901.0.raw

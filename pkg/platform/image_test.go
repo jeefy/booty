@@ -116,7 +116,8 @@ func TestRenderGitOpsRepoImageFromEnv(t *testing.T) {
 			t.Errorf("%s renders %s although $%s is set", name, DefaultBootyContainerImage, config.BootyImageEnv)
 		}
 	}
-	if !strings.Contains(string(files["zfs/agent.yaml"]), "image: registry.example/booty:abc") {
-		t.Errorf("zfs/agent.yaml does not run $%s:\n%s", config.BootyImageEnv, files["zfs/agent.yaml"])
+	// The agent runs the ZFS agent image of $BOOTY_IMAGE (ZFSAgentImage).
+	if !strings.Contains(string(files["zfs/agent.yaml"]), "image: registry.example/booty:abc-zfs-agent\n") {
+		t.Errorf("zfs/agent.yaml does not run the ZFS agent image of $%s:\n%s", config.BootyImageEnv, files["zfs/agent.yaml"])
 	}
 }

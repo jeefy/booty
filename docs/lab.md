@@ -243,7 +243,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `phase3/smart` | Z13 | With no `smartctl` the agent reads no SMART data, so every ZFSBlockDevice is `SMARTAvailable=False` (reason `NotInstalled`) with health `UNKNOWN`. |
 | `phase3/reboot-pool-imported` | Z15 | Nothing imports `tank` when node1 boots; the agent only reports the ZFSPool `Importable`. The item imports `tank` from the host. |
 | `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
 | `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
@@ -253,7 +252,6 @@ The current entries:
 
 The defects the lab tracks, and the items they fail:
 - **ZFS:**
-  - Z13: no `smartctl` on Bluefin Server. `phase3/smart`.
   - Z15: nothing imports a pool at boot. `phase3/reboot-pool-imported`, and a note after every checkpoint boot that imported one.
 - **Fleet:**
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
@@ -302,12 +300,12 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | 49 | A viewer account gets 403 on a mutation, and the UI hides those actions. The audit log records the admin user on mutations. | `phase2/viewer`<br>`phase2/role-none-hides-actions`<br>`phase2/restore-admin` |  |
 | 50 | Machine endpoints still work without login: PXE boot of a host, and `bootyctl join` with a token. | `phase2/machine-endpoints`<br>`phase2/enroll-bad-token`<br>`phase2/enroll-minted-token` |  |
 | 52 | `--auth=none` logs the startup warning. | `phase2/auth-none-warning` |  |
-| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | Bluefin Server has no `smartctl` (Z13), so the serials come from udev. |
+| 56 | Agent DaemonSet is Running on node1 and node2. `bootyctl zfs list pools` and `list disks` show the real disks with correct serials. | `phase3/agent-daemonset`<br>`phase3/list-devices` | The serials come from SMART, read by the agent image's `smartctl`, and from udev for a disk without SMART data. |
 | 57 | **DESTRUCTIVE**: `bootyctl zfs preview -f pool.yaml` (mirror of the two spare disks), then `bootyctl zfs apply -f pool.yaml --confirm tank`. | `phase3/pool-preview`<br>`phase3/pool-mirror-apply` | The mirror uses node1's spares LABN1D1 and LABN1D2. |
 | 59 | Create a dataset with `bootyctl zfs apply -f dataset.yaml --confirm tank/data`. `zfs get all tank/data` shows the requested properties. | `phase3/dataset-properties`<br>`phase3/datasets-mounted` | `phase3/datasets-mounted` checks from the host that `tank` and `tank/data` are mounted. |
 | 60 | `bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank`. Expected: progress in `bootyctl zfs get jobs ...`, Events, and `zpool status` shows the scrub. | `phase3/scrub-job`<br>`phase5/cli-job-progress` |  |
 | 61 | Restart the agent pod mid-scrub. Expected: the job re-attaches and does not restart. *Risk: orphaned jobs.* | `phase3/scrub-reattach` |  |
-| 62 | SMART: `smartctl` data is shown for real disks (fixtures only so far). | `phase3/smart` | Z13: Bluefin Server has no `smartctl`. |
+| 62 | SMART: `smartctl` data is shown for real disks (fixtures only so far). | `phase3/smart` | Bluefin Server ships no `smartctl`, so the agent runs the one in its image (`<tag>-zfs-agent`) against the host's `/dev`. QEMU emulates the spares' SMART data. |
 | 63 | Metrics: `booty_zfs_*` appear in Prometheus. Pull a disk, or `zpool offline` one, and check that the DEGRADED alert fires. | `phase3/metrics`<br>`phase3/degraded-alert` |  |
 | 64 | Snapshot policy: snapshots are created on schedule and pruned per retention. | `phase3/snapshot-policy` |  |
 | 65 | Encryption: a dataset with a keyfile Secret in the agent namespace unlocks after a node reboot. | `phase3/encryption-setup`<br>`phase3/reboot-pool-imported`<br>`phase3/encryption-locked-after-reboot`<br>`phase3/encryption-unlock-job` | Z1: HEAD does not unlock at boot. The item expects the key unavailable after the reboot and loaded by the unlock job. Z15: nothing imports `tank` at boot, so the lab imports it from the host. |

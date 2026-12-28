@@ -37,6 +37,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deletes `*.tmp` files older than five minutes from its data directory.
   It no longer enters `local-path/`, so the `*.tmp` files of applications
   whose volumes live there are left alone.
+- **The ZFS agent reads SMART data with its own `smartctl`** (#121). The
+  agent DaemonSet runs the `<tag>-zfs-agent` image, which adds smartmontools,
+  and mounts the host's `/dev`, so SMART health, self-tests and the SMR guard
+  work on hosts without smartctl, such as Bluefin Server. `zpool` and `zfs`
+  still run on the host. A registry mirror of the Booty image must carry the
+  `-zfs-agent` tags as well. With the floating `:latest` image, or a Booty
+  image pinned by digest, the agent runs the Booty image and uses the host
+  smartctl. A `--booty-image` that names a self-built tag needs its
+  `-zfs-agent` sibling (`make image-zfs-agent`).
 
 ### Security
 
