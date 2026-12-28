@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jeefy/booty/e2e/lab/labenv"
@@ -49,6 +50,57 @@ func DataURL(base, file string) (string, error) {
 		return "", fmt.Errorf("%s is not under %s", file, platform.DefaultDataDir)
 	}
 	return strings.TrimRight(base, "/") + "/data/" + rel, nil
+}
+
+// tftpGetFile is where TFTPGetScript has busybox tftp write the file.
+const tftpGetFile = "/tmp/booty-lab-tftp-get"
+
+// TFTPGetScript is a busybox sh script that reads rel from the TFTP server at
+// host (UDP 69) and prints "rc=<tftp's exit status>", tftp's messages and the
+// file it got. It exits 0 whatever tftp does, so that `kubectl exec` fails
+// only when the pod does. LocalPathHelperImage (busybox:1.37) has tftp.
+func TFTPGetScript(host, rel string) string {
+	q := labenv.ShellQuote
+	return strings.Join([]string{
+		"rm -f " + tftpGetFile,
+		"out=$(tftp -g -r " + q(rel) + " -l " + tftpGetFile + " " + q(host) + " 2>&1)",
+		"rc=$?",
+		`printf 'rc=%s\n%s\n' "$rc" "$out"`,
+		"if [ -f " + tftpGetFile + " ]; then cat " + tftpGetFile + "; rm -f " + tftpGetFile + "; fi",
+		"exit 0",
+	}, "\n") + "\n"
+}
+
+// TFTPExit returns the exit status of tftp that TFTPGetScript printed.
+func TFTPExit(out string) (int, error) {
+	first, _, _ := strings.Cut(out, "\n")
+	v, ok := strings.CutPrefix(strings.TrimSpace(first), "rc=")
+	if !ok {
+		return 0, fmt.Errorf("TFTPGetScript printed no rc= line: %.200q", out)
+	}
+	rc, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("TFTPGetScript printed %q: %w", first, err)
+	}
+	return rc, nil
+}
+
+// TFTPDenied checks the output of TFTPGetScript for a read that Booty's deny
+// list refused ("<rel> is not served", pkg/tftp) and that returned none of
+// the file: secret is a string only the file holds.
+func TFTPDenied(out, secret string) error {
+	rc, err := TFTPExit(out)
+	switch {
+	case err != nil:
+		return err
+	case strings.Contains(out, secret):
+		return fmt.Errorf("the file was served (tftp exit %d)", rc)
+	case rc == 0:
+		return errors.New("tftp exited 0")
+	case !strings.Contains(out, "is not served"):
+		return fmt.Errorf("tftp failed, but not with the deny list's \"is not served\": %.300q", out)
+	}
+	return nil
 }
 
 // HealthProbeUnit is the transient unit phase 1 fails on purpose on node2,

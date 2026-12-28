@@ -62,6 +62,25 @@ func PodYAML(ns, name, claim, node, image string) string {
 	return manifest("v1", "Pod", ns, name, spec)
 }
 
+// HostNetworkPodYAML is a pod in node's network namespace that sleeps. Phase
+// 4 probes node1's own listeners from it that node1's firewall hides from the
+// lab host, such as Booty's TFTP server on UDP 69.
+func HostNetworkPodYAML(ns, name, node, image string) string {
+	spec := map[string]any{
+		"nodeSelector":                  map[string]any{"kubernetes.io/hostname": node},
+		"hostNetwork":                   true,
+		"restartPolicy":                 "Never",
+		"terminationGracePeriodSeconds": 1,
+		"containers": []any{map[string]any{
+			"name":            "main",
+			"image":           image,
+			"imagePullPolicy": "IfNotPresent",
+			"command":         []any{"sleep", "86400"},
+		}},
+	}
+	return manifest("v1", "Pod", ns, name, spec)
+}
+
 // VolumeSnapshotYAML is a VolumeSnapshot of claim in class.
 func VolumeSnapshotYAML(ns, name, class, claim string) string {
 	spec := map[string]any{

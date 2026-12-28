@@ -140,3 +140,23 @@ func TestDatasetByPath(t *testing.T) {
 		t.Error("found a dataset that is not there")
 	}
 }
+
+func TestPVLocalPath(t *testing.T) {
+	list := decodeJSON[PVList](t, `{"items":[
+		{"metadata":{"name":"pvc-a"},"spec":{"hostPath":{"path":"/var/lib/booty-local-path/pvc-a_lab-csi_p4-local","type":"DirectoryOrCreate"},
+			"claimRef":{"namespace":"lab-csi","name":"p4-local"},"storageClassName":"local-path"}},
+		{"metadata":{"name":"pvc-b"},"spec":{"local":{"path":"/var/lib/booty-local-path/pvc-b_lab-csi_c"}}},
+		{"metadata":{"name":"pvc-c"},"spec":{"csi":{"driver":"org.democratic-csi.zfs-local-dataset","volumeHandle":"pvc-c"}}},
+		{"metadata":{"name":"pvc-d"},"spec":{"hostPath":{"path":""}}}]}`)
+	if got, err := list.Items[0].LocalPath(); err != nil || got != "/var/lib/booty-local-path/pvc-a_lab-csi_p4-local" {
+		t.Errorf("hostPath PV -> %q, %v", got, err)
+	}
+	if got, err := list.Items[1].LocalPath(); err != nil || got != "/var/lib/booty-local-path/pvc-b_lab-csi_c" {
+		t.Errorf("local PV -> %q, %v", got, err)
+	}
+	for _, p := range list.Items[2:] {
+		if got, err := p.LocalPath(); err == nil || !strings.Contains(err.Error(), p.Name) {
+			t.Errorf("%s -> %q, %v, want an error naming the PV", p.Name, got, err)
+		}
+	}
+}

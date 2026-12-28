@@ -133,3 +133,59 @@ func TestDataURL(t *testing.T) {
 		}
 	}
 }
+
+func TestTFTPGetScript(t *testing.T) {
+	got := TFTPGetScript("127.0.0.1", "local-path/pvc-x_lab-csi_p4-local/config.yaml")
+	for _, want := range []string{
+		"out=$(tftp -g -r local-path/pvc-x_lab-csi_p4-local/config.yaml -l /tmp/booty-lab-tftp-get 127.0.0.1 2>&1)",
+		`printf 'rc=%s\n%s\n' "$rc" "$out"`,
+		"exit 0\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("TFTPGetScript has no %q:\n%s", want, got)
+		}
+	}
+	if got := TFTPGetScript("127.0.0.1", "a b'c"); !strings.Contains(got, `-r 'a b'\''c' -l`) {
+		t.Errorf("rel is not shell-quoted:\n%s", got)
+	}
+}
+
+// What TFTPGetScript prints in busybox:1.37 against pkg/tftp: a served file,
+// a file the deny list refuses, a missing file, and no server at all.
+const (
+	tftpOutServed  = "rc=0\nlocal-path/pvc-lab_l 100% |********************************|    20  0:00:00 ETA\nlocal-path/pvc-lab_l 100% |********************************|    20  0:00:00 ETA\nbooty-lab-s7-canary\n"
+	tftpOutDenied  = "rc=1\ntftp: server error: (1) local-path/pvc-lab_lab-csi_p4-local/marker is not served\n"
+	tftpOutMissing = "rc=1\ntftp: server error: (1) openat missing.bin: no such file or directory\n"
+	tftpOutTimeout = "rc=1\ntftp: timeout\n"
+)
+
+func TestTFTPExit(t *testing.T) {
+	for out, want := range map[string]int{tftpOutServed: 0, tftpOutDenied: 1, "rc=124\n": 124} {
+		if got, err := TFTPExit(out); err != nil || got != want {
+			t.Errorf("TFTPExit(%q) = %d, %v, want %d", out, got, err, want)
+		}
+	}
+	for _, out := range []string{"", "tftp: timeout\n", "rc=x\n"} {
+		if got, err := TFTPExit(out); err == nil {
+			t.Errorf("TFTPExit(%q) = %d, want an error", out, got)
+		}
+	}
+}
+
+func TestTFTPDenied(t *testing.T) {
+	const secret = "booty-lab-s7-canary"
+	if err := TFTPDenied(tftpOutDenied, secret); err != nil {
+		t.Errorf("denied read: %v", err)
+	}
+	for out, want := range map[string]string{
+		tftpOutServed:  "was served",
+		tftpOutMissing: "is not served",
+		tftpOutTimeout: "is not served",
+		"rc=0\n":       "exited 0",
+		"oops\n":       "no rc= line",
+	} {
+		if err := TFTPDenied(out, secret); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("TFTPDenied(%q) = %v, want an error containing %q", out, err, want)
+		}
+	}
+}

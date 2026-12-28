@@ -7,14 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/e2e/lab/bootstrap"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/zfslab"
+	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/zfs/agent"
 	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
@@ -50,6 +56,19 @@ const (
 	// p4RefreshWait bounds the wait for Argo CD to act on a refresh
 	// annotation.
 	p4RefreshWait = 3 * time.Minute
+	// p4LocalClass is the StorageClass `bootyctl up` installs
+	// (pkg/platform LocalPathManifest).
+	p4LocalClass = "local-path"
+	// p4LocalClaim names the local-path claim of local-path-not-served and
+	// the pod that mounts it.
+	p4LocalClaim = "p4-local"
+	// p4LocalCanary is the canary volume local-path-not-served puts below
+	// <data dir>/local-path, named like the provisioner's
+	// pvc-<uid>_<namespace>_<claim> directories.
+	p4LocalCanary = "pvc-booty-lab-canary_" + p4NS + "_" + p4LocalClaim
+	// p4TFTPPod runs busybox tftp in node1's network namespace: node1's
+	// firewall does not open UDP 69 to the lab host.
+	p4TFTPPod = "p4-tftp"
 )
 
 // p4CSIApps are the Argo CD Applications of the storage addon, one per
@@ -59,6 +78,8 @@ var p4CSIApps = []string{"democratic-csi-dataset", "democratic-csi-zvol"}
 // phase4CSI covers the democratic-csi storage addon on node1's tank, with
 // dataset and zvol volumes, VolumeSnapshots, both reclaim policies, and a
 // reclaim-policy and a default-class change of the classes (defect Z5).
+// It also checks where local-path volumes live and that Booty does not
+// serve them (S7).
 func phase4CSI(t *testing.T, l *labtest.Lab) {
 	l.Item(t, "storage-datasets", 10*time.Minute, func(c *labtest.C) {
 		zfsApply(c, "dataset-k8s.yaml", zfslab.StorageParent)
@@ -181,6 +202,15 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		if !ok {
 			c.Errorf("%s was destroyed although PV %s has reclaim policy Retain", ds, pv.Name)
 		}
+	})
+
+	// S7: a local-path claim gets a volume outside Booty's data dir, and the
+	// directory where hosts set up before the move keep their volumes
+	// (<data dir>/local-path) is not served over /data/ or TFTP, nor opened
+	// by the template editor.
+	l.Item(t, "local-path-not-served", 15*time.Minute, func(c *labtest.C) {
+		p4LocalPathVolume(c)
+		p4LocalPathNotServed(c)
 	})
 
 	l.Item(t, "cleanup", 20*time.Minute, func(c *labtest.C) {
@@ -724,4 +754,125 @@ func p4Exists(ctx context.Context, l *labtest.Lab, name string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(out) == "yes", nil
+}
+
+// p4LocalPathVolume binds p4LocalClaim on the local-path class with a pod of
+// the same name on node1, checks that the volume is a directory below
+// platform.LocalPathStorageDir, outside Booty's data dir, and deletes the
+// claim again. The pods run LocalPathHelperImage, which the provisioner's
+// helper pods pull onto node1 anyway.
+func p4LocalPathVolume(c *labtest.C) {
+	l := c.Lab()
+	p4Apply(c, zfslab.NamespaceYAML(p4NS))
+	p4Apply(c, zfslab.PVCYAML(p4NS, p4LocalClaim, p4LocalClass, ""))
+	p4Apply(c, zfslab.PodYAML(p4NS, p4LocalClaim, p4LocalClaim, labenv.Node1.Name, platform.LocalPathHelperImage))
+	p4PodReady(c, p4LocalClaim)
+	pvc := p4Claim(c, p4LocalClaim)
+	var pv zfslab.PV
+	if err := zfsKubeJSON(c.Ctx(), l, &pv, "get", "pv", pvc.Spec.VolumeName, "-o", "json"); err != nil {
+		c.Fatalf("%v", err)
+	}
+	dir, err := pv.LocalPath()
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	c.Logf("local-path volume %s of %s/%s is %s on node1", pv.Name, p4NS, p4LocalClaim, dir)
+	if !strings.HasPrefix(dir, platform.LocalPathStorageDir+"/") || strings.HasPrefix(dir, platform.DefaultDataDir+"/") {
+		c.Errorf("local-path volume %s of %s/%s is %s, want a directory below %s, outside Booty's data dir %s",
+			pv.Name, p4NS, p4LocalClaim, dir, platform.LocalPathStorageDir, platform.DefaultDataDir)
+	}
+	p4Exec(c, p4LocalClaim, "echo "+p4Marker+" > "+zfslab.PodDataDir+"/marker && sync")
+	if got := strings.TrimSpace(zfsSh(c, l.Node1, "cat "+labenv.ShellQuote(path.Join(dir, "marker")))); got != p4Marker {
+		c.Errorf("%s/marker on node1 = %q, want %q: PV %s does not point at the claim's directory", dir, got, p4Marker, pv.Name)
+	}
+	p4DeleteClaim(c, p4LocalClaim)
+	zfsWait(c, dir+" removed on node1", 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
+		out, err := l.Node1.Run(ctx, "if test -e "+labenv.ShellQuote(dir)+"; then echo present; else echo gone; fi")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "gone" {
+			return fmt.Errorf("%s still exists", dir)
+		}
+		return nil
+	})
+}
+
+// p4LocalPathNotServed puts a canary volume where hosts set up before the
+// local-path move keep their volumes and checks that node1's Booty serves
+// none of it: /data/ answers 404, TFTP refuses it with the deny list, and
+// the template editor rejects its name. It removes the canary again.
+func p4LocalPathNotServed(c *labtest.C) {
+	l := c.Lab()
+	legacy := path.Join(platform.DefaultDataDir, config.LocalPathDir)
+	vol := path.Join(legacy, p4LocalCanary)
+	file := path.Join(vol, "config.yaml")
+	rel := strings.TrimPrefix(file, platform.DefaultDataDir+"/")
+	secret := p4Marker + "-local-path-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx()), 2*time.Minute)
+		defer cancel()
+		// rmdir keeps legacy when it holds real volumes, as on a host
+		// set up before the move.
+		if _, err := l.Node1.Run(ctx, "rm -rf "+labenv.ShellQuote(vol)+"; rmdir "+labenv.ShellQuote(legacy)+" 2>/dev/null || true"); err != nil {
+			c.Errorf("remove the canary %s: %v", vol, err)
+		}
+	}()
+	zfsSh(c, l.Node1, labenv.WriteFileScript(file, "booty-lab: "+secret+"\n", 0o600))
+
+	target, err := bootstrap.DataURL(labenv.Node1Booty, file)
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	if code, body := p4Get(c, target, ""); code != http.StatusNotFound || strings.Contains(body, secret) {
+		c.Errorf("GET %s: status %d, canary in the body %t; want 404", target, code, strings.Contains(body, secret))
+	}
+
+	p4Apply(c, zfslab.HostNetworkPodYAML(p4NS, p4TFTPPod, labenv.Node1.Name, platform.LocalPathHelperImage))
+	p4PodReady(c, p4TFTPPod)
+	// pkg/tftp always serves the booty.ipxe stub, so a pass there shows
+	// that the probe reaches node1's TFTP server.
+	if rc, err := bootstrap.TFTPExit(p4Exec(c, p4TFTPPod, bootstrap.TFTPGetScript("127.0.0.1", "booty.ipxe"))); err != nil || rc != 0 {
+		c.Fatalf("TFTP booty.ipxe on node1: exit %d, %v; want 0, or the denied read below proves nothing", rc, err)
+	}
+	if err := bootstrap.TFTPDenied(p4Exec(c, p4TFTPPod, bootstrap.TFTPGetScript("127.0.0.1", rel)), secret); err != nil {
+		c.Errorf("TFTP %s on node1: %v", rel, err)
+	}
+	zfsKubectl(c, "-n", p4NS, "delete", "pod", p4TFTPPod, "--ignore-not-found", "--wait=true", "--timeout=3m")
+
+	// p2AdminToken checks that bootyctl on node1 is still logged in as phase
+	// 2's Dex admin (dexAdminEmail in values.json, which checkpoints keep)
+	// and returns its ID token.
+	editor := labenv.Node1Booty + "/config/template?name=" + url.QueryEscape(rel)
+	if code, body := p4Get(c, editor, p2AdminToken(c)); code != http.StatusBadRequest || !strings.Contains(body, "not a template") || strings.Contains(body, secret) {
+		c.Errorf("GET %s as the admin: status %d body %.300q, want 400 \"not a template\"", editor, code, body)
+	}
+	if !c.Failed() {
+		c.Logf("canary %s: /data/ 404, TFTP \"is not served\", template editor 400", file)
+	}
+}
+
+// p4Get GETs target from the lab host without following redirects, like
+// `curl -s`, with token as the bearer token unless it is "". It returns the
+// status and up to 1 MiB of the body.
+func p4Get(c *labtest.C, target, token string) (int, string) {
+	client := *c.Lab().HTTP()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(c.Ctx(), http.MethodGet, target, nil)
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		c.Fatalf("GET %s: %v", target, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		c.Fatalf("GET %s: read the body: %v", target, err)
+	}
+	return resp.StatusCode, string(body)
 }

@@ -121,6 +121,42 @@ func TestPodYAML(t *testing.T) {
 	}
 }
 
+func TestHostNetworkPodYAML(t *testing.T) {
+	var pod struct {
+		APIVersion string   `json:"apiVersion"`
+		Kind       string   `json:"kind"`
+		Metadata   testMeta `json:"metadata"`
+		Spec       struct {
+			NodeSelector                  map[string]string `json:"nodeSelector"`
+			HostNetwork                   bool              `json:"hostNetwork"`
+			RestartPolicy                 string            `json:"restartPolicy"`
+			TerminationGracePeriodSeconds int               `json:"terminationGracePeriodSeconds"`
+			Containers                    []struct {
+				Name            string   `json:"name"`
+				Image           string   `json:"image"`
+				ImagePullPolicy string   `json:"imagePullPolicy"`
+				Command         []string `json:"command"`
+			} `json:"containers"`
+		} `json:"spec"`
+	}
+	if err := DecodeStrict([]byte(HostNetworkPodYAML("lab-csi", "p4-tftp", "node1", "busybox:1.37")), &pod); err != nil {
+		t.Fatal(err)
+	}
+	s := pod.Spec
+	if pod.APIVersion != "v1" || pod.Kind != "Pod" || pod.Metadata != (testMeta{"p4-tftp", "lab-csi"}) || s.NodeSelector["kubernetes.io/hostname"] != "node1" {
+		t.Errorf("pod = %s %s %+v nodeSelector %v", pod.APIVersion, pod.Kind, pod.Metadata, s.NodeSelector)
+	}
+	if !s.HostNetwork || s.RestartPolicy != "Never" || s.TerminationGracePeriodSeconds != 1 {
+		t.Errorf("hostNetwork %v restartPolicy %q grace %d, want true, Never, 1", s.HostNetwork, s.RestartPolicy, s.TerminationGracePeriodSeconds)
+	}
+	if len(s.Containers) != 1 {
+		t.Fatalf("containers = %+v", s.Containers)
+	}
+	if ctr := s.Containers[0]; ctr.Image != "busybox:1.37" || ctr.ImagePullPolicy != "IfNotPresent" || !slices.Equal(ctr.Command, []string{"sleep", "86400"}) {
+		t.Errorf("container = %+v", ctr)
+	}
+}
+
 func TestVolumeSnapshotYAML(t *testing.T) {
 	out := VolumeSnapshotYAML("lab-csi", "p4-snap", "zfs-dataset", "p4-data")
 	var vs struct {

@@ -61,6 +61,16 @@ type PV struct {
 			Driver       string `json:"driver"`
 			VolumeHandle string `json:"volumeHandle"`
 		} `json:"csi"`
+		// HostPath and Local are where local-path-provisioner records
+		// the node directory of its volumes. Booty's local-path class
+		// makes "local" volumes; volumes that earlier builds made are
+		// "hostPath" ones.
+		HostPath *struct {
+			Path string `json:"path"`
+		} `json:"hostPath"`
+		Local *struct {
+			Path string `json:"path"`
+		} `json:"local"`
 		ClaimRef *struct {
 			Namespace string `json:"namespace"`
 			Name      string `json:"name"`
@@ -99,6 +109,18 @@ func (p PV) Dataset(parent string) (string, error) {
 		return "", fmt.Errorf("PV %s has volume handle %q", p.Name, p.Spec.CSI.VolumeHandle)
 	}
 	return parent + "/" + sub + "/" + h, nil
+}
+
+// LocalPath is the node directory of a local-path-provisioner volume:
+// spec.hostPath.path, or spec.local.path for the "local" volume type.
+func (p PV) LocalPath() (string, error) {
+	switch {
+	case p.Spec.HostPath != nil && p.Spec.HostPath.Path != "":
+		return p.Spec.HostPath.Path, nil
+	case p.Spec.Local != nil && p.Spec.Local.Path != "":
+		return p.Spec.Local.Path, nil
+	}
+	return "", fmt.Errorf("PV %s has neither spec.hostPath.path nor spec.local.path", p.Name)
 }
 
 // PVsOfNamespace returns the PVs whose claim is, or was, in namespace ns.
