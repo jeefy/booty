@@ -972,9 +972,21 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			}
 		}
 
+		// The chart's Deployment selector (app.kubernetes.io/name and
+		// app.kubernetes.io/instance) matches the node-agent pods too, so
+		// `kubectl exec deploy/velero` can pick a node-agent pod, which has
+		// no velero container. Only the server pod carries name=velero.
+		out, err = l.Node1.Kubectl(ctx, "-n", "velero", "get", "pods", "-l", "name=velero", "--field-selector=status.phase=Running", "-o", "name")
+		if err != nil {
+			c.Fatalf("Velero server pod: %v", err)
+		}
+		server, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+		if server == "" {
+			c.Fatalf("no Running Velero server pod (label name=velero) in namespace velero")
+		}
 		backup := "lab-maint-" + strconv.FormatInt(time.Now().Unix(), 10)
 		velero := func(ctx context.Context, args ...string) (string, error) {
-			return l.Node1.Kubectl(ctx, append([]string{"-n", "velero", "exec", "deploy/velero", "-c", "velero", "--", "/velero"}, args...)...)
+			return l.Node1.Kubectl(ctx, append([]string{"-n", "velero", "exec", server, "-c", "velero", "--", "/velero"}, args...)...)
 		}
 		deleted := false
 		defer func() {
