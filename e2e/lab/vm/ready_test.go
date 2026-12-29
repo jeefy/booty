@@ -371,7 +371,7 @@ func TestFleetAPIMatchesPlatform(t *testing.T) {
 // imported: the probe fails, as the gateway's reset does, until the fake
 // zpool (fakeZpool) has logged `zpool import -d /dev/disk/by-id/ tank`, or
 // always while $FAKE/fleet.down exists. importPoolsScript runs with bash
-// against that fake zpool. A target with a $FAKE/down.<target> file never
+// against that fake zpool and the fake wait (fakeWait). A target with a $FAKE/down.<target> file never
 // answers. Every call is logged to $FAKE/ssh.log.
 const fakeBootSSH = `#!/bin/sh
 while [ $# -gt 1 ] && [ "$2" != -- ]; do shift; done
@@ -397,8 +397,9 @@ const tankListing = `   pool: tank
   state: ONLINE
 `
 
-// bootFake writes fakeBootSSH and fakeZpool to a new directory and returns
-// it, with an Env whose ssh and zpool are those fakes.
+// bootFake writes fakeBootSSH, fakeZpool and the fake wait (fakeWait) to a
+// new directory and returns it, with an Env whose ssh, zpool, systemctl and
+// timeout are those fakes.
 func bootFake(t *testing.T) (string, labenv.Env) {
 	t.Helper()
 	saved := readyPoll
@@ -410,6 +411,7 @@ func bootFake(t *testing.T) (string, labenv.Env) {
 			t.Fatal(err)
 		}
 	}
+	fakeWait(t, fake)
 	if err := os.WriteFile(filepath.Join(fake, "listing"), []byte(tankListing), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -447,6 +449,9 @@ func TestWaitBootedImportsPoolsFirst(t *testing.T) {
 	ready := strings.Index(log, "/readyz")
 	if ssh < 0 || imp < ssh || ready < imp {
 		t.Errorf("ssh log has ws1's SSH check at %d, the import at %d and /readyz at %d, want them in that order:\n%s", ssh, imp, ready, log)
+	}
+	if calls := strings.SplitN(readFile(t, filepath.Join(fake, "zpool.log")), "\n", 3); len(calls) < 3 || calls[0] != "timeout 600" || calls[1] != "systemctl is-system-running --wait" {
+		t.Errorf("node1's first calls = %q, want the fake wait for the end of the boot before any zpool call", calls)
 	}
 
 	// Flight Control's API does not answer even with tank imported:

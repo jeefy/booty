@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,38 @@ if [ $# -eq 3 ]; then
 fi
 exit $(cat "$FAKE/import.status" 2>/dev/null || echo 0)
 `
+
+// fakeSystemctl answers importPoolsScript's wait for the end of the boot
+// (`systemctl is-system-running --wait`). It logs the call to
+// $FAKE/zpool.log, so the log shows the wait's place among the zpool
+// calls, prints "running" and exits with the status in
+// $FAKE/systemctl.status, or 0.
+const fakeSystemctl = `#!/bin/sh
+echo "systemctl $*" >> "$FAKE/zpool.log"
+echo running
+exit $(cat "$FAKE/systemctl.status" 2>/dev/null || echo 0)
+`
+
+// fakeTimeout stands in for timeout(1) around that wait. It logs its
+// limit to $FAKE/zpool.log, then runs the command, or, while
+// $FAKE/timeout.expire exists, exits 124 without running it, as timeout
+// does when the limit runs out.
+const fakeTimeout = `#!/bin/sh
+echo "timeout $1" >> "$FAKE/zpool.log"
+[ -e "$FAKE/timeout.expire" ] && exit 124
+shift
+exec "$@"
+`
+
+// fakeWait writes fakeSystemctl and fakeTimeout to dir.
+func fakeWait(t *testing.T, dir string) {
+	t.Helper()
+	for name, script := range map[string]string{"systemctl": fakeSystemctl, "timeout": fakeTimeout} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // importListing is `zpool import -d /dev/disk/by-id/` as node1 and node2
 // print it after a cold boot of checkpoint phase 3, put together.
@@ -53,14 +86,18 @@ const importListing = `   pool: tank
 `
 
 // TestImportPoolsScript runs the script ImportPools runs on each node
-// against a fake zpool: it imports each pool the listing names, by name
-// from the by-id links, prints the names it imported, and does nothing
-// when there is no pool to import. A failed import fails the script.
+// against a fake zpool, systemctl and timeout: it first waits, for at most
+// 600s, for the end of the boot, so zfs-import-cache.service has had its
+// turn, then imports each pool the listing names, by name from the by-id
+// links, prints the names it imported, and does nothing when there is no
+// pool to import. A failed import fails the script; a failed wait does
+// not, and a wait that gave up prints bootUnfinished first.
 func TestImportPoolsScript(t *testing.T) {
 	fake := t.TempDir()
 	if err := os.WriteFile(filepath.Join(fake, "zpool"), []byte(fakeZpool), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	fakeWait(t, fake)
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(fake, name), []byte(content), 0o644); err != nil {
@@ -85,10 +122,36 @@ func TestImportPoolsScript(t *testing.T) {
 	if out != "tank\nbackup\n" {
 		t.Errorf("script printed %q, want the two pool names", out)
 	}
-	want := []string{"import -d " + poolDevDir, "import -d " + poolDevDir + " tank", "import -d " + poolDevDir + " backup"}
+	wait := []string{"timeout 600", "systemctl is-system-running --wait"}
+	imports := []string{"import -d " + poolDevDir, "import -d " + poolDevDir + " tank", "import -d " + poolDevDir + " backup"}
+	want := slices.Concat(wait, imports)
 	if !reflect.DeepEqual(calls, want) {
-		t.Errorf("zpool calls = %q, want %q", calls, want)
+		t.Errorf("calls = %q, want %q", calls, want)
 	}
+
+	// A boot that ended degraded, or a wait that timed out, still imports:
+	// the wait only orders the lab's import after the boot's own.
+	write("systemctl.status", "1")
+	out, calls, err = run()
+	if err != nil || out != "tank\nbackup\n" {
+		t.Errorf("script after a failed wait = %q, %v; want the two pool names and no error", out, err)
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls after a failed wait = %q, want %q", calls, want)
+	}
+	write("systemctl.status", "0")
+
+	// A boot that has not ended when the wait gives up: the script says so
+	// before the pool names, and imports anyway.
+	write("timeout.expire", "")
+	out, calls, err = run()
+	if err != nil || out != bootUnfinished+"\ntank\nbackup\n" {
+		t.Errorf("script after the wait gave up = %q, %v; want %s and the two pool names", out, err, bootUnfinished)
+	}
+	if want := slices.Concat([]string{"timeout 600"}, imports); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls after the wait gave up = %q, want %q", calls, want)
+	}
+	_ = os.Remove(filepath.Join(fake, "timeout.expire"))
 
 	// Nothing to import: zpool lists no pool and exits 1, as it does when
 	// a pool is imported already or the node has none.
@@ -98,8 +161,8 @@ func TestImportPoolsScript(t *testing.T) {
 	if err != nil || out != "" {
 		t.Errorf("script with no pool to import = %q, %v; want no output and no error", out, err)
 	}
-	if want := []string{"import -d " + poolDevDir}; !reflect.DeepEqual(calls, want) {
-		t.Errorf("zpool calls with no pool to import = %q, want %q", calls, want)
+	if want := slices.Concat(wait, []string{"import -d " + poolDevDir}); !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls with no pool to import = %q, want %q", calls, want)
 	}
 
 	// An import that fails fails the script.
@@ -158,6 +221,24 @@ func TestImportPools(t *testing.T) {
 		if got, want := readFile(t, filepath.Join(fake, "script."+target)), labenv.ShellQuote(importPoolsScript); got != want {
 			t.Errorf("%s ran %q, want importPoolsScript", target, got)
 		}
+	}
+
+	// node1's and node2's boots had not ended when the wait gave up: one
+	// note per node says so, and node1's pool note does not blame the
+	// boot's import.
+	write(n1+".out", bootUnfinished+"\ntank\n")
+	write(n2+".out", bootUnfinished+"\n")
+	notes, err = ImportPools(context.Background(), env, man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNotes := []string{
+		"node1 had not finished booting 10 minutes after SSH answered after checkpoint phase 3, so the lab stopped waiting for its boot import (zfs-import-cache.service)",
+		"node1 had ZFS pool tank not imported while it was still booting after checkpoint phase 3, so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank",
+		"node2 had not finished booting 10 minutes after SSH answered after checkpoint phase 3, so the lab stopped waiting for its boot import (zfs-import-cache.service)",
+	}
+	if !reflect.DeepEqual(notes, wantNotes) {
+		t.Errorf("notes after unfinished boots = %q, want %q", notes, wantNotes)
 	}
 
 	// A node that fails the import fails ImportPools, naming its domain.

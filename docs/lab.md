@@ -81,7 +81,7 @@ After a checkpoint, and when `run --from` has restored one, the lab boots the VM
 3. Once node1 has k0s: the API server's `/readyz` and node1 Ready. Then, once each is deployed, Gitea's `/api/healthz`, Dex's discovery document and Flight Control's API through the gateway, each asked from node1 as Booty reaches it.
 4. Once node1 has `booty.service`: Booty's `/healthz`.
 
-A node imports its ZFS pools when it boots: Booty's Ignition config enables `zfs-import-cache.service` on nodes with the `zfs` extension (see [Pools at boot](zfs.md#pools-at-boot)). Once SSH answers, on each running node the lab then imports, over SSH, every pool the node's disks hold that is still not imported (`zpool import -d /dev/disk/by-id/ <pool>`: node1's `tank`, node2's `backup`), and adds a note for each pool it imported. A run from a fresh install has no such note; a note means the node's boot import failed (Z15), or its disk was installed by a Booty without the fix. The lab does this before the cluster checks because a check can depend on a volume on a pool: Flight Control's database is on `zfs-dataset`, so its API cannot answer until `tank` is imported.
+A node imports its ZFS pools when it boots: Booty's Ignition config enables `zfs-import-cache.service` on nodes with the `zfs` extension (see [Pools at boot](zfs.md#pools-at-boot)). Once SSH answers, on each running node the lab waits, up to 10 minutes, for the boot to end (`systemctl is-system-running --wait`), so the boot's own import has run, and then imports, over SSH, every pool the node's disks hold that is still not imported (`zpool import -d /dev/disk/by-id/ <pool>`: node1's `tank`, node2's `backup`), and adds a note for each pool it imported. A run from a fresh install has no such note; a note means the node's boot import failed (Z15), or its disk was installed by a Booty without the fix. When a node's boot has not ended after the 10 minutes, the lab notes that and imports anyway; the nodes' waits count against the lab's 15 minutes for the VMs to come back. The lab does this before the cluster checks because a check can depend on a volume on a pool: Flight Control's database is on `zfs-dataset`, so its API cannot answer until `tank` is imported.
 
 ws1's and ws2's disks are overlays of `images/ws-v1.qcow2`, which a checkpoint does not copy, and `up` rebuilds that base when v1 changes. A checkpoint therefore records which v1 the base was built from, and `run --from` refuses a checkpoint holding ws disks on another base; run `run --fresh` instead.
 
@@ -191,6 +191,7 @@ The Notes record:
 - the wave B drain
 - the checkpoint and upgrade of a resumed run
 - each ZFS pool a node did not import at a checkpoint boot, which the lab then imported (Z15)
+- each node whose checkpoint boot had not ended 10 minutes after SSH answered
 - the workaround of phase 7: node2's Node deleted so Argo CD can finish the monitoring syncs
 - phase 8 putting fleet `bluefin` back on its image, when a probe left it on another
 - where the debug bundle is
