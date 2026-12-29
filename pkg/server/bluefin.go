@@ -35,6 +35,9 @@ const (
 	// bluefinNodeConfig is the name the netboot initrd HEADs next to the
 	// UKI's URL when no Ignition credential is present.
 	bluefinNodeConfig = "bluefin-node.ign"
+	// bluefinInstalledReport is the name booty-install.service POSTs to
+	// once systemd-sysinstall has written the disk (handleBluefinInstalled).
+	bluefinInstalledReport = "installed"
 
 	bluefinInstallUnit   = "booty-install.service"
 	bluefinVarLabel      = "bluefin-var"
@@ -116,11 +119,14 @@ func BluefinHTTPBoot(hw net.HardwareAddr) (string, bool) {
 // has not netbooted yet, or that release was pruned): the initrd asking for
 // them came from that kernel, and the target may have moved under it since
 // (a boot loop the autopilot rolls back). The target release is the host's
-// targetVersion, else current. It is routed before the mux
+// targetVersion, else current. POST installed is the install unit's
+// success report (handleBluefinInstalled). It is routed before the mux
 // (firmware never follows the mux's clean-path redirects) and answers HEAD
 // like GET.
 func (s *Server) handleBluefinRequest(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost:
+	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -136,6 +142,14 @@ func (s *Server) handleBluefinRequest(w http.ResponseWriter, r *http.Request) {
 	mac, err := hardware.NormalizeMAC(rawMAC)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if name == bluefinInstalledReport {
+		s.handleBluefinInstalled(w, r, mac)
+		return
+	}
+	if r.Method == http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	switch {
@@ -306,16 +320,17 @@ func (s *Server) recordBluefinNetboot(r *http.Request, mac string, host *hardwar
 	slog.Info("Serving Bluefin netboot", "mac", mac, "platform", platform, "version", version, "file", file, "method", r.Method, "doInstall", host.DoInstall)
 }
 
-// bluefinInstallDone implements --doInstallClearOn=next-boot for Bluefin:
-// the first netboot UKI fetch at least --installMinDuration after an
-// install boot was served means systemd-sysinstall finished and rebooted,
-// so doInstall is cleared and the host marked installed; an earlier one
-// means the install failed and it is served again. It returns the host as
-// it should be answered. 'booted' behaves the same for Bluefin: the
-// installed disk runs no booty-booted.service, so it never POSTs /booted,
-// and waiting for it would reinstall on every boot. The live install boot
-// does POST /booted, before the disk is written, so handleBootedRequest
-// leaves a pending Bluefin install alone.
+// bluefinInstallDone is the fallback of --doInstallClearOn=next-boot for
+// Bluefin, for an install whose success report (handleBluefinInstalled)
+// never arrived: the first netboot UKI fetch at least --installMinDuration
+// after an install boot was served means systemd-sysinstall finished and
+// rebooted, so doInstall is cleared and the host marked installed; an
+// earlier one means the install failed and it is served again. It returns
+// the host as it should be answered. 'booted' behaves the same for
+// Bluefin: the installed disk runs no booty-booted.service, so it never
+// POSTs /booted, and waiting for it would reinstall on every boot. The live
+// install boot does POST /booted, before the disk is written, so
+// handleBootedRequest leaves a pending Bluefin install alone.
 func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardware.Host {
 	if !host.DoInstall || viper.GetString(config.DoInstallClearOn) == config.ClearOnIgnition {
 		return host
@@ -354,9 +369,26 @@ func recordInstallServed(mac string, host *hardware.Host, now time.Time) {
 // again. On a write failure the host is still returned when the change was
 // applied in memory (see hardware.Update), so it is not reinstalled.
 func markBluefinInstalled(mac, trigger string) (*hardware.Host, error) {
+	return markBluefinInstalledIf(mac, trigger, nil)
+}
+
+// markBluefinInstalledIf is markBluefinInstalled for a caller that checked
+// the host first: a non-nil still runs again on the record being written,
+// under the database lock, and when it fails the host is left alone and
+// errBluefinInstallChanged returned, so a /register that changed the
+// install in between is not overwritten.
+func markBluefinInstalledIf(mac, trigger string, still func(*hardware.Host) bool) (*hardware.Host, error) {
+	changed := false
 	updated, err := hardware.Update(mac, func(h *hardware.Host) {
+		if still != nil && !still(h) {
+			changed = true
+			return
+		}
 		h.DoInstall, h.InstallServedAt, h.Mode = false, "", hardware.ModeInstalled
 	})
+	if changed {
+		return nil, errBluefinInstallChanged
+	}
 	if err != nil {
 		slog.Error("Could not mark Bluefin host installed", "mac", mac, "error", err)
 		return updated, err

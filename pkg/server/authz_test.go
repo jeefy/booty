@@ -50,6 +50,7 @@ var authMatrix = []authRoute{
 	{"GET", "/ui/index.html", auth.Public},
 	{"GET", "/boot/ipxe.efi", auth.Public},
 	{"GET", "/bluefin/02:00:00:00:00:01/bluefin-node.ign", auth.Public},
+	{"POST", "/bluefin/02:00:00:00:00:01/installed", auth.Public},
 	{"GET", "/auth/login", auth.Public},
 	{"GET", "/auth/callback", auth.Public},
 	{"POST", "/auth/logout", auth.Public},

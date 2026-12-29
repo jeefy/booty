@@ -41,7 +41,7 @@ var machinePrefixes = []string{
 	"/data/",           // kernels, initrds, sysexts
 	"/ui/",             // static UI assets (the API calls are protected)
 	bootPathPrefix,     // iPXE/shim binaries
-	bluefinPathPrefix,  // Bluefin netboot UKI, Ignition, DDI
+	bluefinPathPrefix,  // Bluefin netboot UKI, Ignition, DDI, install report
 	"/alerts/webhook/", // Alertmanager bridge
 	"/fleet/bundle/",   // single-use flightctl enrollment bundle (random id)
 }

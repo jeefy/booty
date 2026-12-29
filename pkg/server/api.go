@@ -193,10 +193,12 @@ func handleDataRequest(w http.ResponseWriter, r *http.Request) {
 // place doInstall is cleared when --doInstallClearOn=booted. It never
 // changes a pending Bluefin install: the live install boot runs
 // booty-booted.service too, so its POST arrives before systemd-sysinstall
-// has written the disk. bluefinInstallDone and serveBluefinNodeConfig own
-// that transition. A Bluefin host without doInstall only loses a leftover
-// installServedAt (an edit sends the whole record back), so turning
-// doInstall on again starts a new install instead of finding an old stamp.
+// has written the disk. The install unit's success report
+// (handleBluefinInstalled), bluefinInstallDone and serveBluefinNodeConfig
+// own that transition. A Bluefin host without doInstall only loses a
+// leftover installServedAt (an edit sends the whole record back), so
+// turning doInstall on again starts a new install instead of finding an old
+// stamp.
 func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
