@@ -130,6 +130,31 @@ func SplitDir(changes []Change, dir string) (in, out []Change) {
 	return in, out
 }
 
+// AuthAuditLog is the one auth/ file the shadow run's #104 (--platform=off,
+// --auth=none) may add or append to (D-S1-audit): Booty records every
+// mutating request there in every mode, an anonymous POST /register
+// included. At 8 MB it is rotated to AuthAuditLog+".1", the same log.
+const AuthAuditLog = "auth/audit.jsonl"
+
+// AuthViolations returns the auth/ changes shadow/no-auth-platform-off
+// fails on: all of them except an added or changed audit log (AuthAuditLog
+// or its ".1" rotation), and except the added auth directory itself when
+// that log is in it.
+func AuthViolations(changes []Change) []Change {
+	isAudit := func(c Change) bool {
+		return (c.Path == AuthAuditLog || c.Path == AuthAuditLog+".1") && c.Kind != Removed
+	}
+	audit := slices.ContainsFunc(changes, isAudit)
+	var out []Change
+	for _, c := range changes {
+		if isAudit(c) || (audit && c.Path == "auth" && c.Kind == Added) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // FilesUnder lists the regular files below each of dirs in root, as sorted
 // slash-separated relative paths. A missing dir contributes nothing.
 func FilesUnder(root string, dirs ...string) ([]string, error) {

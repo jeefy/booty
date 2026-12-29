@@ -130,3 +130,28 @@ func TestRollbackProbe(t *testing.T) {
 		t.Fatal("RollbackProbe accepted a data dir without hardware.json")
 	}
 }
+
+func TestAuthViolations(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		changes []Change
+		want    []Change
+	}{
+		{"nothing", nil, nil},
+		{"audit log created with auth/", []Change{{"auth", Added}, {"auth/audit.jsonl", Added}}, nil},
+		{"audit log appended", []Change{{"auth/audit.jsonl", Changed}}, nil},
+		{"rotated audit log", []Change{{"auth/audit.jsonl", Changed}, {"auth/audit.jsonl.1", Added}}, nil},
+		{"notify token", []Change{{"auth", Added}, {"auth/notify.token", Added}}, []Change{{"auth", Added}, {"auth/notify.token", Added}}},
+		{"audit log and session key", []Change{{"auth", Added}, {"auth/audit.jsonl", Added}, {"auth/session.key", Added}}, []Change{{"auth/session.key", Added}}},
+		{"other audit file", []Change{{"auth/audit.jsonl", Changed}, {"auth/audit.jsonl.2", Added}}, []Change{{"auth/audit.jsonl.2", Added}}},
+		{"audit log removed", []Change{{"auth/audit.jsonl", Removed}}, []Change{{"auth/audit.jsonl", Removed}}},
+		{"rotated audit log removed", []Change{{"auth/audit.jsonl.1", Removed}}, []Change{{"auth/audit.jsonl.1", Removed}}},
+		{"auth mode changed", []Change{{"auth", Changed}}, []Change{{"auth", Changed}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AuthViolations(tc.changes); !slices.Equal(got, tc.want) {
+				t.Errorf("AuthViolations(%v) = %v, want %v", tc.changes, got, tc.want)
+			}
+		})
+	}
+}

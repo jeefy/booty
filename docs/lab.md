@@ -349,7 +349,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `phase8/restore` | Teardown: deletes the probe fleet, turns image checks off, and puts fleet `bluefin` back on its image. |
 | `phase8/fleet-disable` | F22 acceptance, the run's last item: after `bootyctl platform fleet --disable` the flightctl Application is gone within 10 minutes with no `DeletionError`, the chart's `flightctl-cleanup` Job has completed, and Booty prunes `flightctl/` from Git only once the Application is gone. |
 | `shadow/clean-start` | Shadow check 1 (spec §6.3): `/healthz` is OK, the logs and the data-dir changes are on the allow-list. |
-| `shadow/no-auth-platform-off` | Shadow check 1: no `auth/` secrets appear with `--platform=off` (S1). |
+| `shadow/no-auth-platform-off` | Shadow check 1: nothing appears under `auth/` with `--platform=off` but the audit log, `auth/audit.jsonl` and its `.1` rotation (S1). |
 | `shadow/renders-identical` | Shadow check 2: every render for every production MAC matches v1.1.0, or `e2e/lab/shadow-allow.yaml` lists the difference. |
 | `shadow/no-cluster-writes` | Shadow check 3: no mutating request reaches the recorder kube API. |
 | `shadow/no-notify-token-write` | Shadow check 3: no notify-token Secret write with `--platform=off` (S2). |
