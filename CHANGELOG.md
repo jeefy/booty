@@ -122,6 +122,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deny list, which also covers `auth/` (the session signing key, the notify
   token and the audit log) and `platform/` (the platform state and its
   tokens).
+- **An absolute `BOOTY_HARDWAREMAP` no longer exposes the hardware map.**
+  The map is always read from inside the data directory, so
+  `BOOTY_HARDWAREMAP=/hw.json` loads `<dataDir>/hw.json`, but the `/data/`
+  and TFTP deny list compared the path with its leading `/` and served the
+  file. The leading `/` is now dropped before the comparison. v1.1.0's
+  `/data/` has the same gap.
 - **Do not roll back from this release to v1.1.0.** Over both TFTP and
   `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this release
   writes. Over TFTP it serves the rest of the data directory too,
