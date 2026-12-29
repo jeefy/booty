@@ -128,6 +128,29 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and TFTP deny list compared the path with its leading `/` and served the
   file. The leading `/` is now dropped before the comparison. v1.1.0's
   `/data/` has the same gap.
+- **An `ignitionFile` can no longer name a file Booty never serves.**
+  `POST /register`, a hand-edited `hardware.json` and `--ignitionFile`
+  could point a host's template at any file in the data directory,
+  `hardware.json`, the pin file and the `cluster/`, `auth/` and
+  `platform/` trees included. Without a login (`--auth=none`, and v1.1.x)
+  every caller can set a host's `ignitionFile`, and the boot endpoints
+  render it for anyone who knows the MAC. When Butane rejected the file,
+  Booty logged all of it at ERROR (`msg="Butane template contents"`), and
+  it read a template of any size into memory. `/register` now refuses
+  such an `ignitionFile` with a 400, for operators and admins too, and a
+  host or `--ignitionFile` that still names one gets a 500 instead of its
+  Ignition. So does a template larger than 1 MiB. A failed render no
+  longer logs the rendered template, which held the join string too.
+  Before you upgrade, list the templates in use: run
+  `jq -r '.[].ignitionFile // empty' hardware.json` in the data directory
+  (on your `BOOTY_HARDWAREMAP` file, if you set one), and check
+  `--ignitionFile`. Move a template of your own that `/data/` does not
+  serve, for example to `config/`, and update the `ignitionFile`. Clear
+  an `ignitionFile` that names anything else, such as a key, a token or
+  `hardware.json`: leave that file where it is and treat it as disclosed.
+  Keep each template at 1 MiB or less. Treat whatever an older log shows
+  in a `msg="Butane template contents"` line as disclosed. v1.1.0 and
+  v1.1.1 have the same gap (#192).
 - **Do not roll back from this release to v1.1.0.** Over both TFTP and
   `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this release
   writes. Over TFTP it serves the rest of the data directory too,

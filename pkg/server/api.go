@@ -68,6 +68,11 @@ func validateHost(h *hardware.Host) error {
 		if err != nil {
 			return fmt.Errorf("invalid ignitionFile: %w", err)
 		}
+		// cachedIgnitionTemplate refuses these paths when it renders, too;
+		// this turns a host that could never boot into a 400 up front.
+		if deniedDataPath(clean) {
+			return fmt.Errorf("invalid ignitionFile: %w", errDeniedTemplate)
+		}
 		h.IgnitionFile = clean
 	}
 	return nil

@@ -324,10 +324,26 @@ var templateCache = struct {
 	m map[string]templateCacheEntry
 }{m: map[string]templateCacheEntry{}}
 
+// errDeniedTemplate is why an Ignition template path is refused when it names
+// a file that /data/ and TFTP never serve (config.DeniedDataPath).
+var errDeniedTemplate = errors.New("names a file Booty never serves (hardware map, pin, temp file, or the registry, cluster, platform, auth, bin, libexec or local-path tree)")
+
+// maxTemplateBytes caps an Ignition template file. It is the API body limit
+// (maxBodyBytes), so every template the editor can save still loads.
+const maxTemplateBytes = maxBodyBytes
+
+var errTemplateTooLarge = errors.New("is larger than 1 MiB")
+
+// cachedIgnitionTemplate is the one place a template is read from the data
+// directory: the host and global ignitionFile and the template editor all
+// come through here, so the deny list and the size cap hold for each.
 func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	rel, err := config.CleanRelPath(name)
 	if err != nil {
 		return nil, fmt.Errorf("ignition file %q: %w", name, err)
+	}
+	if deniedDataPath(rel) {
+		return nil, fmt.Errorf("ignition file %q: %w", name, errDeniedTemplate)
 	}
 	dataDir := viper.GetString(config.DataDir)
 	root, err := os.OpenRoot(dataDir)
@@ -344,6 +360,9 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if info.Size() > maxTemplateBytes {
+		return nil, fmt.Errorf("ignition file %q %w (%d bytes)", name, errTemplateTooLarge, info.Size())
+	}
 	key := templateCacheKey(dataDir, rel)
 	templateCache.Lock()
 	e, ok := templateCache.m[key]
@@ -351,9 +370,14 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	if ok && e.size == info.Size() && e.modTime.Equal(info.ModTime()) && e.inode == fileInode(info) {
 		return e.t, nil
 	}
-	data, err := io.ReadAll(f)
+	// The limit catches a file that grew after the Stat, or one whose size
+	// Stat does not report; neither is cached.
+	data, err := io.ReadAll(io.LimitReader(f, maxTemplateBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxTemplateBytes {
+		return nil, fmt.Errorf("ignition file %q %w", name, errTemplateTooLarge)
 	}
 	t := parseTemplate(name, string(data))
 	templateCache.Lock()
@@ -650,13 +674,12 @@ func renderIgnition(name, src string, host *hardware.Host, joinString string) ([
 }
 
 func renderParsedIgnition(t *parsedTemplate, host *hardware.Host, joinString string) ([]byte, error) {
-	ignCfg, rendered, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
+	// The rendered text is never logged: it holds the join string and
+	// whatever secrets the template itself carries.
+	ignCfg, _, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
 	if err != nil {
-		if rendered != "" {
-			slog.Error("Butane template contents", "template", rendered)
-			for _, entry := range entries {
-				slog.Error("Butane report entry", "entry", entry.text)
-			}
+		for _, entry := range entries {
+			slog.Error("Butane report entry", "template", t.name, "entry", entry.text)
 		}
 		return nil, err
 	}
