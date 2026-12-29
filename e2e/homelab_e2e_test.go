@@ -26,33 +26,42 @@ var (
 	bootyctlBin string
 )
 
-func TestMain(m *testing.M) {
+func TestMain(m *testing.M) { os.Exit(run(m, buildBins)) }
+
+// run builds the binaries into a fresh temp dir, runs the tests and
+// returns their exit code. TestMain calls os.Exit only after run has
+// returned, so the deferred RemoveAll always runs (os.Exit skips deferred
+// calls, which leaked one booty-e2e-bins-* dir per run).
+func run(m interface{ Run() int }, build func(dir string) error) int {
 	tmp, err := os.MkdirTemp("", "booty-e2e-bins-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir temp: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := build(tmp); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
+}
 
-	bootyBin = filepath.Join(tmp, "booty")
-	bootyctlBin = filepath.Join(tmp, "bootyctl")
-
+// buildBins builds booty and bootyctl into dir and points bootyBin and
+// bootyctlBin at them.
+func buildBins(dir string) error {
 	root, err := filepath.Abs("..")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "abs root: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("abs root: %w", err)
 	}
-
+	bootyBin = filepath.Join(dir, "booty")
+	bootyctlBin = filepath.Join(dir, "bootyctl")
 	if out, err := buildBin(root, bootyBin, "./cmd"); err != nil {
-		fmt.Fprintf(os.Stderr, "build booty failed: %v\n%s\n", err, out)
-		os.Exit(1)
+		return fmt.Errorf("build booty failed: %w\n%s", err, out)
 	}
 	if out, err := buildBin(root, bootyctlBin, "./cmd/bootyctl"); err != nil {
-		fmt.Fprintf(os.Stderr, "build bootyctl failed: %v\n%s\n", err, out)
-		os.Exit(1)
+		return fmt.Errorf("build bootyctl failed: %w\n%s", err, out)
 	}
-
-	os.Exit(m.Run())
+	return nil
 }
 
 func buildBin(dir, outPath, pkg string) (string, error) {
