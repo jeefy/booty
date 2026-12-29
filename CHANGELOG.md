@@ -91,6 +91,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hosts installed before this release, or not provisioned by Booty, need
   `sudo systemctl enable zfs-import-cache.service zfs-import.target` once;
   see [Pools at boot](docs/zfs.md#pools-at-boot) (#123).
+- **`BOOTY_SSHAUTHORIZEDKEYS` keeps each key whole.** The value was split
+  on spaces, so one `ssh-ed25519 AAAA... comment` key became three
+  authorized-keys entries and none of them worked. It is now split on
+  commas and newlines only. The repeated `--sshAuthorizedKeys` flag and
+  `--sshAuthorizedKeysFile` are unchanged.
 
 ### Security
 

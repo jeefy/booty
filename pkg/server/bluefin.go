@@ -458,7 +458,7 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 	var keys []string
 	if features[ign.FeatureSSHKeys] {
 		var err error
-		keys, err = ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), viper.GetStringSlice(config.SSHAuthorizedKeys))
+		keys, err = ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), config.SSHAuthorizedKeyList())
 		if err != nil {
 			slog.Warn("Could not read SSH authorized keys file", "file", viper.GetString(config.SSHAuthorizedKeysFl), "error", err)
 		}

@@ -252,15 +252,13 @@ The current entries:
 The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
-- **Provisioning:**
-  - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries. No item.
 - **Shadow:**
   - S1: `auth/notify.token` is created with `--platform=off`. `shadow/no-auth-platform-off`.
   - S2: the notify-token Secret loop runs with `--platform=off`. `shadow/no-notify-token-write`.
   - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
   - S8: an absolute `--hardwareMap` path escapes the deny list, so `/data/` and TFTP serve the hardware map. No item.
 
-F23, P7 and S8 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F23 and S8 fail no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
 
 ## Checklist ↔ test-ID table
 

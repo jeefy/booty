@@ -568,7 +568,7 @@ func (s *Server) handleIgnitionBuiltinRequest(w http.ResponseWriter, r *http.Req
 // pieces followed by the selected --profile. mint is false for previews,
 // which must not create k0s join tokens.
 func (s *Server) builtinFragment(ctx context.Context, host *hardware.Host, features ign.Features, joinString string, mint bool) ignTypes.Config {
-	keys, err := ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), viper.GetStringSlice(config.SSHAuthorizedKeys))
+	keys, err := ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), config.SSHAuthorizedKeyList())
 	if err != nil {
 		slog.Warn("Could not read SSH authorized keys file", "file", viper.GetString(config.SSHAuthorizedKeysFl), "error", err)
 	}
