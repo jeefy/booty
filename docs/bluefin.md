@@ -24,7 +24,7 @@ Everything lands in `data/bluefin/<version>/` with a `manifest.json` (`version`,
 3. The initrd fetches `bluefin-server_<version>.raw`, `SHA256SUMS` and `SHA256SUMS.gpg` from the same directory: `/bluefin/<mac>/` serves the DDI of any retained release (404 for any other version) and the checksum files of the release whose UKI or kernel this host fetched last (`netbootVersion` on the host record; its target release until it has netbooted, or when that release was pruned), so an initrd keeps verifying against its own release even when the autopilot repoints the host while it boots.
 4. With no Ignition credential set, the initrd `HEAD`s `/bluefin/<mac>/bluefin-node.ign` and, if it exists, runs Ignition with it (below), rendered for the same netbooted release (a `preview=1` shows the target's). 404 means nothing to configure.
 
-Every route under `/bluefin/<mac>/` answers only registered Bluefin hosts (404 otherwise, the MAC may be written with colons or dashes); `?preview=1` shows a file without recording anything.
+Every route under `/bluefin/<mac>/` answers only registered Bluefin hosts (404 otherwise, the MAC may be written with colons or dashes); `?preview=1` shows a file without recording anything (the install report refuses it with 400).
 
 ### Chainloading from iPXE (Secure Boot off)
 
@@ -107,19 +107,21 @@ Bluefin Server ships the NVIDIA driver and the NVIDIA Container Toolkit as opt-i
 
 ### Installing to disk
 
-Set `doInstall` and `installDisk` (a `/dev/...` path, required for Bluefin; it must differ from `stateDisk`) and boot the host. Its next diskless boot gets an enabled oneshot `booty-install.service` (`After=network-online.target run-bluefin-boot.mount`, `Requires=run-bluefin-boot.mount`, `WantedBy=multi-user.target`) running
+Set `doInstall` and `installDisk` (a `/dev/...` path, required for Bluefin; it must differ from `stateDisk`) and boot the host. Its next diskless boot gets an enabled oneshot `booty-install.service` (`After=network-online.target run-bluefin-boot.mount`, `Requires=run-bluefin-boot.mount`, `SuccessAction=reboot`, `WantedBy=multi-user.target`) running
 
 ```
-/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes \
+/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=no \
   --definitions=/run/bluefin/boot/bluefin/repart.d \
   --kernel=/run/bluefin/boot/EFI/Linux/bluefin-server-<version>.efi \
   --load-credential=ignition.config:/etc/booty/installed.ign <installDisk>
+/usr/bin/curl -fsS --max-time 10 --retry 5 --retry-connrefused -X POST \
+  http://<serverIP>:<port>/bluefin/<mac>/installed?disk=<installDisk>
 ```
 
-which copies the running DDI's `/usr` and disk UKI to the disk, registers the boot entry and reboots. Once the install is counted as done the host's `mode` becomes `installed` and `doInstall` is cleared: ProxyDHCP then offers it **no** HTTP Boot file (the firmware falls through to the disk) and its `.efi` URL answers 404. Set `doInstall` again to reinstall; set `mode` back to `diskless` (or leave it empty) to netboot it again. When the install counts as done follows `--doInstallClearOn`:
+which copies the running DDI's `/usr` and disk UKI to the disk and registers the boot entry, then reports the finished install to Booty (`<mac>` with dashes, `<installDisk>` URL-escaped) and reboots. The report runs only once `systemd-sysinstall` has succeeded. curl retries a refused connection, a timeout or a transient HTTP error (408, 429, 500, 502, 503, 504) up to five times, and the host reboots even when the report never gets through (with Booty unreachable, about 90 s later at most). When `systemd-sysinstall` fails the unit stops there: no report, no reboot, and the host stays up on the live system. Once the install is counted as done the host's `mode` becomes `installed` and `doInstall` is cleared: ProxyDHCP then offers it **no** HTTP Boot file (the firmware falls through to the disk) and its `.efi` URL answers 404. Set `doInstall` again to reinstall; set `mode` back to `diskless` (or leave it empty) to netboot it again. When the install counts as done follows `--doInstallClearOn`:
 
-* `ignition` (default): the `bluefin-node.ign` `GET` that carries the install unit.
-* `next-boot`: Booty stamps `installServedAt` on every UKI fetch while `doInstall` and `installDisk` are set (a host without `installDisk` never installs, so its netboots are not stamped); the first UKI fetch at least `--installMinDuration` (default `3m`) later counts as "rebooted after installing" and is answered 404 (so that very boot goes to the disk). An earlier fetch means the install failed, and it runs again.
+* `ignition` (default): the `bluefin-node.ign` `GET` that carries the install unit. The install unit sends the report too, which changes nothing.
+* `next-boot`: the install report, `POST /bluefin/<mac>/installed?disk=<installDisk>`. Booty takes it from any address, but only while an install of that disk is pending: `doInstall` set, `installDisk` the reported disk and `installServedAt` stamped (409 otherwise, logged as a Warn). A repeated report for a host that is already installed gets 200 again. The report marks the host `installed`, so the reboot right after it boots the disk; every report is recorded in the [audit log](auth.md#audit-log). Without a report (Booty unreachable while curl retries, a report Booty refused, or an install unit an older Booty rendered) the netboot timing decides: Booty stamps `installServedAt` on every UKI fetch while `doInstall` and `installDisk` are set (a host without `installDisk` never installs, so its netboots are not stamped); the first UKI fetch at least `--installMinDuration` (default `3m`) later counts as "rebooted after installing" and is answered 404 (so that very boot goes to the disk). An earlier fetch means the install failed, and it runs again. So without a report an install that reboots sooner than `--installMinDuration` runs again on every boot, and a failed install that is rebooted later than that is marked `installed`.
 * `booted`: the same as `next-boot` for Bluefin. The installed disk runs no `booty-booted.service`, so it never POSTs `/booted`, and waiting for it would reinstall on every boot. `POST /booted` never changes a pending Bluefin install: the live install boot POSTs it too, before the disk is written. It records `booted` and the IP. On a host without `doInstall` it also drops a leftover `installServedAt` (an edit in the UI sends the whole record back), so setting `doInstall` again starts a new install.
 
 Installed nodes are managed by the image from then on: they update themselves with systemd-sysupdate and do not fetch Booty's Ignition config again. They only fetch their sysexts from Booty, once.

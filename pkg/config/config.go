@@ -353,7 +353,8 @@ func WithDefaultPort(endpoint string, port int) string {
 // Bluefin Server defaults: the GitHub repository whose v<version> releases
 // carry the netboot UKI, the OS DDI and the sysexts, and how long after
 // serving an install boot a new netboot UKI fetch counts as "the install
-// finished" for --doInstallClearOn=next-boot.
+// finished" for --doInstallClearOn=next-boot when the install unit's
+// success report did not arrive.
 const (
 	DefaultBluefinRepo        = "projectbluefin/server"
 	DefaultInstallMinDuration = 3 * time.Minute
@@ -436,8 +437,8 @@ const DefaultBuiltin = "hostname,update,booted,sshkeys,health,wol"
 
 // Values for DoInstallClearOn: clear a host's pending doInstall when it
 // fetches its Ignition config, only once it POSTs /booted, or (Bluefin) on
-// the first /booty.ipxe fetch at least InstallMinDuration after the install
-// stanza was served.
+// the install unit's success report, else the first netboot UKI fetch at
+// least InstallMinDuration after the install boot was served.
 const (
 	ClearOnIgnition = "ignition"
 	ClearOnBooted   = "booted"

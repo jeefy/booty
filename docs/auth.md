@@ -85,6 +85,9 @@ sessions add `console.start`/`console.stop` entries with `event`,
 ZFS requests record the user as `storage.bluefin.io/requested-by`.
 The log is written in every mode, `--platform=off` and `--auth=none`
 included, where it records anonymous mutations such as `POST /register`.
+The Bluefin install report (`POST /bluefin/<mac>/installed`) is a machine
+endpoint, but its handler records every report too, as `anonymous`, with
+the status it got.
 With `--platform=off` and `--auth=none` the log (`auth/audit.jsonl`, and
 `auth/audit.jsonl.1` once it rotates) is all Booty writes under `auth/`,
 and only once a request is audited (with OIDC, `auth/session.key` is
@@ -100,7 +103,7 @@ user credentials, so these stay open (kept in sync with `machinePaths` /
 |---|---|
 | `/`, `/healthz` | redirect to the UI; probes |
 | `/ignition.json`, `/ignition/user.json`, `/ignition/builtin.json` | booting hosts |
-| `/booty.ipxe`, `/data/`, boot and Bluefin prefixes | iPXE and boot artifacts |
+| `/booty.ipxe`, `/data/`, boot and Bluefin prefixes | iPXE and boot artifacts, and the Bluefin install report (`POST /bluefin/<mac>/installed`, audited) |
 | `/update-check`, `/version.txt`, `/version.json` | node update timer, scripts |
 | `/booted`, `/health`, `/cluster/ready` | install, health and control-plane callbacks |
 | `/fleet/enroll`, `/fleet/k0s`, `/fleet/join.sh` | `bootyctl join` (enrollment token checked) |

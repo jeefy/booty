@@ -99,7 +99,7 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 - P1 is accepted as designed. `docs/booting.md:54` documents it, so it has no row.
 - Z13's `NotInstalled` slice lands in M0. The SMART source stays in Z13's own plan.
 - F8's `resume --override-image-check` is parity only.
-- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9, A10, F13–F22, P7, P8, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
+- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9, A10, F13–F22, P7–P9, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
 
 ### M0b: v1.1.1 backport
 
@@ -448,7 +448,7 @@ This goes in `docs/releases/` with the release that carries #104.
 
 ## Appendix A: defect IDs
 
-The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes. A10 was found on 2026-12-28 by a review of what `/register` accepts without a login.
+The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes. A10 was found on 2026-12-28 by a review of what `/register` accepts without a login. P9 was found on 2026-12-28 by the lab's fresh run after the P6 fix.
 
 - **B (platform):**
   - B1: wrong `bootstrap` hint
@@ -533,6 +533,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - P6: the install boot's own `/booted` marks the host installed early, and the "install complete" log fires on every `/booted` (pre-existing)
   - P7: `BOOTY_SSHAUTHORIZEDKEYS` is split on whitespace, so one key becomes three entries (pre-existing)
   - P8: `recordInstallServed` stamps a Bluefin `doInstall` host that has no install disk, so under `--doInstallClearOn=next-boot` or `booted` a netboot at least `--installMinDuration` later marks it installed, gets 404 and strands it (pre-existing)
+  - P9: with P6 fixed, `--doInstallClearOn=next-boot` and `booted` count a Bluefin install as done only at the first netboot at least `--installMinDuration` after the install boot, so an install that reboots sooner (28-41 s in the lab, against the lab's then 1m) is served again on every boot (pre-existing without the booted builtin; exposed by P6)
 - **S (shadow and infra):**
   - S1: `notify.token` is created when the platform is off, which makes a rollback unsafe
   - S2: notify-token Secret loop runs when the platform is off

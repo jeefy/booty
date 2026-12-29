@@ -82,6 +82,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--installMinDuration` later marked the host `installed` and answered 404,
   although nothing was ever installed. Only a netboot that installs
   (`doInstall` with `installDisk`) is stamped now (#170).
+- **A Bluefin install no longer has to outlast `--installMinDuration`.**
+  Under `--doInstallClearOn=next-boot` and `booted`, an install counted as
+  done only at the first netboot at least `--installMinDuration` (default
+  `3m`) after the install boot, so a host that installed and rebooted
+  sooner was served the install again on every boot. Before #146 the
+  install boot's own `/booted` hid this wherever `--builtin` has `booted`
+  (the default). `booty-install.service` now runs `systemd-sysinstall`
+  with `--reboot=no`, reports success with
+  `POST /bluefin/<mac>/installed?disk=<installDisk>` and then reboots.
+  Under `next-boot` and `booted` that report marks the host `installed`,
+  so the reboot boots its disk. Booty takes the report only while an
+  install of that disk is pending, and records it in the audit log.
+  Without a report, for example while Booty is unreachable, for a report
+  Booty refused or for an install unit an older Booty rendered, the
+  netboot timing still decides. `--doInstallClearOn=ignition` still counts
+  the install at the Ignition fetch; its install unit sends the report
+  too, which changes nothing (#195).
 - **Bluefin hosts with the `zfs` extension import their pools at boot.**
   Bluefin Server's zfs sysext enables only `zfs-import-scan.service`, which
   is skipped once `/etc/zfs/zpool.cache` is not empty, and `zpool create`
