@@ -107,7 +107,7 @@ docker run --rm -it \
   --network=host \
   --cap-drop ALL --cap-add NET_BIND_SERVICE --cap-add NET_RAW \
   -v $PWD/data:/data/ \
-  ghcr.io/jeefy/booty:v1.1.0 \
+  ghcr.io/jeefy/booty:v1.1.1 \
   --serverIP=192.168.1.10
 ```
 
@@ -146,7 +146,8 @@ Each semver tag also attaches cross-compiled standalone binaries
 `bootyctl-darwin-{amd64,arm64}`) and `SHA256SUMS.txt` to the GitHub Release.
 Notable changes between releases are listed in [CHANGELOG.md](CHANGELOG.md);
 release notes with upgrade steps live under `docs/releases/`
-([v1.0.0](docs/releases/v1.0.0.md), [v1.1.0](docs/releases/v1.1.0.md)).
+([v1.0.0](docs/releases/v1.0.0.md), [v1.1.0](docs/releases/v1.1.0.md),
+[v1.1.1](docs/releases/v1.1.1.md)).
 
 ## Flags
 

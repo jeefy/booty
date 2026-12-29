@@ -184,16 +184,52 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Build
 
-- **Builds require Go >= 1.27.5** (was 1.26.10). The container image is
-  built with `golang:1.27.5-alpine` (#107) and the `go` directive in
-  `go.mod` now matches it, so CI tests the toolchain that ships. go1.26.10
-  is affected by net/http vulnerabilities GO-2026-6859, GO-2026-7049,
-  GO-2026-7051 and GO-2026-7052.
 - **A ZFS agent image is published next to every Booty tag**, as
   `<tag>-zfs-agent` (for example `ghcr.io/jeefy/booty:v1.2.0-zfs-agent`). It
   is the Dockerfile's `zfs-agent` target: the agent on Alpine 3.25 with
   smartmontools 7.x. CI signs it and attests its SLSA provenance, as for the
   Booty image. `make image-zfs-agent` builds it locally.
+
+## [1.1.1] - 2026-12-26
+
+A security patch release for 1.1.x. TFTP in v1.1.0 and earlier served every
+file in the data directory, including the cluster CA key; v1.1.1 gives TFTP
+and `/data/` one deny list and adds the private trees a later release keeps
+in the data directory. Upgrading is a tag bump, unless your own setup uses
+files that are now denied. See
+[docs/releases/v1.1.1.md](docs/releases/v1.1.1.md), which also says when to
+rotate credentials.
+
+### Security
+
+- **TFTP no longer serves private data-directory files** (#140). The TFTP
+  server, which is always on, served any file under `--dataDir` to anyone
+  who could reach it: `cluster/` (with `--controlPlane=managed`, the
+  cluster CA key `cluster/pki/ca.key`, which is cluster-admin, and the
+  bootstrap tokens in `cluster/tokens.json`), `hardware.json`,
+  `flatcar_pin.txt`, temp files and a leftover `registry/` directory.
+  `/data/` already denied those. TFTP and `/data/` now share one deny list.
+- **`/data/` and TFTP deny `auth/`, `platform/`, `bin/`, `libexec/` and
+  `local-path/`.** 1.1.x never writes them, but the homelab platform release
+  keeps its session signing key, tokens and audit log, k0s, the `booty`
+  binary, the node-health script and local-path volumes there, so a data
+  directory it used stays private after a rollback to v1.1.1. v1.1.0 serves
+  all of them. The template editor (`/config/template`) now refuses them as
+  template names too, as it already refused `cluster/` and `registry/`.
+- **An absolute `--hardwareMap` is denied too** (#166). Booty resolves the
+  hardware map under `--dataDir` either way, but the deny check compared the
+  absolute value, so `/data/` served the map.
+
+### Build
+
+- **Builds require Go >= 1.27.5** (was 1.26.10). The container image is
+  built with `golang:1.27.5-alpine` (#107) and the `go` directive in
+  `go.mod` matches it; the CI test job fails if they differ. go1.26.10 is
+  affected by net/http vulnerabilities GO-2026-6859, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052.
+- **One build per release.** Publishing the GitHub release no longer starts
+  a second build, so the release tag, its `major.minor` tag and `latest`
+  share the digest the tag build signed and attested.
 
 ## [1.1.0] - 2026-10-29
 
