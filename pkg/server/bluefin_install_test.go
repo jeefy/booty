@@ -7,10 +7,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	v3_6 "github.com/coreos/ignition/v2/config/v3_6"
 	ign36 "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/jeefy/booty/pkg/config"
+	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/spf13/viper"
 )
 
@@ -293,5 +295,116 @@ func TestBluefinZFSHostsImportPoolsAtBoot(t *testing.T) {
 		if got := bluefinLinkLines(installed.Storage.Links); !slices.Equal(got, tc.want) {
 			t.Errorf("extensions %s: the installed disk's links\n got %q\nwant %q", tc.exts, got, tc.want)
 		}
+	}
+}
+
+// TestBluefinInstallUnitReportsThenReboots pins what booty-install.service
+// does once the disk is written (P9): systemd-sysinstall runs with
+// --reboot=no, the unit then reports the finished install to Booty, and it
+// reboots through SuccessAction=reboot. A oneshot runs its ExecStart lines
+// in order and stops at the first that fails, so the report runs only
+// after systemd-sysinstall exited 0. The report's '-' keeps a report Booty
+// never got from failing the unit, so the host still reboots into its
+// disk. A failed systemd-sysinstall fails the unit, which then neither
+// reports nor reboots: no Restart=, FailureAction= or OnFailure=.
+// RemainAfterExit would keep the unit active, and SuccessAction= would
+// then never fire.
+func TestBluefinInstallUnitReportsThenReboots(t *testing.T) {
+	srv, dir := newTestServer(t)
+	installBluefinFixture(t, dir)
+	register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
+
+	_, _, units := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+	inst := units[bluefinInstallUnit]
+	if inst.Contents == nil {
+		t.Fatalf("install unit: %+v", inst)
+	}
+	unit := *inst.Contents
+	var execs []string
+	for line := range strings.SplitSeq(unit, "\n") {
+		if strings.HasPrefix(line, "ExecStart") {
+			execs = append(execs, line)
+		}
+	}
+	want := []string{
+		"ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=no --definitions=/run/bluefin/boot/bluefin/repart.d --kernel=/run/bluefin/boot/EFI/Linux/bluefin-server-" + bluefinTestVersion + ".efi --load-credential=ignition.config:/etc/booty/installed.ign /dev/vda",
+		"ExecStart=-/usr/bin/curl -fsS --max-time 10 --retry 5 --retry-connrefused -X POST http://192.168.1.10:8080/bluefin/" + bluefinDashMAC + "/installed?disk=/dev/vda",
+	}
+	if !slices.Equal(execs, want) {
+		t.Errorf("systemd-sysinstall without rebooting, then the report, nothing else:\n got %q\nwant %q", execs, want)
+	}
+	for _, line := range []string{"Type=oneshot", "SuccessAction=reboot", "Wants=network-online.target", "After=network-online.target run-bluefin-boot.mount"} {
+		if !slices.Contains(strings.Split(unit, "\n"), line) {
+			t.Errorf("install unit lacks %q:\n%s", line, unit)
+		}
+	}
+	for _, bad := range []string{"--reboot=yes", "RemainAfterExit", "Restart=", "FailureAction", "OnFailure", "systemctl reboot"} {
+		if strings.Contains(unit, bad) {
+			t.Errorf("install unit carries %q:\n%s", bad, unit)
+		}
+	}
+}
+
+// TestBluefinInstallUnitReportMarksInstalled ties the unit to the server
+// (P9): the URL booty-install.service POSTs after systemd-sysinstall is the
+// one handleBluefinInstalled answers, so under --doInstallClearOn=next-boot
+// and booted an install cycle far shorter than --installMinDuration marks
+// the host installed, and its next netboot is sent to the disk. The unit
+// reports with every --builtin set, as it is rendered without one. The
+// URL names the disk; systemd expands % specifiers in ExecStart, so the
+// unit doubles the '%' of its escapes and systemd undoes that.
+func TestBluefinInstallUnitReportMarksInstalled(t *testing.T) {
+	for _, tc := range []struct{ name, mode, builtin, disk, url string }{
+		{"next-boot", config.ClearOnNextBoot, config.DefaultBuiltin, "/dev/vda", "/installed?disk=/dev/vda"},
+		{"booted", config.ClearOnBooted, config.DefaultBuiltin, "/dev/vda", "/installed?disk=/dev/vda"},
+		{"next-boot with --builtin=none", config.ClearOnNextBoot, "none", "/dev/vda", "/installed?disk=/dev/vda"},
+		{"booted with a by-id disk", config.ClearOnBooted, config.DefaultBuiltin, "/dev/disk/by-id/ata-QEMU_HARDDISK+#LAB1", "/installed?disk=/dev/disk/by-id/ata-QEMU_HARDDISK%%2B%%23LAB1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, dir := newTestServer(t)
+			installBluefinFixture(t, dir)
+			viper.Set(config.DoInstallClearOn, tc.mode)
+			viper.Set(config.InstallMinDuration, time.Hour)
+			viper.Set(config.Builtin, tc.builtin)
+			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"`+tc.disk+`"}`)
+
+			// The install boot: UKI, the node config carrying the unit,
+			// POST /booted.
+			bluefinInstallBoot(t, srv.URL)
+			_, _, units := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
+			inst := units[bluefinInstallUnit]
+			if inst.Contents == nil {
+				t.Fatalf("install unit: %+v", inst)
+			}
+			var report string
+			for line := range strings.SplitSeq(*inst.Contents, "\n") {
+				if strings.HasPrefix(line, "ExecStart=-/usr/bin/curl ") {
+					fields := strings.Fields(line)
+					report = fields[len(fields)-1]
+				}
+			}
+			const unitServer = "http://192.168.1.10:8080"
+			if want := unitServer + "/bluefin/" + bluefinDashMAC + tc.url; report != want {
+				t.Fatalf("install unit reports to %q, want %q:\n%s", report, want, *inst.Contents)
+			}
+			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() {
+				t.Fatalf("the install boot alone leaves the install pending: %+v", h)
+			}
+
+			// systemd-sysinstall exited 0 seconds later: the unit reports,
+			// with the URL systemd passes curl.
+			sent := strings.ReplaceAll(strings.TrimPrefix(report, unitServer), "%%", "%")
+			if r := do(t, http.MethodPost, srv.URL+sent, ""); r.status != 200 {
+				t.Fatalf("POST %s = %d %s, want 200", sent, r.status, r.body)
+			}
+			if h, _ := hardware.Get(bluefinMAC); h.DoInstall || !h.Installed() {
+				t.Fatalf("the report marks the host installed: %+v", h)
+			}
+			// The reboot's netboot, well inside --installMinDuration, gets
+			// no install: the firmware boots the disk.
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 404 {
+				t.Fatalf("the netboot after the report = %d %s, want 404", r.status, r.body)
+			}
+		})
 	}
 }

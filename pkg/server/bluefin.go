@@ -545,7 +545,7 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 				}
 				cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile(bluefinInstalledConfig, string(body), 0o600))
 			}
-			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(bluefinInstallUnit, bluefinInstallUnitContents(release.Version, host.InstallDisk, carry)))
+			cfg.Systemd.Units = append(cfg.Systemd.Units, bluefinUnit(bluefinInstallUnit, bluefinInstallUnitContents(mac, release.Version, host.InstallDisk, carry)))
 		}
 	}
 
@@ -875,10 +875,29 @@ func addK0sNode(cfg *ign36.Config, node *k0s.Node) {
 }
 
 // bluefinInstallUnitContents installs the running DDI to disk with
-// systemd-sysinstall and reboots into it; the disk UKI comes from the ESP
-// of the DDI the node booted. carry stores bluefinInstalledConfig with it
-// as the ignition.config credential.
-func bluefinInstallUnitContents(version, disk string, carry bool) string {
+// systemd-sysinstall, reports the finished install to Booty and reboots
+// into the disk; the disk UKI comes from the ESP of the DDI the node
+// booted. carry stores bluefinInstalledConfig with it as the
+// ignition.config credential.
+//
+// systemd-sysinstall runs with --reboot=no and the unit reboots through
+// SuccessAction=reboot. A oneshot runs its ExecStart lines in order and
+// stops at the first that fails, so the report runs only after
+// systemd-sysinstall exited 0, when the disk is complete. Under
+// --doInstallClearOn=next-boot and booted the report is what marks the
+// host installed (handleBluefinInstalled), so the netboot after the reboot
+// gets no answer and the firmware boots the disk; bluefinInstallDone's
+// timing rule is left for a report that never arrives. The report names
+// the disk, so it counts only for the install it is about; systemd
+// expands % specifiers in ExecStart, so the '%' of the URL's escapes is
+// doubled. The report's '-' keeps a report Booty never got from failing
+// the unit: the disk is written, and the host must still reboot into it.
+// --max-time bounds each attempt, as a oneshot has no start timeout and a
+// hung Booty would otherwise hold the reboot forever. A failed
+// systemd-sysinstall fails the unit, which then neither reports nor
+// reboots, and the live system stays up. The unit has no RemainAfterExit:
+// it would stay active, and SuccessAction would never fire.
+func bluefinInstallUnitContents(mac, version, disk string, carry bool) string {
 	kernel := fmt.Sprintf("%s/EFI/Linux/bluefin-server-%s.efi", bluefinESP, version)
 	credential := ""
 	if carry {
@@ -889,10 +908,12 @@ Description=Booty: install Bluefin Server ` + version + ` to ` + disk + `
 Wants=network-online.target
 After=network-online.target ` + bluefinESPMount + `
 Requires=` + bluefinESPMount + `
+SuccessAction=reboot
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=yes --definitions=` + bluefinESP + `/bluefin/repart.d --kernel=` + kernel + credential + ` ` + disk + `
+ExecStart=/usr/bin/systemd-sysinstall --erase=yes --confirm=no --variables=yes --reboot=no --definitions=` + bluefinESP + `/bluefin/repart.d --kernel=` + kernel + credential + ` ` + disk + `
+ExecStart=-/usr/bin/curl -fsS --max-time 10 --retry 5 --retry-connrefused -X POST ` + strings.ReplaceAll(bluefinInstalledURL(mac, disk), "%", "%%") + `
 
 [Install]
 WantedBy=multi-user.target

@@ -50,8 +50,11 @@ func addKubeadmSysextToFixture(t *testing.T, dir string) {
 // /etc/booty scripts to every node config, and when installs started
 // carrying the node's config to disk, which gives the installing host
 // /etc/booty/installed.ign and the ignition.config credential on its
-// systemd-sysinstall command line, and when zfs hosts started importing
-// their pools at boot, which gives the zfs host the two zfs-import links.
+// systemd-sysinstall command line, when zfs hosts started importing
+// their pools at boot, which gives the zfs host the two zfs-import links,
+// and when the install unit started reporting the finished install (P9),
+// which gives the installing host's booty-install.service --reboot=no,
+// SuccessAction=reboot and the report to /bluefin/<mac>/installed.
 func TestBluefinNodeWithoutKubeadmJoinIsByteIdentical(t *testing.T) {
 	srv, dir := newTestServer(t)
 	installBluefinFixture(t, dir)
