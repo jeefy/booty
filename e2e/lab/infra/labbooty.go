@@ -24,7 +24,12 @@ import (
 // bluefinInstallDone). It must stay below the shortest real install
 // (netboot, then systemd-sysinstall writing the DDI, then the reboot back
 // into the netboot UKI) and above the gap between two fetches of one boot.
-const InstallMinDuration = 60 * time.Second
+// In the lab an install takes 28-41 s from one UKI fetch to the next, and
+// the firmware's HEAD and GET of one boot come within a second
+// (installServedAt keeps whole seconds). At 1m every install looped:
+// each early netboot stamps installServedAt again and gets the install
+// again.
+const InstallMinDuration = 10 * time.Second
 
 // updateSchedule is the lab Booty's --updateSchedule (spec §4.3): the
 // cron schedule of the Flatcar, CoreOS, Bluefin and Secure Boot checks,

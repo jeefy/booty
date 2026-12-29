@@ -20,7 +20,7 @@ func TestLabBootyArgs(t *testing.T) {
 		"--flatcarChannel=none",
 		"--coreOSChannel=none",
 		"--doInstallClearOn=next-boot",
-		"--installMinDuration=1m0s",
+		"--installMinDuration=10s",
 		"--sshAuthorizedKeysFile=/st/ssh/id_ed25519.pub",
 		"--platform=off",
 		"--auth=none",

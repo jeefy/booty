@@ -188,7 +188,7 @@ Deliverables:
   - `--dataDir=<state>/booty-data --serverIP=10.77.0.1 --httpPort=18080 --tftpPort=16969`. TFTP is not on 69, so OVMF falls through from PXEv4 to native HTTPv4 Boot.
   - `--proxyDHCP=true --proxyDHCPListen=virbr-blab` (ProxyDHCP on 67 and 4011)
   - `--bluefinVersion=<pinned>` with `--flatcarChannel=none --coreOSChannel=none`
-  - `--doInstallClearOn=next-boot --installMinDuration=1m`
+  - `--doInstallClearOn=next-boot --installMinDuration=10s` (an install takes 28-41 s in the lab; see `InstallMinDuration` in `e2e/lab/infra/labbooty.go`)
   - `--platform=off --auth=none --sshAuthorizedKeysFile=<state>/ssh/id_ed25519.pub --updateSchedule='0 0 1 1 *'`, and the default `--builtin`
 - The Bluefin release is pinned in `hack/lab/versions.env`. A release missing from the cache is downloaded once by a short-lived seed Booty: the lab binary with the platform off and no ProxyDHCP, using Booty's own release download. It lands in `$XDG_CACHE_HOME/booty-lab/bluefin/<v>/`. The cache counts as complete when its `manifest.json` names that version and every file it lists is there and non-empty. Each run copies it, reflinked where possible, into its data dir with the `current` and `lastGood` links pre-set, so the lab Booty downloads nothing.
 - Hosts are registered with `POST /register`. node1 and node2 get `os=bluefin`, `extensions=[zfs]`, `installDisk=/dev/vda`, `doInstall=true` and a hostname. They never get the `k0s` extension, because its `k0s-first-boot.service` would fight the k0s that `bootyctl up` installs.
