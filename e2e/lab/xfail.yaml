@@ -26,11 +26,3 @@
     platform/ included. The released binary never changes, so this entry
     is permanent. v1.1.1 (M0b) backports the deny list and is pinned for
     the shadow run, so shadow/rollback-v111 meets shadow check 5.
-- id: shadow/no-notify-token-write
-  defect: S2
-  issue: https://github.com/jeefy/booty/issues/139
-  reason: >-
-    #104 starts the notify-token Secret loop whenever a notify token exists
-    (pkg/server/http.go:240-242), also with --platform=off, and PATCHes
-    renovate/booty-notify-token through --kubeconfig. M0 gates the loop on
-    the platform mode.

@@ -241,7 +241,9 @@ func NewHandler(o Options) http.Handler {
 	s.setPowerTracker(o.Power)
 	s.auth = o.Auth
 	s.notifyToken = o.NotifyToken
-	if o.Context != nil && s.notifyToken != "" {
+	// The notify token Secret is platform state: with --platform=off (or no
+	// platform manager) Booty must not write to the cluster (S2).
+	if o.Context != nil && s.notifyToken != "" && o.Platform != nil && o.Platform.Mode() != platform.ModeOff {
 		go s.reconcileNotifyToken(5 * time.Minute)
 	}
 	if s.auth == nil {

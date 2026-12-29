@@ -36,7 +36,8 @@ const (
 	shadowSettle = 10 * time.Second
 	shadowStop   = 30 * time.Second
 	// recorderWindow covers the notify-token reconcile at start and its
-	// first 5-minute repeat (pkg/server/http.go:240-242, notify_token.go).
+	// first 5-minute repeat (reconcileNotifyToken, notify_token.go), which
+	// NewHandler must not start with --platform=off (S2).
 	recorderWindow = 6 * time.Minute
 	// maxRenderArtifacts bounds the bodies saved for differing renders.
 	maxRenderArtifacts = 10

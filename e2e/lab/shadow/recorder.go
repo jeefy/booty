@@ -56,10 +56,10 @@ type Requests struct {
 	Writes []string `json:"writes"`
 }
 
-// NotifyTokenWrite is the notify-token Secret upsert that #104's
-// reconcileNotifyToken sends also with --platform=off
-// (pkg/server/notify_token.go:22-42). It is S2: shadow/no-cluster-writes
-// allows exactly this request, and shadow/no-notify-token-write fails on it.
+// NotifyTokenWrite is the notify-token Secret upsert of #104's
+// reconcileNotifyToken (pkg/server/notify_token.go), which must not run
+// with --platform=off (S2): shadow/no-cluster-writes allows exactly this
+// request, and shadow/no-notify-token-write fails on it.
 const NotifyTokenWrite = "PATCH /api/v1/namespaces/renovate/secrets/booty-notify-token"
 
 // SplitWrites returns the distinct writes other than NotifyTokenWrite,
