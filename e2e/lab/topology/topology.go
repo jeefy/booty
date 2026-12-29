@@ -23,13 +23,26 @@ const MinNode1MemGiB = 8
 // (pkg/server/bluefin.go bluefinBootHost).
 const installedMsg = "host is installed; set doInstall to reinstall it"
 
+// installClearedMsg is what Booty logs when it marks a Bluefin host
+// installed, and installReportedTrigger the trigger it names when
+// booty-install.service's success report did it (pkg/server/bluefin.go
+// markBluefinInstalled, pkg/server/bluefin_installed.go
+// bluefinInstallReport).
+const (
+	installClearedMsg      = "Cleared doInstall; Bluefin host now boots from disk"
+	installReportedTrigger = "install reported success"
+)
+
 // NetbootDone accepts a host record once the UKI fetch of an install boot
-// is recorded: netbootPlatform=efi and installServedAt set.
+// is recorded: netbootPlatform=efi and installServedAt set. The install's
+// success report clears installServedAt when it marks the host installed,
+// so an installed host that netbooted over EFI passes too: a poll after a
+// fast install has missed the stamp, not the netboot.
 func NetbootDone(h hardware.Host) error {
 	if h.NetbootPlatform != hardware.PlatformEFI {
 		return fmt.Errorf("netbootPlatform is %q, want %q", h.NetbootPlatform, hardware.PlatformEFI)
 	}
-	if h.InstallServedAt == "" {
+	if h.InstallServedAt == "" && InstallDone(h) != nil {
 		return fmt.Errorf("installServedAt is empty (doInstall=%t): Booty has not served the install boot", h.DoInstall)
 	}
 	return nil
@@ -37,13 +50,42 @@ func NetbootDone(h hardware.Host) error {
 
 // InstallDone accepts a host record that Booty marked installed:
 // mode=installed and doInstall off. Under --doInstallClearOn=next-boot
-// Booty sets them at the first netboot at least --installMinDuration after
-// the install boot, so the disk is written and the host is booting it.
+// Booty sets them when booty-install.service reports that
+// systemd-sysinstall wrote the disk, just before the host reboots into it
+// (P9); the timing rule (the first netboot at least --installMinDuration
+// after the install boot) is only the fallback for a lost report.
 func InstallDone(h hardware.Host) error {
 	if h.Mode != hardware.ModeInstalled || h.DoInstall {
 		return fmt.Errorf("mode is %q and doInstall %t, want %q and false (installServedAt=%q)", h.Mode, h.DoInstall, hardware.ModeInstalled, h.InstallServedAt)
 	}
 	return nil
+}
+
+// CheckInstallReported accepts the lab Booty's journal (journalctl -o cat)
+// when the last time it marked mac installed was on booty-install.service's
+// success report (P9), not by the next-boot timing rule or any other
+// trigger.
+func CheckInstallReported(journal, mac string) error {
+	var triggers []string
+	for _, line := range strings.Split(journal, "\n") {
+		if !strings.Contains(line, `msg="`+installClearedMsg+`"`) || !strings.Contains(line, " mac="+mac+" ") {
+			continue
+		}
+		_, trigger, _ := strings.Cut(line, " trigger=")
+		if rest, quoted := strings.CutPrefix(trigger, `"`); quoted {
+			trigger, _, _ = strings.Cut(rest, `"`)
+		} else {
+			trigger, _, _ = strings.Cut(trigger, " ")
+		}
+		triggers = append(triggers, trigger)
+	}
+	switch {
+	case len(triggers) == 0:
+		return fmt.Errorf("the lab Booty logged no %q for %s", installClearedMsg, mac)
+	case triggers[len(triggers)-1] == installReportedTrigger:
+		return nil
+	}
+	return fmt.Errorf("P9: the lab Booty marked %s installed with trigger %q, want %q: booty-install.service's report did not count", mac, triggers, installReportedTrigger)
 }
 
 // PreviewURL is the netboot UKI URL of mac on the lab Booty at base, with

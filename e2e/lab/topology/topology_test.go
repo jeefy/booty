@@ -43,6 +43,11 @@ func TestNetbootAndInstallDone(t *testing.T) {
 	if err := InstallDone(installed); err != nil {
 		t.Errorf("InstallDone(installed) = %v", err)
 	}
+	// The install report clears installServedAt when it marks the host
+	// installed, so a poll after a fast install finds it installed.
+	if err := NetbootDone(installed); err != nil {
+		t.Errorf("NetbootDone(installed) = %v", err)
+	}
 	if err := NetbootDone(hardware.Host{DoInstall: true}); err == nil || !strings.Contains(err.Error(), `netbootPlatform is "", want "efi"`) {
 		t.Errorf("NetbootDone(registered) = %v", err)
 	}
@@ -56,6 +61,42 @@ func TestPreviewURL(t *testing.T) {
 	want := "http://10.77.0.1:18080/bluefin/52-54-00-77-00-12/bluefin-server-netboot.efi?preview=1"
 	if got != want {
 		t.Errorf("PreviewURL = %q, want %q", got, want)
+	}
+}
+
+// TestCheckInstallReported reads lab Booty journal lines as journalctl
+// -o cat prints them: node1 last marked installed by its install unit's
+// report passes; the next-boot timing rule, the Ignition fetch, another
+// host's report or no line at all fail, naming the triggers found.
+func TestCheckInstallReported(t *testing.T) {
+	const (
+		served   = `time=2026-12-29T03:38:47.118Z level=INFO msg="Serving Bluefin netboot" mac=52:54:00:77:00:11 platform=efi version=26.12.4748 file=bluefin-server-netboot.efi method=GET doInstall=true`
+		reported = `time=2026-12-29T03:39:20.402Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:11 trigger="install reported success"`
+		timing   = `time=2026-12-29T03:39:28.518Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:11 trigger="next boot after install"`
+		ignition = `time=2026-12-29T03:39:01.000Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:11 trigger="ignition fetch"`
+		node2    = `time=2026-12-29T03:39:27.967Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:12 trigger="install reported success"`
+	)
+	mac := labenv.Node1.MAC
+	for _, tc := range []struct {
+		name    string
+		journal []string
+		err     string // "" accepts the journal
+	}{
+		{name: "reported", journal: []string{served, reported}},
+		{name: "reported after an earlier timing clear", journal: []string{served, timing, served, reported}},
+		{name: "timing rule after a report", journal: []string{served, reported, served, timing}, err: `trigger ["install reported success" "next boot after install"]`},
+		{name: "timing rule", journal: []string{served, timing}, err: `P9: the lab Booty marked 52:54:00:77:00:11 installed with trigger ["next boot after install"], want "install reported success"`},
+		{name: "ignition fetch", journal: []string{served, ignition}, err: `trigger ["ignition fetch"]`},
+		{name: "only another host reported", journal: []string{served, node2}, err: `logged no "Cleared doInstall; Bluefin host now boots from disk" for 52:54:00:77:00:11`},
+		{name: "empty journal", err: "logged no"},
+	} {
+		err := CheckInstallReported(strings.Join(tc.journal, "\n")+"\n", mac)
+		switch {
+		case tc.err == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, tc.err)
+		}
 	}
 }
 

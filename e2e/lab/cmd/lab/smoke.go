@@ -19,7 +19,8 @@ import (
 
 // Smoke limits. The netboot is the UKI fetch, which records
 // netbootPlatform; SSH waits for the live system to download its image
-// and start sshd; an install also waits for the reboot after it.
+// and start sshd; an install waits for booty-install.service's success
+// report, which marks the host installed just before it reboots (P9).
 const (
 	smokeNetbootTimeout = 10 * time.Minute
 	smokeSSHTimeout     = 15 * time.Minute

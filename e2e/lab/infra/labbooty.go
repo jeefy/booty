@@ -20,16 +20,16 @@ import (
 
 // InstallMinDuration is the lab Booty's --installMinDuration: how long
 // after the install boot a netboot UKI fetch counts as "install finished"
-// under --doInstallClearOn=next-boot (pkg/server/bluefin.go
-// bluefinInstallDone). It must stay below the shortest real install
-// (netboot, then systemd-sysinstall writing the DDI, then the reboot back
-// into the netboot UKI) and above the gap between two fetches of one boot.
-// In the lab an install takes 28-41 s from one UKI fetch to the next, and
-// the firmware's HEAD and GET of one boot come within a second
-// (installServedAt keeps whole seconds). At 1m every install looped:
-// each early netboot stamps installServedAt again and gets the install
-// again.
-const InstallMinDuration = 10 * time.Second
+// under --doInstallClearOn=next-boot when booty-install.service's success
+// report did not arrive (pkg/server/bluefin.go bluefinInstallDone). The
+// report marks a lab host installed just before it reboots (P9), so this
+// fallback must never decide in the lab: an hour is longer than phase 0's
+// install wait (45 minutes) and `lab smoke --install`'s (30 minutes). A
+// lab install takes 28-41 s from one UKI fetch to the next, so a host
+// whose report is lost gets the install again on every boot until the
+// wait gives up, and phase0/node*-installed names the trigger that marked
+// the host installed (topology.CheckInstallReported).
+const InstallMinDuration = time.Hour
 
 // updateSchedule is the lab Booty's --updateSchedule (spec §4.3): the
 // cron schedule of the Flatcar, CoreOS, Bluefin and Secure Boot checks,
@@ -53,8 +53,9 @@ func bootyFlag(name string, value any) string { return fmt.Sprintf("--%s=%v", na
 
 // LabBootyArgs is the lab Booty's command line after the binary:
 // ProxyDHCP bound to virbr-blab only, the lab ports, the pinned Bluefin
-// release and nothing else to download, installs cleared on the next
-// netboot (the install must outlast InstallMinDuration), the lab SSH
+// release and nothing else to download, installs cleared by
+// booty-install.service's success report (--doInstallClearOn=next-boot,
+// with the timing fallback out of reach: InstallMinDuration), the lab SSH
 // key for `core` and, with the P2 fix, root on the installed disk, no
 // platform, no auth and no scheduled version checks.
 func LabBootyArgs(st labenv.State, bluefinVersion string) []string {

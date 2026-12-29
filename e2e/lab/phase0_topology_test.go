@@ -19,10 +19,11 @@ import (
 
 // Phase 0 limits. Both nodes install at the same time; an install pulls
 // the Bluefin image from the lab Booty and reboots once. Booty marks a
-// host installed at the netboot after the install, so the install wait
-// covers the image pull, the disk write and the reboot. The disk-boot
-// wait covers the disk boot, up to 10 minutes for the zfs sysext fetch
-// (topology.SysextFetchedScript) and the power cycle.
+// host installed when its install reports success, just before that
+// reboot (P9), so the install wait covers the image pull and the disk
+// write. The disk-boot wait covers the reboot, the disk boot, up to 10
+// minutes for the zfs sysext fetch (topology.SysextFetchedScript) and the
+// power cycle.
 const (
 	p0NetbootTimeout   = 15 * time.Minute
 	p0InstallTimeout   = 45 * time.Minute
@@ -94,23 +95,42 @@ func phase0Topology(t *testing.T, l *labtest.Lab) {
 			if err := topology.CheckInstalledAnswer(status, body); err != nil {
 				c.Fatalf("%s: %v", m.Name, err)
 			}
+			// P9: the install unit's report marked the host installed, not
+			// the next-boot timing rule (--installMinDuration).
+			var journal string
+			err := labenv.Eventually(c.Ctx(), 30*time.Second, 5*time.Second, func(ctx context.Context) error {
+				out, err := infra.LabBootyLog(ctx, l.Env, l.Run.Info.StartedAt)
+				if err != nil {
+					return err
+				}
+				journal = out
+				return topology.CheckInstallReported(out, m.MAC)
+			})
+			if err != nil {
+				c.Artifact("lab-booty-journal.txt", []byte(journal))
+				c.Fatalf("%s: %v", m.Name, err)
+			}
 			passed[m.Name+"-installed"] = true
 		})
 	}
 	for _, m := range p0Nodes {
 		l.Item(t, m.Name+"-disk-boot", p0DiskBootTimeout, func(c *labtest.C) {
 			need(c, m.Name+"-installed")
-			// mode=installed means the netboot after the install got the
-			// 404, so the firmware is booting the disk. Forget the host key
-			// once (the disk makes a new one on every install), then poll
-			// root SSH. Let that first disk boot finish (it applies the
-			// installed Ignition config and fetches the zfs sysext) before
-			// the power cycle that puts the disk first for good.
+			// mode=installed means the install reported success and the
+			// live system is rebooting: ProxyDHCP offers an installed host
+			// no boot file, so the firmware boots the disk. Only the disk
+			// lets root in (the live system's root is locked), so poll root
+			// SSH and forget the host key before every try: accept-new
+			// would otherwise pin the key of a live system that is still
+			// shutting down, and the disk makes a new one on every install.
+			// Let that first disk boot finish (it applies the installed
+			// Ignition config and fetches the zfs sysext) before the power
+			// cycle that puts the disk first for good.
 			r := l.Env.Remote(m)
-			if err := infra.ForgetHost(c.Ctx(), l.Env, m.IP); err != nil {
-				c.Fatalf("%v", err)
-			}
 			err := labenv.Eventually(c.Ctx(), p0SSHTimeout, p0Poll, func(ctx context.Context) error {
+				if err := infra.ForgetHost(ctx, l.Env, m.IP); err != nil {
+					return err
+				}
 				_, err := r.Run(ctx, "true")
 				return err
 			})

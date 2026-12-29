@@ -253,7 +253,7 @@ The defects the lab tracks, and the items they fail:
 - **Shadow:**
   - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
 
-F23 fails no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).
+F23 fails no item at all. The Notes of the checklist table below name the defects the items are written around (for example B4, B7, Z1, F1 and P9).
 
 ## Checklist ↔ test-ID table
 
@@ -268,8 +268,8 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 
 | Line | Checklist item | Report ids | Notes |
 |---|---|---|---|
-| 14 | **node1**: Bluefin/bootc server with the zfs sysext, ≥8 GiB RAM, 2+ spare | `phase0/boot-nodes`<br>`phase0/node1-netboot`<br>`phase0/node1-installed`<br>`phase0/node1-disk-boot`<br>`phase0/node1-provision`<br>`phase0/node1-hardware` | node1 is a VM with 8 vCPUs, 12 GiB and three blank 10 GiB SATA spares. It netboots from the lab Booty, installs Bluefin to disk, and gets the branch's `booty` and `bootyctl`. |
-| 16 | **node2**: second Linux node with ZFS and one spare disk. Used for join and replication. | `phase0/node2-netboot`<br>`phase0/node2-installed`<br>`phase0/node2-disk-boot`<br>`phase0/node2-provision`<br>`phase0/node2-hardware` | node2 has one blank 10 GiB spare. |
+| 14 | **node1**: Bluefin/bootc server with the zfs sysext, ≥8 GiB RAM, 2+ spare | `phase0/boot-nodes`<br>`phase0/node1-netboot`<br>`phase0/node1-installed`<br>`phase0/node1-disk-boot`<br>`phase0/node1-provision`<br>`phase0/node1-hardware` | node1 is a VM with 8 vCPUs, 12 GiB and three blank 10 GiB SATA spares. It netboots from the lab Booty, installs Bluefin to disk, and gets the branch's `booty` and `bootyctl`. `phase0/node1-installed` also reads the lab Booty's journal: node1's `booty-install.service` success report, not the netboot timing, must have marked it installed (P9). |
+| 16 | **node2**: second Linux node with ZFS and one spare disk. Used for join and replication. | `phase0/node2-netboot`<br>`phase0/node2-installed`<br>`phase0/node2-disk-boot`<br>`phase0/node2-provision`<br>`phase0/node2-hardware` | node2 has one blank 10 GiB spare. Like node1, `phase0/node2-installed` checks that node2's install report marked it installed (P9). |
 | 17 | **ws1**: Bluefin workstation VM with swtpm (TPM2 emulation) and UEFI. Used for enrollment. | `phase6/wave-b`<br>`phase6/enroll-ws1-qr`<br>`phase6/approve-ws1` | ws1 boots with Secure Boot and swtpm from the workstation image `hack/lab/lab up` builds. It starts in wave B, when node2 shuts down. |
 | 18 | LAN DNS or `nip.io` resolves `*.<domain>` to the gateway IP. MetalLB pool is free. | `phase0/dns-and-pool` | dnsmasq on the lab network resolves `*.lab.booty.test` to 10.77.0.200; the MetalLB pool is 10.77.0.200-220. node1 probes every pool address, and the lab host's 10.77.0.1 as the positive control: a probe that misses the host fails the item. |
 | 19 | A scratch S3 bucket (MinIO is fine) for Velero, and a registry with one signed image and one unsigned image. | `phase0/services-healthy`<br>`phase1/velero`<br>`phase8/push-images`<br>`phase8/sign-images` | MinIO on 10.77.0.1:19000 is the Velero bucket. Phase 8 pushes and signs its images on ttl.sh. |
