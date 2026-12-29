@@ -12,7 +12,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   HTTP Boot only or use another TFTP server (default `true`). With
   `--proxyDHCP`, PXE clients are still told to fetch their bootloader over
   TFTP from `--serverIP`, so Booty logs a warning at startup. See
-  [Without TFTP](docs/booting.md#booting-dhcp-and-the-ipxe-bootloaders) (#167).
+  [Without TFTP](docs/booting.md#booting-dhcp-and-the-ipxe-bootloaders)
+  (#167).
 
 ### Changed
 
@@ -171,16 +172,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Do not roll back from this release to v1.1.0.** Over both TFTP and
   `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this release
   writes and, where the data directory is `/var/lib/booty`, the data of the
-  local-path volumes in its `local-path/`. Over TFTP it serves the rest of
-  the data directory too, `cluster/` included. Deleting `auth/` and
-  `platform/` before such a rollback is not enough, because v1.1.0 also
-  serves the local-path volumes, and over TFTP `cluster/` and
-  `hardware.json`. With `--platform=off` Booty no longer creates
-  `auth/notify.token` (#138) or writes the `renovate/booty-notify-token`
-  Secret (#139). A token an earlier start created is left in place.
-  `auth/audit.jsonl` is still written in every mode
-  ([docs/auth.md](docs/auth.md)). A v1.1.1 patch release is planned to
-  bring the TFTP fix and the shared deny list to the 1.1 line.
+  local-path volumes in its `local-path/`. Over TFTP it serves the rest of the
+  data directory too, `cluster/` included. Deleting `auth/` and `platform/`
+  before such a rollback is not enough, because v1.1.0 also serves the
+  local-path volumes, and over TFTP `cluster/` and `hardware.json`. With
+  `--platform=off` Booty no longer creates `auth/notify.token` (#138) or
+  writes the `renovate/booty-notify-token` Secret (#139). A token an earlier
+  start created is left in place. `auth/audit.jsonl` is still written in every
+  mode ([docs/auth.md](docs/auth.md)). v1.1.1 brings the TFTP fix and the
+  shared deny list, `local-path/` included, to the 1.1 line: roll back to
+  v1.1.1 instead (see [v1.1.1](docs/releases/v1.1.1.md)).
 
 ### Build
 
