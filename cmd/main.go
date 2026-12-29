@@ -506,6 +506,22 @@ type runningServers struct {
 	errCh chan error
 }
 
+// loadNotifyToken returns the /alerts/notify bearer token, creating
+// <dataDir>/auth/notify.token on first use. Only the platform's in-cluster
+// jobs present it, so with --platform=off (or no platform manager) it
+// returns "" and neither reads nor creates the file (S1): an off start
+// leaves auth/ alone, and a token an earlier start wrote stays as it is.
+func loadNotifyToken(pm *platform.Manager) (string, error) {
+	if pm == nil || pm.Mode() == platform.ModeOff {
+		return "", nil
+	}
+	key, err := auth.LoadOrCreateKey(filepath.Join(viper.GetString(config.DataDir), config.AuthDir, "notify.token"))
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(key), nil
+}
+
 // startServers starts TFTP (unless --tftp=false, which leaves srv.tftp
 // nil), HTTP and (with --proxyDHCP) ProxyDHCP, stopping the ones already
 // running when a later one fails. ctx bounds background work the HTTP
@@ -536,14 +552,14 @@ func startServers(ctx context.Context, subs *subsystems) (*runningServers, error
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, err
 	}
-	notifyKey, err := auth.LoadOrCreateKey(filepath.Join(viper.GetString(config.DataDir), config.AuthDir, "notify.token"))
+	notifyToken, err := loadNotifyToken(subs.platform)
 	if err != nil {
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, fmt.Errorf("notify token: %w", err)
 	}
 	srv.http, err = server.Start(server.Options{
 		Auth:        authn,
-		NotifyToken: hex.EncodeToString(notifyKey),
+		NotifyToken: notifyToken,
 		Context:     ctx,
 		WebFS:       webFS,
 		WebDir:      viper.GetString(config.WebDir),

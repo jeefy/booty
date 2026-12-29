@@ -153,9 +153,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   v1.1.1 have the same gap (#192).
 - **Do not roll back from this release to v1.1.0.** Over both TFTP and
   `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this release
-  writes. Over TFTP it serves the rest of the data directory too,
-  `cluster/` included. A v1.1.1 patch release is planned to bring the TFTP
-  fix and the shared deny list to the 1.1 line.
+  writes and, where the data directory is `/var/lib/booty`, the data of the
+  local-path volumes in its `local-path/`. Over TFTP it serves the rest of
+  the data directory too, `cluster/` included. Deleting `auth/` and
+  `platform/` before such a rollback is not enough, because v1.1.0 also
+  serves the local-path volumes, and over TFTP `cluster/` and
+  `hardware.json`. With `--platform=off` Booty no longer creates
+  `auth/notify.token` (#138) or writes the `renovate/booty-notify-token`
+  Secret (#139). A token an earlier start created is left in place.
+  `auth/audit.jsonl` is still written in every mode
+  ([docs/auth.md](docs/auth.md)). A v1.1.1 patch release is planned to
+  bring the TFTP fix and the shared deny list to the 1.1 line.
 
 ### Build
 

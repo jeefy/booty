@@ -243,7 +243,6 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `shadow/no-auth-platform-off` | S1 | #104 creates `auth/notify.token` also with `--platform=off`. |
 | `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
 
 ### Defects
@@ -252,7 +251,6 @@ The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Shadow:**
-  - S1: `auth/notify.token` is created with `--platform=off`. `shadow/no-auth-platform-off`.
   - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
 
 F23 fails no item at all. The Notes of the checklist table below name the defects the items are written around (B4, B7, Z1, F1).

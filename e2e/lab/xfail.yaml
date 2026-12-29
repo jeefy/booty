@@ -11,13 +11,6 @@
 # A listed item that fails is reported as xfail. A listed item that passes is
 # reported as unexpected-pass and fails the run: delete its entry once the
 # defect is fixed. The entries follow this header, grouped by phase.
-- id: shadow/no-auth-platform-off
-  defect: S1
-  issue: https://github.com/jeefy/booty/issues/138
-  reason: >-
-    #104 creates auth/notify.token at every start (cmd/main.go:524,
-    auth.LoadOrCreateKey), also with --platform=off. M0 creates it only when
-    the platform is on.
 - id: shadow/rollback-v110-denies
   defect: S3
   issue: https://github.com/jeefy/booty/issues/140

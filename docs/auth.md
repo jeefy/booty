@@ -64,6 +64,14 @@ Booty logs the parsed lists at startup:
 
 Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
 
+Notify token: `<dataDir>/auth/notify.token`, the bearer token the
+platform's in-cluster jobs send to `/alerts/notify`. Booty mirrors it to the
+`renovate/booty-notify-token` Secret. It is created at the first start with
+`--platform=solo` or `fleet`. With `--platform=off` Booty neither creates
+nor reads it and writes no Secret; a token an earlier start created stays
+in place and is used again once the platform is on. To rotate it, delete
+the file and restart Booty: the Secret is rewritten at start.
+
 ## Audit log
 
 Every mutating request and every denial is appended as JSON to
@@ -75,6 +83,12 @@ sessions add `console.start`/`console.stop` entries with `event`,
 `session`, `reason`, `tty`, `command` (only without a terminal),
 `bytesIn`, `bytesOut`, `durationSeconds` and `end`.
 ZFS requests record the user as `storage.bluefin.io/requested-by`.
+The log is written in every mode, `--platform=off` and `--auth=none`
+included, where it records anonymous mutations such as `POST /register`.
+With `--platform=off` and `--auth=none` the log (`auth/audit.jsonl`, and
+`auth/audit.jsonl.1` once it rotates) is all Booty writes under `auth/`,
+and only once a request is audited (with OIDC, `auth/session.key` is
+there too).
 
 ## Machine endpoints
 
