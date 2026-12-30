@@ -205,7 +205,7 @@ func newFleetFleetsCmd(opts *cliOptions) *cobra.Command {
 	}
 	resume.Flags().StringVar(&confirm, "confirm", "", "Repeat the fleet name")
 	resume.Flags().StringVar(&threshold, "success-threshold", "", "New fleet successThreshold (default: the last batch's success)")
-	resume.Flags().StringVar(&override, "override-image-check", "", "Sent as imageCheckOverride, as apply and rollback do; resume keeps the OS image, so the image check does not gate it")
+	resume.Flags().StringVar(&override, "override-image-check", "", "Accepted to match apply and rollback; resume keeps the OS image, so the image check never gates it")
 
 	var to string
 	rollback := &cobra.Command{

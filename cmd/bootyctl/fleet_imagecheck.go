@@ -104,6 +104,9 @@ func newFleetTelemetryCmd(opts *cliOptions) *cobra.Command {
 		Short: "Print the workstation otelcol config, or add Booty's telemetry provider to a fleet template (--off removes it)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 && off {
+				return errors.New("--off needs a fleet: bootyctl fleet telemetry <fleet> --off")
+			}
 			c := opts.client()
 			if len(args) == 1 {
 				if cmd.Flags().Changed("domain") {

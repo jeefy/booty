@@ -480,7 +480,7 @@ func newPlatformStorageCmd(opts *cliOptions) *cobra.Command {
 	f := cmd.Flags()
 	f.String("parent-dataset", "", "Parent dataset for volumes (e.g. tank/k8s); datasets go under <parent>/datasets, zvols under <parent>/zvols")
 	f.String("snapshot-parent-dataset", "", "Parent dataset for detached snapshots; empty = <parent-dataset>-snapshots")
-	f.String("default-class", "", "Default StorageClass: dataset, zvol, or empty for none; a change recreates the StorageClasses")
+	f.String("default-class", "", "Default StorageClass: dataset, zvol, or empty for none; a change recreates each class whose default marking changes")
 	f.Bool("zvol", false, "Also deploy the zfs-local-zvol driver and zfs-zvol StorageClass (--zvol=false disables)")
 	f.String("reclaim-policy", "", "StorageClass reclaimPolicy: Delete or Retain (server default Delete); a change recreates the StorageClasses and applies to new volumes only")
 	return cmd
@@ -545,7 +545,7 @@ func newPlatformDexCmd(opts *cliOptions) *cobra.Command {
 	f.String("booty-url", "", "Booty external URL (redirect <url>/auth/callback)")
 	f.String("admin-email", "", "Static admin user's email")
 	f.String("admin-password-hash", "", "bcrypt hash of the static admin's password (htpasswd -nbBC 10 '' pw | cut -d: -f2)")
-	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config. Under OIDC the admin email, the password hash, the connector and the secrets need the admin role."
+	cmd.Long = "Secrets are read from BOOTY_OIDC_CLIENT_SECRET (Booty web client) and BOOTY_DEX_CONNECTOR_SECRET (upstream connector) and stored only in Secrets in the dex namespace. Configure connectors with POST /platform/config. Under OIDC the admin email, the password hash, the connector and the secrets need the admin role. bootyctl sends a secret whenever its variable is set, so an operator must unset both variables or get 403."
 	return cmd
 }
 

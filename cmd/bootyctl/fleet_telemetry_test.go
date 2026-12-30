@@ -97,4 +97,7 @@ func TestFleetTelemetryUsesServerProvider(t *testing.T) {
 	if out, err := runCLI(t, "", "--server", srv.URL, "fleet", "telemetry", "bluefin", "--domain", "other.lan"); err == nil || !strings.Contains(err.Error(), "--domain") {
 		t.Errorf("--domain with a fleet: err %v, want one naming --domain\n%s", err, out)
 	}
+	if out, err := runCLI(t, "", "--server", srv.URL, "fleet", "telemetry", "--off"); err == nil || !strings.Contains(err.Error(), "--off") {
+		t.Errorf("--off without a fleet: err %v\n%s", err, out)
+	}
 }
