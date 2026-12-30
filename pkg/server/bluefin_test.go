@@ -705,12 +705,17 @@ func TestBluefinInstallClearsOnNextBoot(t *testing.T) {
 			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
 				t.Fatalf("install boot: %+v", r)
 			}
+			// The netboot GET already recorded booted and the IP: clear
+			// them, so the check below sees what /booted stamps.
+			if _, err := hardware.Update(bluefinMAC, func(h *hardware.Host) { h.Booted, h.IP = "", "" }); err != nil {
+				t.Fatal(err)
+			}
 			if r := do(t, http.MethodPost, srv.URL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
 				t.Fatalf("%+v", r)
 			}
 			h, _ := hardware.Get(bluefinMAC)
-			if !h.DoInstall || h.Installed() || h.InstallServedAt == "" || h.Booted == "" {
-				t.Fatalf("%s: the install boot's own POST /booted leaves the install pending: %+v", mode, h)
+			if !h.DoInstall || h.Installed() || h.InstallServedAt == "" || h.Booted == "" || h.IP != "127.0.0.1" {
+				t.Fatalf("%s: /booted stamps booted and the IP but leaves the install pending: %+v", mode, h)
 			}
 		})
 	}
@@ -746,7 +751,9 @@ func TestBluefinBootedWithoutInstallDiskKeepsNetbooting(t *testing.T) {
 // TestBluefinDoInstallWithoutDiskStaysNetbooting: a doInstall host without
 // installDisk is never served an install, so its netboot stamps no
 // installServedAt, and a netboot installMinDuration later is not taken for
-// the reboot after an install: it still gets the UKI.
+// the reboot after an install: it still gets the UKI. That netboot drops a
+// stamp an older Booty left, so an edit made after it that adds installDisk
+// installs.
 func TestBluefinDoInstallWithoutDiskStaysNetbooting(t *testing.T) {
 	for _, mode := range []string{config.ClearOnNextBoot, config.ClearOnBooted} {
 		t.Run(mode, func(t *testing.T) {
@@ -763,18 +770,36 @@ func TestBluefinDoInstallWithoutDiskStaysNetbooting(t *testing.T) {
 			}
 
 			old := time.Now().Add(-4 * time.Minute).UTC().Format(time.RFC3339)
-			if _, err := hardware.Update(bluefinMAC, func(h *hardware.Host) {
-				if h.InstallServedAt != "" {
-					h.InstallServedAt = old
-				}
-			}); err != nil {
+			// Mimic the stamp an older Booty left: it stamped
+			// installServedAt on every UKI fetch, even without installDisk.
+			if _, err := hardware.Update(bluefinMAC, func(h *hardware.Host) { h.InstallServedAt = old }); err != nil {
 				t.Fatal(err)
 			}
 			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
 				t.Fatalf("%s: the netboot installMinDuration later still gets the UKI: %+v", mode, r)
 			}
-			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() {
+			h, _ := hardware.Get(bluefinMAC)
+			if !h.DoInstall || h.Installed() {
 				t.Fatalf("%s: a host with nothing on disk is not marked installed: %+v", mode, h)
+			}
+			if h.InstallServedAt != "" {
+				t.Errorf("%s: the netboot drops the old installServedAt: %+v", mode, h)
+			}
+
+			// The UI's edit sends the whole record back: one fetched after
+			// that netboot has no stamp, so adding installDisk starts a new
+			// install.
+			h.InstallDisk = "/dev/vda"
+			body, err := json.Marshal(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			register(t, srv.URL, string(body))
+			if r := do(t, http.MethodGet, srv.URL+bluefinBootPath, ""); r.status != 200 {
+				t.Fatalf("%s: the netboot after installDisk is added installs: %+v", mode, r)
+			}
+			if h, _ := hardware.Get(bluefinMAC); !h.DoInstall || h.Installed() || h.InstallServedAt == "" || h.InstallServedAt == old {
+				t.Fatalf("%s: the install is pending with a fresh installServedAt: %+v", mode, h)
 			}
 		})
 	}

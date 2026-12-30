@@ -41,6 +41,7 @@ func newTestServer(t *testing.T) (*httptest.Server, string) {
 	viper.Set(config.CoreOSChannel, "stable")
 	viper.Set(config.CoreOSArchitecture, "x86_64")
 	viper.Set(config.DoInstallClearOn, config.ClearOnIgnition)
+	viper.Set(config.InstallMinDuration, config.DefaultInstallMinDuration)
 	viper.Set(config.Builtin, config.DefaultBuiltin)
 	viper.Set(config.SSHAuthorizedKeysFl, "")
 	viper.Set(config.SSHAuthorizedKeys, []string{})

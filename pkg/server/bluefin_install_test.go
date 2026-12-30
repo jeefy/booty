@@ -13,6 +13,7 @@ import (
 	ign36 "github.com/coreos/ignition/v2/config/v3_6/types"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
+	ign "github.com/jeefy/booty/pkg/ignition"
 	"github.com/spf13/viper"
 )
 
@@ -368,9 +369,15 @@ func TestBluefinInstallUnitReportMarksInstalled(t *testing.T) {
 			viper.Set(config.Builtin, tc.builtin)
 			register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"`+tc.disk+`"}`)
 
-			// The install boot: UKI, the node config carrying the unit,
-			// POST /booted.
-			bluefinInstallBoot(t, srv.URL)
+			// The install boot: UKI, the node config carrying the unit
+			// and, when the booted fragment is built in, POST /booted.
+			// Without it the report alone marks the host installed.
+			booted := slices.Contains(strings.Split(tc.builtin, ","), ign.FeatureBooted)
+			bluefinInstallBoot(t, srv.URL, booted)
+			_, _, all := bluefinNodeAll(t, srv.URL, bluefinMAC, "?preview=1")
+			if _, ok := all[ign.BootedUnitName]; ok != booted {
+				t.Fatalf("--builtin=%s: node config carries %s = %v, want %v", tc.builtin, ign.BootedUnitName, ok, booted)
+			}
 			_, _, units := bluefinNode(t, srv.URL, bluefinMAC, "?preview=1")
 			inst := units[bluefinInstallUnit]
 			if inst.Contents == nil {

@@ -23,7 +23,7 @@ var errBluefinInstallChanged = errors.New("the host's install changed")
 // and ':', so the usual /dev, by-id and by-path names read as they are.
 func bluefinInstalledURL(mac, disk string) string {
 	q := strings.NewReplacer("%2F", "/", "%3A", ":").Replace(url.QueryEscape(disk))
-	return "http://" + config.ServerHostPort() + bluefinPathPrefix + strings.ReplaceAll(mac, ":", "-") + "/" + bluefinInstalledReport + "?disk=" + q
+	return bluefinDirURL(mac) + "/" + bluefinInstalledName + "?disk=" + q
 }
 
 // handleBluefinInstalled answers POST /bluefin/<mac>/installed?disk=<disk>,
@@ -93,6 +93,8 @@ func bluefinInstallReport(r *http.Request, mac string) (int, string) {
 	case errors.Is(err, errBluefinInstallChanged):
 		slog.Warn("Install success report for an install that changed while it was answered; ignoring it", "mac", mac, "ip", ip, "disk", disk)
 		return http.StatusConflict, "the host's install changed while the report was answered"
+	case errors.Is(err, hardware.ErrNotFound):
+		return http.StatusNotFound, "host not registered as bluefin"
 	case updated == nil:
 		return http.StatusInternalServerError, "failed to update host"
 	}

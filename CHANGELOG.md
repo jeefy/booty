@@ -82,7 +82,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--doInstallClearOn=next-boot` or `booted` the netboot
   `--installMinDuration` later marked the host `installed` and answered 404,
   although nothing was ever installed. Only a netboot that installs
-  (`doInstall` with `installDisk`) is stamped now (#170).
+  (`doInstall` with `installDisk`) is stamped now. A stamp an older Booty
+  left on a host without `installDisk` is ignored, and the host's next UEFI
+  netboot drops it (#170).
 - **A Bluefin install no longer has to outlast `--installMinDuration`.**
   Under `--doInstallClearOn=next-boot` and `booted`, an install counted as
   done only at the first netboot at least `--installMinDuration` (default

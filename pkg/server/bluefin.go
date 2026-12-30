@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -35,9 +36,9 @@ const (
 	// bluefinNodeConfig is the name the netboot initrd HEADs next to the
 	// UKI's URL when no Ignition credential is present.
 	bluefinNodeConfig = "bluefin-node.ign"
-	// bluefinInstalledReport is the name booty-install.service POSTs to
+	// bluefinInstalledName is the name booty-install.service POSTs to
 	// once systemd-sysinstall has written the disk (handleBluefinInstalled).
-	bluefinInstalledReport = "installed"
+	bluefinInstalledName = "installed"
 
 	bluefinInstallUnit   = "booty-install.service"
 	bluefinVarLabel      = "bluefin-var"
@@ -144,7 +145,7 @@ func (s *Server) handleBluefinRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if name == bluefinInstalledReport {
+	if name == bluefinInstalledName {
 		s.handleBluefinInstalled(w, r, mac)
 		return
 	}
@@ -330,9 +331,11 @@ func (s *Server) recordBluefinNetboot(r *http.Request, mac string, host *hardwar
 // Bluefin: the installed disk runs no booty-booted.service, so it never
 // POSTs /booted, and waiting for it would reinstall on every boot. The live
 // install boot does POST /booted, before the disk is written, so
-// handleBootedRequest leaves a pending Bluefin install alone.
+// handleBootedRequest leaves a pending Bluefin install alone. A host
+// without installDisk never installs, so an installServedAt an older Booty
+// left on it is ignored here and dropped by recordInstallServed.
 func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardware.Host {
-	if !host.DoInstall || viper.GetString(config.DoInstallClearOn) == config.ClearOnIgnition {
+	if !host.DoInstall || host.InstallDisk == "" || viper.GetString(config.DoInstallClearOn) == config.ClearOnIgnition {
 		return host
 	}
 	served, err := time.Parse(time.RFC3339, host.InstallServedAt)
@@ -353,9 +356,23 @@ func bluefinInstallDone(mac string, host *hardware.Host, now time.Time) *hardwar
 // host will install, so bluefinInstallDone can measure from it. A doInstall
 // host without an installDisk is never served the install unit, so it is
 // not stamped: its next netboot must not count as the reboot after an
-// install.
+// install. A stamp an older Booty left on such a host is dropped. An edit
+// sends the whole record back, so only one made from a record fetched
+// before this netboot can still bring the old stamp back with installDisk.
 func recordInstallServed(mac string, host *hardware.Host, now time.Time) {
-	if host == nil || host.OS != "bluefin" || !bluefinInstallsNow(host) {
+	if host == nil || host.OS != "bluefin" {
+		return
+	}
+	if !bluefinInstallsNow(host) {
+		if host.DoInstall && host.InstallDisk == "" && host.InstallServedAt != "" {
+			if _, err := hardware.Update(mac, func(h *hardware.Host) {
+				if h.InstallDisk == "" {
+					h.InstallServedAt = ""
+				}
+			}); err != nil {
+				slog.Error("Could not drop a leftover installServedAt", "mac", mac, "error", err)
+			}
+		}
 		return
 	}
 	stamp := now.UTC().Format(time.RFC3339)
@@ -376,7 +393,8 @@ func markBluefinInstalled(mac, trigger string) (*hardware.Host, error) {
 // the host first: a non-nil still runs again on the record being written,
 // under the database lock, and when it fails the host is left alone and
 // errBluefinInstallChanged returned, so a /register that changed the
-// install in between is not overwritten.
+// install in between is not overwritten. A host deleted in between gets
+// a nil host and hardware.ErrNotFound.
 func markBluefinInstalledIf(mac, trigger string, still func(*hardware.Host) bool) (*hardware.Host, error) {
 	changed := false
 	updated, err := hardware.Update(mac, func(h *hardware.Host) {
@@ -388,6 +406,10 @@ func markBluefinInstalledIf(mac, trigger string, still func(*hardware.Host) bool
 	})
 	if changed {
 		return nil, errBluefinInstallChanged
+	}
+	if errors.Is(err, hardware.ErrNotFound) {
+		slog.Warn("Host deleted before it could be marked installed", "mac", mac)
+		return nil, err
 	}
 	if err != nil {
 		slog.Error("Could not mark Bluefin host installed", "mac", mac, "error", err)

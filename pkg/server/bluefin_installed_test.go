@@ -24,14 +24,18 @@ const (
 
 // bluefinInstallBoot runs the live install boot's requests the way the lab
 // journal shows them: the firmware's UKI fetch (stamps installServedAt and
-// the IP), the initrd's bluefin-node.ign and the live system's POST /booted.
-func bluefinInstallBoot(t *testing.T, srvURL string) {
+// the IP), the initrd's bluefin-node.ign and, when booted (the node config
+// carries booty-booted.service), the live system's POST /booted.
+func bluefinInstallBoot(t *testing.T, srvURL string, booted bool) {
 	t.Helper()
 	if r := do(t, http.MethodGet, srvURL+bluefinBootPath, ""); r.status != 200 {
 		t.Fatalf("install boot UKI: %+v", r)
 	}
 	if r := do(t, http.MethodGet, srvURL+bluefinNodePath, ""); r.status != 200 {
 		t.Fatalf("install boot node config: %+v", r)
+	}
+	if !booted {
+		return
 	}
 	if r := do(t, http.MethodPost, srvURL+"/booted?mac="+bluefinMAC, ""); r.status != 200 {
 		t.Fatalf("install boot POST /booted: %+v", r)
@@ -114,7 +118,7 @@ func TestBluefinInstalledReport(t *testing.T) {
 				register(t, srv.URL, tc.host)
 			}
 			if tc.boot {
-				bluefinInstallBoot(t, srv.URL)
+				bluefinInstallBoot(t, srv.URL, true)
 			}
 			if tc.setup != nil {
 				tc.setup(t)
@@ -198,7 +202,7 @@ func TestBluefinInstalledReportMethods(t *testing.T) {
 	viper.Set(config.DoInstallClearOn, config.ClearOnNextBoot)
 	const odd = "/dev/disk/by-id/ata-QEMU_HARDDISK+#1&x=%41"
 	register(t, srv.URL, `{"mac":"`+bluefinMAC+`","hostname":"srv1","os":"bluefin","doInstall":true,"installDisk":"/dev/vda"}`)
-	bluefinInstallBoot(t, srv.URL)
+	bluefinInstallBoot(t, srv.URL, true)
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, bluefinInstalledPath},
 		{http.MethodPut, bluefinInstalledPath},
@@ -277,5 +281,8 @@ func TestMarkBluefinInstalledIf(t *testing.T) {
 	}
 	if h, err := markBluefinInstalledIf(bluefinMAC, "test", func(*hardware.Host) bool { return true }); err != nil || h == nil || h.DoInstall || !h.Installed() || h.InstallServedAt != "" {
 		t.Fatalf("a passed check marks the host installed: %+v, %v", h, err)
+	}
+	if h, err := markBluefinInstalledIf("aa:bb:cc:dd:ee:99", "test", func(*hardware.Host) bool { return true }); !errors.Is(err, hardware.ErrNotFound) || h != nil {
+		t.Fatalf("an unregistered host = %+v, %v, want nil, ErrNotFound", h, err)
 	}
 }
