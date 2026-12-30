@@ -10,12 +10,14 @@
 // everything else with them), a ClusterConfig with the endpoint and the
 // networks, and the pre-shared bootstrap tokens as a Secret manifest that
 // k0s applies from /var/lib/k0s/manifests. A worker gets the encoded join
-// token at /etc/k0s/token. On a PXE-booted OS Booty ships its own
-// k0scontroller.service/k0sworker.service around /opt/bin/k0s; on Bluefin
-// the k0s sysext brings both units and the image's k0s-first-boot.service
-// starts k0sworker.service when /etc/k0s/token exists and
-// k0scontroller.service otherwise, so Booty only adds the token or
-// /etc/sysconfig/k0s with the controller flags.
+// token at /etc/k0s/token. Every node also gets the containerd registry
+// drop-in (ContainerdRegistryFile) in /etc/k0s/containerd.d and the inotify
+// sysctl drop-in (InotifySysctlFile) in /etc/sysctl.d. On a PXE-booted OS
+// Booty ships its own k0scontroller.service/k0sworker.service around
+// /opt/bin/k0s; on Bluefin the k0s sysext brings both units and the
+// image's k0s-first-boot.service starts k0sworker.service when
+// /etc/k0s/token exists and k0scontroller.service otherwise, so Booty only
+// adds the token or /etc/sysconfig/k0s with the controller flags.
 package k0s
 
 import (
@@ -70,8 +72,9 @@ const (
 	ContainerdContentDir = ContainerdDir + "/io.containerd.content.v1.content"
 
 	// ContainerdDropInDir is where k0s's containerd.toml imports extra
-	// containerd config from; k0s restarts containerd when a file there
-	// changes. ContainerdRegistryDropIn is Booty's file in it.
+	// containerd config from; k0s restarts containerd on every create,
+	// write, remove or rename there, even a write of the same bytes.
+	// ContainerdRegistryDropIn is Booty's file in it.
 	ContainerdDropInDir      = ConfigDir + "/containerd.d"
 	ContainerdRegistryDropIn = ContainerdDropInDir + "/booty-registry.toml"
 	// RegistryConfigDir is the registry host directory (hosts.toml per
@@ -309,14 +312,15 @@ func Render(o Options) (*Node, error) {
 	return n, nil
 }
 
-// containerdRegistryDropIn sets the CRI registry config_path to the single
-// directory RegistryConfigDir. containerd 2.x defaults config_path to
-// "/etc/containerd/certs.d:/etc/docker/certs.d", but the transfer service
-// it pulls images with since 2.1 treats config_path as one directory, so
-// with the default no hosts.toml applies and every pull goes straight to
-// the upstream registry (containerd#14747). version = 3 matches k0s's own
-// containerd.toml; k0s refuses to start with an older-version drop-in.
-const containerdRegistryDropIn = `version = 3
+// containerdRegistryDropInContents sets the CRI registry config_path to the
+// single directory RegistryConfigDir. containerd 2.x defaults config_path
+// to "/etc/containerd/certs.d:/etc/docker/certs.d", but the transfer
+// service it pulls images with since 2.1 treats config_path as one
+// directory, so with the default no hosts.toml applies and every pull goes
+// straight to the upstream registry (containerd#14747). version = 3 matches
+// k0s's own containerd.toml; k0s refuses to start with an older-version
+// drop-in.
+const containerdRegistryDropInContents = `version = 3
 
 [plugins."io.containerd.cri.v1.images".registry]
   config_path = "` + RegistryConfigDir + `"
@@ -326,19 +330,19 @@ const containerdRegistryDropIn = `version = 3
 // written before k0s starts so that containerd's first pull already reads
 // RegistryConfigDir.
 func ContainerdRegistryFile() File {
-	return File{Path: ContainerdRegistryDropIn, Mode: 0o644, Contents: containerdRegistryDropIn}
+	return File{Path: ContainerdRegistryDropIn, Mode: 0o644, Contents: containerdRegistryDropInContents}
 }
 
-// inotifySysctlDropIn raises the per-user inotify limits. The kernel allows
-// 128 instances per uid (fs.inotify.max_user_instances) and sizes
-// fs.inotify.max_user_watches from RAM. On a k0s controller with its
+// inotifySysctlDropInContents raises the per-user inotify limits. The
+// kernel allows 128 instances per uid (fs.inotify.max_user_instances) and
+// sizes fs.inotify.max_user_watches from RAM. On a k0s controller with its
 // worker, root alone holds more than 128 instances: k0s, containerd and
 // its shims, the kubelet, the control plane, systemd and the containers
 // that run as root. Past the limit inotify_init1 fails with EMFILE and
 // systemd cannot start root's user manager. The file name's 60 is the
 // start of the range sysctl.d(5) recommends for /etc: it overrides the
 // OS's own drop-ins and yields to an administrator's later file.
-const inotifySysctlDropIn = `# Written by Booty: a k0s node needs more inotify instances and watches per user than the kernel's defaults.
+const inotifySysctlDropInContents = `# Written by Booty: a k0s node needs more inotify instances and watches per user than the kernel's defaults.
 fs.inotify.max_user_instances = 8192
 fs.inotify.max_user_watches = 524288
 `
@@ -347,7 +351,7 @@ fs.inotify.max_user_watches = 524288
 // systemd-sysctl.service applies it at boot, before k0s starts; bootyctl up
 // and join, which run on a booted host, apply it themselves.
 func InotifySysctlFile() File {
-	return File{Path: InotifySysctlDropIn, Mode: 0o644, Contents: inotifySysctlDropIn}
+	return File{Path: InotifySysctlDropIn, Mode: 0o644, Contents: inotifySysctlDropInContents}
 }
 
 func (n *Node) worker(o Options, p platform) error {

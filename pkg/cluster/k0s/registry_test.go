@@ -20,22 +20,25 @@ func TestRenderContainerdRegistryDropIn(t *testing.T) {
 		"worker flatcar":     workerOptions(t, "flatcar"),
 		"worker bluefin":     workerOptions(t, "bluefin"),
 	} {
-		n, err := Render(o)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var found bool
-		for _, f := range n.Files {
-			if f.Path != "/etc/k0s/containerd.d/booty-registry.toml" {
-				continue
+		t.Run(name, func(t *testing.T) {
+			n, err := Render(o)
+			if err != nil {
+				t.Fatal(err)
 			}
-			found = true
+			const path = "/etc/k0s/containerd.d/booty-registry.toml"
+			f := n.file(t, path)
 			if f.Mode != 0o644 || f.Contents != wantRegistryDropIn {
-				t.Errorf("%s: drop-in mode %o:\n%s\nwant mode 644:\n%s", name, f.Mode, f.Contents, wantRegistryDropIn)
+				t.Errorf("drop-in mode %o:\n%s\nwant mode 644:\n%s", f.Mode, f.Contents, wantRegistryDropIn)
 			}
-		}
-		if !found {
-			t.Errorf("%s: no /etc/k0s/containerd.d/booty-registry.toml in %v", name, n.paths())
-		}
+			var count int
+			for _, f := range n.Files {
+				if f.Path == path {
+					count++
+				}
+			}
+			if count > 1 {
+				t.Errorf("%d copies of %s in %v, want one", count, path, n.paths())
+			}
+		})
 	}
 }
