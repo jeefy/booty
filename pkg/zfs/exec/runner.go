@@ -15,7 +15,8 @@ import (
 	"syscall"
 )
 
-// Runner runs a host command and returns its stdout.
+// Runner runs a command, on the host or (SplitRunner.Local) in the agent's
+// own container, and returns its stdout.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
@@ -57,7 +58,9 @@ func (e *ExitError) Error() string {
 // no host mounts and cannot mount below them, so the agent sets both.
 type HostRunner struct {
 	Nsenter bool
-	// NsenterPath defaults to "nsenter".
+	// NsenterPath defaults to "nsenter". With Chroot set, it is looked up
+	// inside Chroot, in the host root's directories (chrootPATH), not on
+	// the agent's PATH.
 	NsenterPath string
 	// Chroot, when set, is the directory commands are chrooted into.
 	Chroot string

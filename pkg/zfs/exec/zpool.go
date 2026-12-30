@@ -253,8 +253,10 @@ func ZpoolList(ctx context.Context, r Runner, pools ...string) ([]PoolList, erro
 func ParseZpoolImport(b []byte) []string {
 	var names []string
 	for _, line := range strings.Split(string(b), "\n") {
-		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "pool: "); ok && strings.TrimSpace(name) != "" {
-			names = append(names, strings.TrimSpace(name))
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "pool: "); ok {
+			if name = strings.TrimSpace(name); name != "" {
+				names = append(names, name)
+			}
 		}
 	}
 	return names

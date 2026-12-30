@@ -136,7 +136,7 @@ func parseHex(s string) (int64, error) {
 	return int64(u), err
 }
 
-// Streamer starts a long-running host command and returns its stdout. The
+// Streamer starts a long-running command and returns its stdout. The
 // command is killed when ctx ends; Close waits for it.
 type Streamer interface {
 	Stream(ctx context.Context, name string, args ...string) (io.ReadCloser, error)

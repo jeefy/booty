@@ -416,9 +416,9 @@ func (a *Agent) reconcileDisks(ctx context.Context, disks []DiskObs, refs map[st
 // backfillIdentity fills an existing object's empty spec.serial and
 // spec.wwn, e.g. when the disk was asleep or smartctl was missing at
 // adoption. A value already set is never overwritten: the first writer
-// wins, because udev and smartctl spell some WWNs differently. The apply
-// repeats the adoption's metadata and identity fields, which the agent's
-// field manager owns, and nothing else.
+// wins, so a disk's identity stays stable even when its sources disagree.
+// The apply repeats the adoption's metadata and identity fields, which the
+// agent's field manager owns, and nothing else.
 func (a *Agent) backfillIdentity(ctx context.Context, obj *zfsv1.ZFSBlockDevice, serial, wwn string) error {
 	spec := zfsv1.ZFSBlockDeviceSpec{NodeName: obj.Spec.NodeName, ByIDPath: obj.Spec.ByIDPath, Serial: obj.Spec.Serial, WWN: obj.Spec.WWN}
 	if (spec.Serial != "" || serial == "") && (spec.WWN != "" || wwn == "") {
@@ -560,7 +560,8 @@ func (a *Agent) reconcilePools(ctx context.Context, pools []PoolObs, datasets []
 		}
 	}
 	// Objects for pools that are not imported here get a condition; a
-	// managed pool with vdevs is created by ReconcileDesired.
+	// managed pool with vdevs is created by ReconcileDesired, unless zpool
+	// import lists it: then ReconcileDesired reports it Importable.
 	for _, o := range existing {
 		st := o.Status
 		st.Conditions = append([]metav1.Condition(nil), st.Conditions...)

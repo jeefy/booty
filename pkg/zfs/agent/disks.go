@@ -35,8 +35,9 @@ type Disk struct {
 	Model  string
 }
 
-// Host reads the host's /dev and /sys under Root ("/" or, in the agent's
-// pod, /proc/1/root). Paths it returns are host paths, without Root.
+// Host reads the host's /dev, /sys and udev database (/run/udev/data)
+// under Root ("/" or, in the agent's pod, /proc/1/root). Paths it returns
+// are host paths, without Root.
 type Host struct {
 	Root string
 }
@@ -233,8 +234,9 @@ func (h Host) sizeBytes(kernel string) int64 {
 // identity reads a disk's serial, WWN and model from udev's database for
 // the device (ID_SERIAL_SHORT, ID_WWN, ID_MODEL_ENC or ID_MODEL), falling
 // back to sysfs (device/serial or serial, device/model) for the serial and
-// model. udev spells NVMe and SCSI WWNs differently from smartctl, so the
-// WWN has no sysfs fallback in yet another spelling.
+// model. smartctl reports a WWN only for ATA disks, spelled as udev spells
+// it (0x...). sysfs wwid uses yet another form (naa., t10., eui.), so the
+// WWN has no sysfs fallback.
 func (h Host) identity(kernel string) (serial, wwn, model string) {
 	props := h.udevProps(kernel)
 	serial = props["ID_SERIAL_SHORT"]
