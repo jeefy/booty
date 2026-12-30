@@ -52,6 +52,7 @@ func TestRenderZFSFiles(t *testing.T) {
 func TestZFSAgentImage(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	fits, tooLong := strings.Repeat("t", 128-len(ZFSAgentSuffix)), strings.Repeat("t", 129-len(ZFSAgentSuffix))
+	longRef := "r.example/" + strings.Repeat("a", 499) + ":v1" // 512 characters
 	for _, tc := range []struct{ in, want string }{
 		{"ghcr.io/jeefy/booty:v1.2.0", "ghcr.io/jeefy/booty:v1.2.0-zfs-agent"},
 		{"ghcr.io/jeefy/booty:main", "ghcr.io/jeefy/booty:main-zfs-agent"},
@@ -63,11 +64,12 @@ func TestZFSAgentImage(t *testing.T) {
 		{"ghcr.io/jeefy/booty:latest", "ghcr.io/jeefy/booty:latest"},
 		{"ghcr.io/jeefy/booty", "ghcr.io/jeefy/booty"},
 		{"10.77.0.1:5000/booty", "10.77.0.1:5000/booty"},
-		// Kept: the variant's digest cannot be derived, and a tag may not
-		// exceed 128 characters.
+		// Kept: the variant's digest cannot be derived, a tag may not
+		// exceed 128 characters, and a ref may not exceed 512.
 		{"ghcr.io/jeefy/booty:v1.2.0" + digest, "ghcr.io/jeefy/booty:v1.2.0" + digest},
 		{"ghcr.io/jeefy/booty" + digest, "ghcr.io/jeefy/booty" + digest},
 		{"ghcr.io/jeefy/booty:" + tooLong, "ghcr.io/jeefy/booty:" + tooLong},
+		{longRef, longRef},
 	} {
 		got := ZFSAgentImage(tc.in)
 		if got != tc.want {

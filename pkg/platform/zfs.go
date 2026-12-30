@@ -70,14 +70,16 @@ var zfsCRDs embed.FS
 // which ships smartmontools. CI publishes both under every tag.
 const ZFSAgentSuffix = "-zfs-agent"
 
-// ZFSAgentImage is the agent image for the Booty image image: the same
-// repository, with ZFSAgentSuffix appended to the tag. Three kinds of ref
-// come back unchanged, and the agent then runs the Booty image and uses
-// the host's smartctl. A latest or untagged ref, because latest-zfs-agent
-// is published only by stable releases built with this change, while main
-// and dev builds default to :latest. A digest-pinned ref, because the
-// variant's digest differs and cannot be derived. And a tag that the
-// suffix would make longer than 128 characters.
+// ZFSAgentImage returns the ZFS agent image for the Booty image ref image:
+// the same repository, with ZFSAgentSuffix appended to the tag. It returns
+// image unchanged, so that the agent runs the Booty image and uses the
+// host's smartctl, for:
+//   - a :latest or untagged ref, because only stable releases publish
+//     latest-zfs-agent, while main and dev builds default to :latest;
+//   - a digest-pinned ref, because the agent image's digest differs and
+//     cannot be derived;
+//   - a ref whose tag the suffix would make longer than 128 characters;
+//   - a ref the suffix would make longer than 512 characters.
 func ZFSAgentImage(image string) string {
 	if strings.Contains(image, "@") {
 		return image
@@ -88,7 +90,7 @@ func ZFSAgentImage(image string) string {
 		return image
 	}
 	name, tag := image[:i], image[i+1:]
-	if tag == "latest" || len(tag)+len(ZFSAgentSuffix) > 128 {
+	if tag == "latest" || len(tag)+len(ZFSAgentSuffix) > 128 || len(image)+len(ZFSAgentSuffix) > 512 {
 		return image
 	}
 	return name + ":" + tag + ZFSAgentSuffix
