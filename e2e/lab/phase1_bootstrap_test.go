@@ -1284,6 +1284,36 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		p1WaitNodes(c, 2*time.Minute, platform.ZFSNodeLabel, labenv.Node1.Name, labenv.Node2.Name)
 	})
 
+	// B26: k0s, containerd, the kubelet, the control plane and the pods that
+	// run as root share root's inotify instances, about 140 on node1 once
+	// the platform is up, and the kernel allows 128 per user. `bootyctl up`
+	// and `join` write Booty's sysctl drop-in and apply it before k0s
+	// starts, so both nodes must run with at least its limits. The journal
+	// counts in the artifacts are not judged: under the kernel's limits the
+	// lab found the errors in node1's boots from phase 6 on.
+	l.Item(t, "inotify-limits", 5*time.Minute, func(c *labtest.C) {
+		need(c, "join-node2")
+		want := k0s.InotifySysctlFile()
+		for _, node := range []labenv.Remote{l.Node1, l.Node2} {
+			name := node.Machine.Name
+			got, err := node.Run(c.Ctx(), labenv.ShellQuote("cat", want.Path))
+			if err != nil {
+				c.Errorf("B26: %v", err)
+			} else if got != want.Contents {
+				c.Errorf("B26: %s on %s is %q, want %q", want.Path, name, got, want.Contents)
+			}
+			out, err := node.Run(c.Ctx(), bootstrap.InotifyScript())
+			c.Artifact(name+"-inotify.txt", []byte(out))
+			if err != nil {
+				c.Errorf("B26: %v", err)
+				continue
+			}
+			for _, p := range bootstrap.InotifyProblems(out) {
+				c.Errorf("B26: %s: %s", name, p)
+			}
+		}
+	})
+
 	// B6 runs last, after the join, so k0s has had every chance to
 	// reconcile its own CoreDNS over Booty's Corefile.
 	l.Item(t, "coredns-addon", 10*time.Minute, func(c *labtest.C) {
