@@ -131,10 +131,12 @@ var deleteHookFiles = map[string][]string{
 // AppGone reports whether the Argo CD Application app no longer exists.
 type AppGone func(app string) bool
 
-// DisabledAddonDeletePaths returns GitOps file paths that should be pruned
-// from homelab/homelab when their owning addon is disabled. The files an
-// Application's delete hook needs (deleteHookFiles) stay until appGone
-// reports the Application gone; a nil appGone keeps them.
+// DisabledAddonDeletePaths returns the GitOps paths to prune from
+// homelab/homelab: the files of disabled addons, files Booty no longer
+// renders (kured/uncordon-safety-net.yaml), and the Spegel Application while
+// it renders only in fleet mode. The files an Application's delete hook
+// needs (deleteHookFiles) stay until appGone reports the Application gone; a
+// nil appGone keeps them.
 func DisabledAddonDeletePaths(st State, appGone AppGone) []string {
 	addons := st.Addons
 	if !addons.Initialized {
@@ -400,6 +402,9 @@ spec:
 // --- Kured (Reboot Daemon) ---
 
 // kuredIgnoredAlerts are the alerts that never block a kured reboot.
+// RebootRequired is the alert kured's docs suggest building on
+// kured_reboot_required; Booty defines none, but a user-added one must not
+// block the very reboot it asks for.
 const kuredIgnoredAlerts = "^(Watchdog|InfoInhibitor|RebootRequired)$"
 
 func renderKuredManifest(st State, cfg KuredConfig) string {
@@ -427,8 +432,9 @@ func renderKuredManifest(st State, cfg KuredConfig) string {
 	}
 	if st.Monitoring == MonitoringPrometheus {
 		// kured counts every firing alert as a reboot blocker except the
-		// ones --alert-filter-regexp matches. Watchdog and InfoInhibitor
-		// always fire, so they must be ignored or no node ever reboots.
+		// ones --alert-filter-regexp matches. Watchdog always fires, and
+		// InfoInhibitor fires whenever an info-level alert does; neither
+		// says anything about a node, so kured ignores both.
 		// --alert-filter-match-only would invert the filter.
 		args = append(args,
 			"--prometheus-url="+DefaultPrometheusServiceURL,

@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"regexp"
@@ -16,7 +15,7 @@ import (
 // manifest.
 func kuredCommand(t *testing.T, manifest string) []string {
 	t.Helper()
-	dec := yaml.NewDecoder(bytes.NewReader([]byte(manifest)))
+	dec := yaml.NewDecoder(strings.NewReader(manifest))
 	for {
 		var doc struct {
 			Kind string `yaml:"kind"`
@@ -89,9 +88,11 @@ func TestRenderKuredAlertFilter(t *testing.T) {
 	}
 
 	// Without Prometheus, kured gets no Prometheus flags at all.
-	for _, arg := range kuredCommand(t, renderKuredManifest(State{}, KuredConfig{})) {
-		if strings.HasPrefix(arg, "--prometheus-url") || strings.HasPrefix(arg, "--alert-") {
-			t.Errorf("kured without Prometheus has %s", arg)
+	for _, st := range []State{{}, {Monitoring: MonitoringLite}} {
+		for _, arg := range kuredCommand(t, renderKuredManifest(st, KuredConfig{})) {
+			if strings.HasPrefix(arg, "--prometheus-url") || strings.HasPrefix(arg, "--alert-") {
+				t.Errorf("kured with monitoring %q has %s", st.Monitoring, arg)
+			}
 		}
 	}
 }
@@ -117,5 +118,12 @@ func TestKuredSafetyNetDropped(t *testing.T) {
 	}
 	if !slices.Contains(DisabledAddonDeletePaths(st, nil), path) {
 		t.Errorf("DisabledAddonDeletePaths with kured on does not prune %s: %q", path, DisabledAddonDeletePaths(st, nil))
+	}
+
+	off := st
+	off.Addons.Initialized = true
+	off.Addons.Kured.Enabled = false
+	if !slices.Contains(DisabledAddonDeletePaths(off, nil), path) {
+		t.Errorf("DisabledAddonDeletePaths with kured off does not prune %s: %q", path, DisabledAddonDeletePaths(off, nil))
 	}
 }

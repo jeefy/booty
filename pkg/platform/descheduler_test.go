@@ -19,6 +19,14 @@ var deschedulerEvictorFields = []string{
 	"ignorePvcPods", "ignorePodsWithoutPDB", "evictFailedBarePods",
 }
 
+// deschedulerEvictorFields holds one release's fields: a chart bump must
+// refresh it, or the allowlist checks the args against a stale struct.
+func TestDeschedulerEvictorFieldsMatchChart(t *testing.T) {
+	if DeschedulerChartVersion != "0.37.0" {
+		t.Fatalf("DeschedulerChartVersion is %s: refresh deschedulerEvictorFields from that release's DefaultEvictorArgs, then this version", DeschedulerChartVersion)
+	}
+}
+
 // B20: the DefaultEvictor args had namespaceFilter, which descheduler
 // v0.37.0 does not know, so its strict decode of each plugin's args failed
 // every run (BackoffLimitExceeded) and nothing was ever descheduled.
