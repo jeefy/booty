@@ -63,9 +63,10 @@ const (
 	TrustBundle = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
 	// LabRootsFile is TrustBundle without the platform CA (RootsWithout).
 	LabRootsFile = "/etc/booty/lab-roots.pem"
-	// NoCertDir does not exist. With SSL_CERT_DIR naming it Go reads no
-	// certificate directory, and Fedora's /etc/pki/tls/certs holds
-	// TrustBundle again.
+	// NoCertDir does not exist. Fedora's /etc/pki/tls/certs holds
+	// TrustBundle, platform CA included, so the drop-in points
+	// SSL_CERT_DIR here: Go then reads no certificate directory and
+	// trusts only SSL_CERT_FILE.
 	NoCertDir = "/etc/booty/lab-no-cert-dir"
 	// OIDCCAFile is the platform CA that signs Dex's certificate, where
 	// phase 1 installs it on node1 (bootstrap.PlatformCAPath).

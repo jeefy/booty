@@ -559,19 +559,19 @@ func (p *phase2) oidcCAFile(c *labtest.C) {
 			c.Fatalf("%s runs without %s; Environment=%s", login.BootyUnit, kv, strings.TrimSpace(out))
 		}
 	}
-	env, err := login.AuthEnv([]string{login.AdminEmail}, []string{login.ViewerEmail})
-	if err != nil {
-		c.Fatalf("%v", err)
-	}
-	without := strings.Replace(env, "BOOTY_OIDCCAFILE="+login.OIDCCAFile+"\n", "", 1)
-	if without == env {
-		c.Fatalf("login.AuthEnv sets no BOOTY_OIDCCAFILE")
+	// Read the file before the defer is registered: p2Read stops the item
+	// on an error, and the defer writes back exactly what it read.
+	orig := p2Read(c, login.AuthEnvFile)
+	without := strings.Replace(orig, "BOOTY_OIDCCAFILE="+login.OIDCCAFile+"\n", "", 1)
+	if without == orig {
+		c.Fatalf("%s sets no BOOTY_OIDCCAFILE=%s", login.AuthEnvFile, login.OIDCCAFile)
 	}
 	defer func() {
-		// Back to the flag; p2RestartBooty sees Dex's device endpoint again.
+		// Back to the file as it was; p2RestartBooty sees Dex's device
+		// endpoint again.
 		ctx, cancel := p2Cleanup(c)
 		defer cancel()
-		if err := p2WriteFile(ctx, l, login.AuthEnvFile, env, 0o600); err != nil {
+		if err := p2WriteFile(ctx, l, login.AuthEnvFile, orig, 0o600); err != nil {
 			c.Errorf("%v", err)
 			return
 		}
@@ -599,6 +599,10 @@ func (p *phase2) oidcCAFile(c *labtest.C) {
 	}
 	var journal string
 	err = labenv.Eventually(c.Ctx(), time.Minute, 5*time.Second, func(ctx context.Context) error {
+		// Booty logs the discovery failure while it answers /auth/config,
+		// so ask on every try instead of relying on the one request
+		// p2RestartBootyUntil made.
+		_, _ = p2API(l, "").Do(ctx, http.MethodGet, "/auth/config", nil)
 		out, err := l.Node1.Run(ctx, "journalctl -u "+login.BootyUnit+" --since @"+since+" --no-pager -o cat")
 		if err != nil {
 			return err

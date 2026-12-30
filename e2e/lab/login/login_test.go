@@ -180,9 +180,9 @@ func selfSigned(t *testing.T, cn string) string {
 }
 
 func TestRootsWithout(t *testing.T) {
-	public, platform := selfSigned(t, "public root"), selfSigned(t, "platform CA")
-	bundle := "# public root\n" + public + "# platform CA\n" + platform
-	got, err := RootsWithout(bundle, platform)
+	public, platformCA := selfSigned(t, "public root"), selfSigned(t, "platform CA")
+	bundle := "# public root\n" + public + "# platform CA\n" + platformCA
+	got, err := RootsWithout(bundle, platformCA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +190,9 @@ func TestRootsWithout(t *testing.T) {
 		t.Errorf("RootsWithout = %q, want only the public root %q", got, public)
 	}
 	for name, c := range map[string]struct{ bundle, ca string }{
-		"CA not in the bundle": {public, platform},
+		"CA not in the bundle": {public, platformCA},
 		"no CA certificate":    {bundle, "not a certificate"},
-		"nothing left":         {platform, platform},
+		"nothing left":         {platformCA, platformCA},
 	} {
 		if _, err := RootsWithout(c.bundle, c.ca); err == nil {
 			t.Errorf("%s: RootsWithout returned no error", name)
