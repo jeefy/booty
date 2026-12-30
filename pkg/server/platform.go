@@ -247,13 +247,16 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	cfg.StartedAt = startedAt
+	// Read the state before the run starts: the 202 shows the running state
+	// MarkBootstrapRunning recorded, never one the run already failed.
+	st := s.platformManager.State()
 	go func() {
 		defer s.bootstrapRunning.Store(false)
 		if err := platform.RunBootstrap(s.ctx, cfg); err != nil {
 			slog.Error("platform bootstrap failed", "error", err)
 		}
 	}()
-	writeJSON(w, http.StatusAccepted, stateFor(r, s.platformManager.State()))
+	writeJSON(w, http.StatusAccepted, stateFor(r, st))
 }
 
 type backupConfigPatch struct {

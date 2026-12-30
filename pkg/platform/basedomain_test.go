@@ -217,3 +217,104 @@ func TestSwitchToSimpleExposureFreezesDomain(t *testing.T) {
 		t.Fatalf("after a restart: BaseDomain = %q, want 192.168.50.200.nip.io", got)
 	}
 }
+
+// TestValidateStateChecksSimpleDomain: the recorded nip.io domain names
+// every service route, so ValidateState checks it like networking.domain.
+func TestValidateStateChecksSimpleDomain(t *testing.T) {
+	st := DefaultState(ModeSolo, "192.0.2.10")
+	st.Networking.SimpleDomain = "bad_label..nip.io"
+	if err := ValidateState(st); err == nil || !strings.Contains(err.Error(), "networking.simpleDomain") {
+		t.Fatalf("ValidateState with simpleDomain %q = %v, want a networking.simpleDomain error", st.Networking.SimpleDomain, err)
+	}
+	st.Networking.SimpleDomain = "192.0.2.200.nip.io"
+	if err := ValidateState(st); err != nil {
+		t.Fatalf("ValidateState with simpleDomain %q: %v", st.Networking.SimpleDomain, err)
+	}
+}
+
+// TestFreezeTreatsBlankSimpleDomainAsNone: BaseDomain ignores a blank
+// recorded domain, so the freeze helpers must too. Otherwise a bootstrapped
+// install with simpleDomain " " is never frozen and its hosts follow the
+// pool.
+func TestFreezeTreatsBlankSimpleDomainAsNone(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"mode":"solo","controlPlaneEndpoint":"192.168.50.10",` +
+		`"networking":{"exposure":"simple","metallbPool":"192.168.50.200-192.168.50.220","tls":"local-ca","simpleDomain":" "},` +
+		`"bootstrap":{"phase":"ready"}}`
+	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := Open(dir, ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := legacy.State().Networking.SimpleDomain; got != "192.168.50.10.nip.io" {
+		t.Fatalf("Open of a bootstrapped state with a blank simpleDomain: simpleDomain = %q, want the endpoint's 192.168.50.10.nip.io", got)
+	}
+
+	pm, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := pm.State()
+	st.Networking.MetalLBPool = "192.168.50.200-192.168.50.220"
+	st.Networking.SimpleDomain = " "
+	if err := pm.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.MarkBootstrapRunning(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pm.State().Networking.SimpleDomain; got != "192.168.50.200.nip.io" {
+		t.Fatalf("bootstrap with a blank simpleDomain: simpleDomain = %q, want the VIP's 192.168.50.200.nip.io", got)
+	}
+}
+
+// TestFreezeSkipsInvalidSimpleDomain: a bracketed IPv6 endpoint yields no
+// valid nip.io name ("[fd00::1]:6443" gives "[fd00.nip.io"). The freeze
+// runs after ValidateState, so recording that name would let one save
+// through and fail every later one. The freeze records nothing instead.
+func TestFreezeSkipsInvalidSimpleDomain(t *testing.T) {
+	const endpoint = "[fd00::1]:6443"
+	if d := endpointNipDomain(endpoint); ValidateDomain(d) == nil {
+		t.Fatalf("endpointNipDomain(%q) = %q is valid; the test needs an invalid one", endpoint, d)
+	}
+	for _, start := range []struct {
+		name string
+		open func(*testing.T) *Manager
+	}{
+		{"new bootstrap", func(t *testing.T) *Manager {
+			pm, err := Open(t.TempDir(), ModeSolo, endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pm.MarkBootstrapRunning(); err != nil {
+				t.Fatal(err)
+			}
+			return pm
+		}},
+		{"legacy install", func(t *testing.T) *Manager {
+			dir := t.TempDir()
+			data := `{"mode":"solo","controlPlaneEndpoint":"` + endpoint + `",` +
+				`"networking":{"exposure":"simple","tls":"local-ca"},"bootstrap":{"phase":"ready"}}`
+			if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			pm, err := Open(dir, ModeSolo, endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pm
+		}},
+	} {
+		pm := start.open(t)
+		for i := 1; i <= 2; i++ {
+			if err := pm.Save(pm.State()); err != nil {
+				t.Fatalf("%s: save %d: %v", start.name, i, err)
+			}
+		}
+		if got := pm.State().Networking.SimpleDomain; got != "" {
+			t.Fatalf("%s: simpleDomain = %q, want none", start.name, got)
+		}
+	}
+}

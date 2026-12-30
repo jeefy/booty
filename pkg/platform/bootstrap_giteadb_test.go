@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jeefy/booty/pkg/cluster/k8s/fake"
 )
@@ -33,7 +34,7 @@ func TestGiteaDBStartupWarning(t *testing.T) {
 // postgres state that has never bootstrapped, before it touches the cluster
 // or the persisted phase (D-B4).
 func TestRunBootstrapRefusesPendingPostgresState(t *testing.T) {
-	_, client, _ := fake.New(t)
+	api, client, _ := fake.New(t)
 	pm, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
 	if err != nil {
 		t.Fatal(err)
@@ -44,9 +45,14 @@ func TestRunBootstrapRefusesPendingPostgresState(t *testing.T) {
 	if err := pm.Save(st); err != nil {
 		t.Fatal(err)
 	}
-	err = RunBootstrap(context.Background(), BootstrapConfig{Manager: pm, K8s: client})
+	// A short wait, so a missing precheck fails fast instead of waiting out
+	// the default WaitTimeout.
+	err = RunBootstrap(context.Background(), BootstrapConfig{Manager: pm, K8s: client, WaitTimeout: time.Second, PollInterval: 10 * time.Millisecond})
 	if !errors.Is(err, ErrGiteaPostgresUnsupported) {
 		t.Fatalf("RunBootstrap of a pending postgres state = %v, want ErrGiteaPostgresUnsupported", err)
+	}
+	if seen := api.Seen(); len(seen) != 0 {
+		t.Fatalf("RunBootstrap reached the cluster before refusing: %v", seen)
 	}
 	if ph := pm.State().Bootstrap.Phase; ph != "pending" {
 		t.Fatalf("phase = %q, want pending", ph)

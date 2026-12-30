@@ -443,6 +443,9 @@ func ValidateState(st State) error {
 	if err := ValidateDomain(st.Networking.Domain); err != nil {
 		return err
 	}
+	if err := ValidateDomain(st.Networking.SimpleDomain); err != nil {
+		return fmt.Errorf("networking.simpleDomain: %w", err)
+	}
 	if err := ValidateMetalLBPool(st.Networking.MetalLBPool); err != nil {
 		return err
 	}

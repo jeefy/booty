@@ -69,8 +69,8 @@ type TemplateOptions struct {
 // BaseDomain resolves the effective base domain for service HTTPRoutes:
 // custom domain if ExposureCustom + Domain set; else the nip.io domain
 // recorded once the platform was bootstrapped (Networking.SimpleDomain);
-// else "<ingress VIP>.nip.io", which resolves to the gateway (B8); else
-// "<endpoint>.nip.io".
+// else "<ingress VIP>.nip.io" for an IPv4 VIP, which resolves to the gateway
+// (B8); else "<endpoint>.nip.io" (nip.io has no IPv6 names).
 func (st State) BaseDomain() string {
 	if !usesNipDomain(st) {
 		return strings.TrimSpace(st.Networking.Domain)

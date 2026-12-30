@@ -29,14 +29,26 @@ func endpointNipDomain(endpoint string) string {
 	return ep + ".nip.io"
 }
 
+// recordSimpleDomain records domain as st's SimpleDomain only if
+// ValidateDomain accepts it, and otherwise leaves SimpleDomain as it is. A
+// bracketed IPv6 endpoint, for example, yields "[fd00.nip.io". The freeze
+// records a domain after ValidateState has run, so an invalid one would be
+// saved and then fail every later Save.
+func recordSimpleDomain(st *State, domain string) {
+	if ValidateDomain(domain) != nil {
+		return
+	}
+	st.Networking.SimpleDomain = domain
+}
+
 // freezeLegacySimpleDomain records the endpoint domain of a loaded state that
 // has been bootstrapped but has no SimpleDomain: an older Booty deployed its
 // hosts under that name. Open calls it; the next save persists it.
 func freezeLegacySimpleDomain(st *State) {
-	if !usesNipDomain(*st) || st.Networking.SimpleDomain != "" || BootstrapNotStarted(st.Bootstrap.Phase) {
+	if !usesNipDomain(*st) || strings.TrimSpace(st.Networking.SimpleDomain) != "" || BootstrapNotStarted(st.Bootstrap.Phase) {
 		return
 	}
-	st.Networking.SimpleDomain = endpointNipDomain(st.ControlPlaneEndpoint)
+	recordSimpleDomain(st, endpointNipDomain(st.ControlPlaneEndpoint))
 }
 
 // freezeSimpleDomainLocked records the current nip.io base domain of a
@@ -46,8 +58,8 @@ func freezeLegacySimpleDomain(st *State) {
 // exposure: otherwise a restart would take it for a legacy install. The
 // caller holds m.mu.
 func (m *Manager) freezeSimpleDomainLocked() {
-	if BootstrapNotStarted(m.state.Bootstrap.Phase) || !usesNipDomain(m.state) || m.state.Networking.SimpleDomain != "" {
+	if BootstrapNotStarted(m.state.Bootstrap.Phase) || !usesNipDomain(m.state) || strings.TrimSpace(m.state.Networking.SimpleDomain) != "" {
 		return
 	}
-	m.state.Networking.SimpleDomain = m.state.BaseDomain()
+	recordSimpleDomain(&m.state, m.state.BaseDomain())
 }

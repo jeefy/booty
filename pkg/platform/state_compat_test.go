@@ -21,7 +21,9 @@ func TestStateDropsPXEEnabled(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	old := `{"mode":"solo","controlPlaneEndpoint":"10.0.0.1","pxeEnabled":true}`
+	// The file's endpoint differs from Open's default, so the checks below
+	// tell a decoded file from a fallback to DefaultState.
+	old := `{"mode":"solo","controlPlaneEndpoint":"192.0.2.10","pxeEnabled":true}`
 	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -31,5 +33,8 @@ func TestStateDropsPXEEnabled(t *testing.T) {
 	}
 	if got := m.State().Mode; got != ModeSolo {
 		t.Fatalf("mode = %q, want solo", got)
+	}
+	if got := m.State().ControlPlaneEndpoint; got != "192.0.2.10" {
+		t.Fatalf("controlPlaneEndpoint = %q, want the file's 192.0.2.10", got)
 	}
 }

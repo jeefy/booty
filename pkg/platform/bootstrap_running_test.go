@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,6 +41,40 @@ func TestMarkBootstrapRunning(t *testing.T) {
 	b := reopened.State().Bootstrap
 	if b.Phase != "running" || b.StartedAt != started || b.CompletedAt != "" || b.LastError != "" || len(b.Steps) != 0 || b.Repo != "me/lab" || b.BootyImage != "registry.example/booty:v1" {
 		t.Fatalf("persisted bootstrap = %+v", b)
+	}
+}
+
+// TestMarkBootstrapRunningRollsBack: a run whose save fails leaves the whole
+// state as it was, including the simpleDomain the save would have recorded
+// (D-B8), so the platform is still pending and nothing is frozen.
+func TestMarkBootstrapRunningRollsBack(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "platform")
+	pm, err := Open(dir, ModeSolo, "192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := pm.State()
+	st.Networking.Exposure = ExposureSimple
+	st.Networking.MetalLBPool = "192.0.2.200-192.0.2.210"
+	if err := pm.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the platform dir was: the save fails even as root.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.MarkBootstrapRunning(); err == nil {
+		t.Fatal("MarkBootstrapRunning succeeded although the state could not be saved")
+	}
+	got := pm.State()
+	if got.Networking.SimpleDomain != "" {
+		t.Fatalf("simpleDomain = %q after a failed save, want none", got.Networking.SimpleDomain)
+	}
+	if got.Bootstrap.Phase != "pending" {
+		t.Fatalf("phase = %q after a failed save, want pending", got.Bootstrap.Phase)
 	}
 }
 
