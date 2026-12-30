@@ -95,7 +95,12 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if err != nil {
 			c.Fatalf("Booty on node1: %v", err)
 		}
-		passed["up"] = true
+		// The B1 summary check and p1CheckContainerdDropIn's B24 checks go
+		// on after an error, so the items that need up run only when none
+		// of them failed.
+		if !c.Failed() {
+			passed["up"] = true
+		}
 	})
 
 	// B24: phase 0 points docker.io at the lab cache in
@@ -475,8 +480,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 	// namespaceFilter is no DefaultEvictor arg, so every run of the CronJob
 	// failed (BackoffLimitExceeded) and nothing was ever descheduled. Run
 	// the CronJob once, keep the log, and want the Job to succeed without
-	// evicting a velero pod. It runs after argo-adoption, whose delete-event
-	// check would see this Job's.
+	// evicting a velero pod.
 	l.Item(t, "descheduler-runs", 10*time.Minute, func(c *labtest.C) {
 		need(c, "argo-apps-healthy")
 		ctx := c.Ctx()
@@ -486,7 +490,11 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			c.Fatalf("%v", err)
 		}
 		defer func() {
-			_, _ = l.Node1.Kubectl(context.WithoutCancel(ctx), "-n", "kube-system", "delete", "job", job, "--ignore-not-found", "--wait=false")
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if _, err := l.Node1.Kubectl(cctx, "-n", "kube-system", "delete", "job", job, "--ignore-not-found", "--wait=false"); err != nil {
+				c.Errorf("clean up job %s: %v", job, err)
+			}
 		}()
 		// A failed pod is enough: the Job's six retries would only repeat it.
 		var counts string
@@ -1102,7 +1110,8 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 	// bootstrap passes --booty-image, so the probe runs pkg/platform's
 	// bootstrap and render in-process, where both defaults live. A fix only
 	// in the render's default leaves the recorded image empty and still
-	// fails.
+	// fails. It also checks that `bootyctl platform status` prints the
+	// recorded image with its source.
 	l.Item(t, "default-image-not-latest", 2*time.Minute, func(c *labtest.C) {
 		need(c, "up")
 		if buildErr != nil {
@@ -1118,6 +1127,8 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 			if want := "Booty image: " + img + " (given)"; !strings.Contains(out, want) {
 				c.Errorf("Z3: `bootyctl platform status` does not print %q:\n%s", want, out)
 			}
+		} else {
+			c.Logf("no bootstrap has recorded a Booty image yet; skipping the platform status check")
 		}
 		prev, had := os.LookupEnv(config.BootyImageEnv)
 		defer func() {
@@ -1233,7 +1244,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 		before, err := p1SpegelRequests(ctx, l)
 		if err != nil {
-			c.Fatalf("%v", err)
+			c.Fatalf("query Spegel's request count before the pull: %v", err)
 		}
 		cleanup := p1PullOnNode1(c, l, "lab-spegel-pull")
 		defer cleanup()
@@ -1531,19 +1542,36 @@ func p1PullOnNode1(c *labtest.C, l *labtest.Lab, prefix string) func() {
 		cleanup()
 		c.Fatalf("create pod %s: %v", pod, err)
 	}
+	var failed bool
 	err := labenv.Eventually(c.Ctx(), 5*time.Minute, p1Poll, func(ctx context.Context) error {
-		phase, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+		out, err := l.Node1.Kubectl(ctx, "-n", "default", "get", "pod", pod, "-o", "jsonpath={.status.phase} {.status.containerStatuses[0].state}")
 		if err != nil {
 			return err
 		}
-		if phase != "Succeeded" {
-			return fmt.Errorf("pod %s is %q", pod, phase)
+		phase, state, _ := strings.Cut(strings.TrimSpace(out), " ")
+		switch phase {
+		case "Succeeded":
+			return nil
+		case "Failed":
+			failed = true
+			return nil
 		}
-		return nil
+		return fmt.Errorf("pod %s is %q (%s)", pod, phase, state)
 	})
-	if err != nil {
+	if failed || err != nil {
+		yctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx()), 30*time.Second)
+		out, yerr := l.Node1.Kubectl(yctx, "-n", "default", "get", "pod", pod, "-o", "yaml")
+		cancel()
+		if yerr != nil {
+			c.Errorf("save pod %s: %v", pod, yerr)
+		} else {
+			c.Artifact(pod+".yaml", []byte(out))
+		}
 		cleanup()
-		c.Fatalf("pull %s on node1: %v", platform.LocalPathHelperImage, err)
+		if failed {
+			c.Fatalf("pod %s failed pulling %s on node1; see %s.yaml", pod, platform.LocalPathHelperImage, pod)
+		}
+		c.Fatalf("pull %s on node1: %v; see %s.yaml", platform.LocalPathHelperImage, err, pod)
 	}
 	return cleanup
 }
