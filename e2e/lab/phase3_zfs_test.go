@@ -79,6 +79,9 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 			if err != nil {
 				return err
 			}
+			// A fresh value per poll: the API omits status fields that are
+			// zero, and they must not keep the last poll's values.
+			ds = zfslab.AgentDaemonSet{}
 			if err := json.Unmarshal([]byte(out), &ds); err != nil {
 				return err
 			}
@@ -101,16 +104,27 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 			c.Errorf("daemonset booty-zfs-agent: desired %d ready %d, want 2 and 2 (node1 and node2 labelled booty.dev/zfs)", ds.Status.Desired, ds.Status.Ready)
 		}
 		// cmd/booty-zfs-agent logs which smartctl it runs when it starts.
+		ok := true
 		for _, n := range []string{labenv.Node1.Name, labenv.Node2.Name} {
 			pod, _, err := zfsAgentPod(c.Ctx(), l, n)
 			if err != nil {
 				c.Fatalf("%v", err)
 			}
 			if logs := zfsKubectl(c, "-n", zfsNS, "logs", pod); !strings.Contains(logs, "smartctl="+p3ImageSmartctl) {
-				c.Errorf("agent pod %s on %s does not run the image's smartctl: no smartctl=%s in its start log:\n%s", pod, n, p3ImageSmartctl, logs)
+				ok = false
+				start := "(no start line)"
+				for _, ln := range strings.Split(logs, "\n") {
+					if strings.Contains(ln, "starting booty-zfs-agent") {
+						start = ln
+						break
+					}
+				}
+				c.Errorf("agent pod %s on %s does not run the image's smartctl: no smartctl=%s in its start line: %s", pod, n, p3ImageSmartctl, start)
 			}
 		}
-		c.Logf("the agent pods run %s, with smartctl %s", image, p3ImageSmartctl)
+		if ok {
+			c.Logf("the agent pods run %s, with smartctl %s", image, p3ImageSmartctl)
+		}
 	})
 
 	l.Item(t, "list-devices", 5*time.Minute, func(c *labtest.C) {
@@ -121,14 +135,17 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 				if d.Spec.Serial != s.Serial {
 					c.Errorf("ZFSBlockDevice %s on %s: serial %q, want %q", d.Name, m.Name, d.Spec.Serial, s.Serial)
 				}
+				c.Logf("%s: ZFSBlockDevice %s serial %s", m.Name, d.Name, d.Spec.Serial)
 			}
 		}
 	})
 
 	l.Item(t, "smart", 5*time.Minute, func(c *labtest.C) {
+		var checked []string // the last poll's values, logged once a poll passes
 		// A new agent pod reads SMART on its first pass over each disk, so
 		// a pod the rollout just started may not have got there yet.
 		zfsWait(c, "SMART data for the spares of node1 and node2", 4*time.Minute, 10*time.Second, func(ctx context.Context) error {
+			checked = nil
 			devs, err := zfsDevices(ctx, l)
 			if err != nil {
 				return err
@@ -150,10 +167,15 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 					if want := int64(s.GiB) << 30; d.Status.CapacityBytes != want {
 						errs = append(errs, fmt.Errorf("ZFSBlockDevice %s: capacityBytes %d, want %d", d.Name, d.Status.CapacityBytes, want))
 					}
+					checked = append(checked, fmt.Sprintf("%s %s: SMARTAvailable Read, smartHealth %s, capacityBytes %d",
+						m.Name, d.Name, d.Status.SMARTHealth, d.Status.CapacityBytes))
 				}
 			}
 			return errors.Join(errs...)
 		})
+		for _, s := range checked {
+			c.Logf("%s", s)
+		}
 	})
 
 	l.Item(t, "pool-preview", 2*time.Minute, func(c *labtest.C) {

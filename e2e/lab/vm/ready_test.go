@@ -439,7 +439,7 @@ func TestWaitBootedImportsPoolsFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WaitBooted = %v", err)
 	}
-	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 6 (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
+	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 6 (Z15: its boot import failed or was never enabled), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
 	if !reflect.DeepEqual(notes, []string{wantNote}) {
 		t.Errorf("notes = %q, want %q", notes, []string{wantNote})
 	}

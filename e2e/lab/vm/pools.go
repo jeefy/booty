@@ -87,7 +87,7 @@ func ImportPools(ctx context.Context, env labenv.Env, man Manifest) ([]string, e
 				notes = append(notes, fmt.Sprintf("%s had ZFS pool %s not imported while it was still booting after checkpoint phase %d, so the lab imported it from the host: zpool import -d %s %s",
 					m.Name, p, man.Phase, poolDevDir, p))
 			default:
-				notes = append(notes, fmt.Sprintf("%s did not import ZFS pool %s when it booted after checkpoint phase %d (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d %s %s",
+				notes = append(notes, fmt.Sprintf("%s did not import ZFS pool %s when it booted after checkpoint phase %d (Z15: its boot import failed or was never enabled), so the lab imported it from the host: zpool import -d %s %s",
 					m.Name, p, man.Phase, poolDevDir, p))
 			}
 		}

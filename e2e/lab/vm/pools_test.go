@@ -210,7 +210,7 @@ func TestImportPools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 3 (Z15: zfs-import-cache.service did not import it), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
+	wantNote := "node1 did not import ZFS pool tank when it booted after checkpoint phase 3 (Z15: its boot import failed or was never enabled), so the lab imported it from the host: zpool import -d /dev/disk/by-id/ tank"
 	if !reflect.DeepEqual(notes, []string{wantNote}) {
 		t.Errorf("notes = %q, want %q", notes, []string{wantNote})
 	}
@@ -259,8 +259,8 @@ func TestImportPools(t *testing.T) {
 }
 
 // TestPoolDevDirMatchesPhase3: ImportPools imports from the by-id links
-// that phase 3 builds its pools from and imports tank from after its
-// reboot (phase3/reboot-pool-imported).
+// that phase 3 builds its pools from, and that phase3/reboot-pool-imported
+// imports tank from when tank is not imported after the reboot.
 func TestPoolDevDirMatchesPhase3(t *testing.T) {
 	if poolDevDir != zfslab.ByIDDir {
 		t.Errorf("poolDevDir = %q, want zfslab.ByIDDir %q", poolDevDir, zfslab.ByIDDir)
