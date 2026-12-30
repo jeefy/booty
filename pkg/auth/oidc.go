@@ -208,11 +208,11 @@ func (a *Authenticator) parseClaims(tok *oidc.IDToken) (claims, error) {
 	}
 	c := claims{raw: raw, Subject: tok.Subject}
 	str := func(k string) string { s, _ := raw[k].(string); return s }
-	// user:<email> mappings trust this claim as the IdP issues it; Booty
-	// does not check email_verified. Whoever configures the IdP's users and
-	// connectors decides who holds an email, so for the bundled Dex that is
-	// admin-only (A9).
 	c.Email = str("email")
+	// user:<name> mappings match the first of these claims as the IdP
+	// issues it; Booty does not check email_verified. Whoever configures
+	// the IdP's users and connectors decides who holds a name, so for the
+	// bundled Dex that is admin-only (A9).
 	for _, k := range []string{a.cfg.Mapping.UsernameClaim, "email", "preferred_username", "name"} {
 		if k != "" && str(k) != "" {
 			c.Username = str(k)
@@ -489,7 +489,8 @@ func (a *Authenticator) ClientConfig(ctx context.Context) ClientConfig {
 	}
 	// Without this line a wrong CA (see --oidcCAFile) only shows as a
 	// missing device endpoint. The route is public and clients poll it,
-	// so each distinct failure is logged once.
+	// so a failure is logged again only when it differs from the last one
+	// logged.
 	if msg := err.Error(); msg != a.discoveryErr {
 		a.discoveryErr = msg
 		slog.Warn("OIDC discovery failed; /auth/config has no device endpoint", "error", err)

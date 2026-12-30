@@ -53,10 +53,12 @@ func csrfFromSubprotocol(r *http.Request) string {
 	return ""
 }
 
-// SameOrigin checks the Origin of a WebSocket upgrade or a logout: absent
-// (a non-browser client; cookie sessions still need the CSRF token), or
-// the same host as the request or --authPublicURL. The scheme is not
-// compared so a TLS-terminating proxy without --authPublicURL still works.
+// SameOrigin checks the Origin of a WebSocket upgrade or a logout. An
+// absent Origin is allowed: browsers send one on every POST and on every
+// WebSocket upgrade, so only non-browser clients omit it (a cookie-session
+// upgrade still needs the CSRF token). Otherwise the host must be the
+// request's or --authPublicURL's. The scheme is not compared so a
+// TLS-terminating proxy without --authPublicURL still works.
 func (a *Authenticator) SameOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
