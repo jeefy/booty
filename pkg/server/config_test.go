@@ -405,6 +405,28 @@ func TestConfigTemplateReadOnly(t *testing.T) {
 	}
 }
 
+// TestConfigTemplateSaveRefusesLargeDecodedContent: invalid UTF-8 decodes
+// to U+FFFD (3 bytes), so a body under the 1 MiB limit can carry a template
+// over it. Such a template would fail every load.
+func TestConfigTemplateSaveRefusesLargeDecodedContent(t *testing.T) {
+	srv, dir := newTestServer(t)
+	head, err := json.Marshal(minimalButane + "# ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"name":"config/big.yaml","content":` + string(head[:len(head)-1]) + strings.Repeat("\xff", 400<<10) + `\n"}`
+	if len(raw) > maxBodyBytes {
+		t.Fatalf("body %d bytes", len(raw))
+	}
+	r := do(t, http.MethodPut, srv.URL+"/config/template", raw)
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "larger than 1 MiB") {
+		t.Fatalf("PUT = %d %s, want 400 larger than 1 MiB", r.status, r.body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config", "big.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("the template was written: %v", err)
+	}
+}
+
 // setRoleAndSecretSettings sets --authAdmins to an admin group and the
 // Dex static user's login, --authOperators to a group (a string, as from
 // BOOTY_AUTHOPERATORS) and --authViewers to nothing, and gives joinString

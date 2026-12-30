@@ -325,14 +325,18 @@ var templateCache = struct {
 }{m: map[string]templateCacheEntry{}}
 
 // errDeniedTemplate is why an Ignition template path is refused when it names
-// a file that /data/ and TFTP never serve (config.DeniedDataPath).
+// a file that /data/ and TFTP never serve (config.DeniedDataPath). Keep the
+// list in step with config.DeniedDataPathFor and docs/ignition.md.
 var errDeniedTemplate = errors.New("names a file Booty never serves (hardware map, pin, temp file, or the registry, cluster, platform, auth, bin, libexec or local-path tree)")
 
 // maxTemplateBytes caps an Ignition template file. It is the API body limit
-// (maxBodyBytes), so every template the editor can save still loads.
+// (maxBodyBytes); the save handler also checks the decoded content, which
+// invalid UTF-8 can make larger than the body, so every template the editor
+// can save still loads.
 const maxTemplateBytes = maxBodyBytes
 
-var errTemplateTooLarge = errors.New("is larger than 1 MiB")
+// errTemplateTooLarge is why a template over maxTemplateBytes is refused.
+var errTemplateTooLarge = fmt.Errorf("is larger than %d MiB", maxTemplateBytes>>20)
 
 // cachedIgnitionTemplate is the one place a template is read from the data
 // directory: the host and global ignitionFile and the template editor all
@@ -676,7 +680,7 @@ func renderIgnition(name, src string, host *hardware.Host, joinString string) ([
 func renderParsedIgnition(t *parsedTemplate, host *hardware.Host, joinString string) ([]byte, error) {
 	// The rendered text is never logged: it holds the join string and
 	// whatever secrets the template itself carries.
-	ignCfg, _, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
+	ignCfg, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
 	if err != nil {
 		for _, entry := range entries {
 			slog.Error("Butane report entry", "template", t.name, "entry", entry.text)
@@ -724,24 +728,22 @@ func reportText(entries []reportEntry) string {
 }
 
 // renderButane executes the Go template in src and translates the result
-// with Butane. rendered is the executed template (empty when the template
-// itself failed to parse or execute); err covers template errors,
-// translation errors and fatal reports, with the entries explaining why.
-func renderButane(name, src string, data templateData) (ignCfg []byte, rendered string, entries []reportEntry, err error) {
+// with Butane. err covers template errors, translation errors and fatal
+// reports, with the entries explaining why.
+func renderButane(name, src string, data templateData) (ignCfg []byte, entries []reportEntry, err error) {
 	return renderParsedButane(parseTemplate(name, src), data)
 }
 
 // renderParsedButane is renderButane for an already parsed template; only
 // the execution and the Butane translation are per host.
-func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, rendered string, entries []reportEntry, err error) {
+func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, entries []reportEntry, err error) {
 	if t.parse != nil {
-		return nil, "", nil, fmt.Errorf("parsing template: %w", t.parse)
+		return nil, nil, fmt.Errorf("parsing template: %w", t.parse)
 	}
 	var tpl bytes.Buffer
 	if err := t.tmpl.Execute(&tpl, data); err != nil {
-		return nil, "", nil, fmt.Errorf("executing template: %w", err)
+		return nil, nil, fmt.Errorf("executing template: %w", err)
 	}
-	rendered = tpl.String()
 
 	ignCfg, report, err := butaneConfig.TranslateBytes(tpl.Bytes(), butaneCommon.TranslateBytesOptions{Pretty: true})
 	for _, e := range report.Entries {
@@ -750,12 +752,12 @@ func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, re
 		entries = append(entries, reportEntry{Kind: e.Kind.String(), Message: msg, text: text})
 	}
 	if err != nil {
-		return nil, rendered, entries, fmt.Errorf("translating butane: %w", err)
+		return nil, entries, fmt.Errorf("translating butane: %w", err)
 	}
 	if report.IsFatal() {
-		return nil, rendered, entries, fmt.Errorf("butane report is fatal: %s", report.String())
+		return nil, entries, fmt.Errorf("butane report is fatal: %s", report.String())
 	}
-	return ignCfg, rendered, entries, nil
+	return ignCfg, entries, nil
 }
 
 // brigIgnitionConfig is served to unregistered hosts: a single systemd unit

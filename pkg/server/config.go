@@ -14,10 +14,14 @@ import (
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/spf13/viper"
 )
 
-const redactedValue = "••••"
+// redactedValue is what GET /config shows for a set secret setting and,
+// below admin, a set role list, the way the platform state shows a masked
+// value.
+const redactedValue = platform.RedactedValue
 
 // secretSettings are shown redacted by GET /config. joinStringFile,
 // clusterCADir, k0sTokenFile and kubeconfig are paths, not the secrets
@@ -208,6 +212,10 @@ func handleConfigTemplateSave(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	if len(req.Content) > maxTemplateBytes {
+		writeError(w, http.StatusBadRequest, "template "+errTemplateTooLarge.Error())
+		return
+	}
 	rel, err := templateName(req.Name)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid template name: "+err.Error())
@@ -292,7 +300,7 @@ func previewJoinString() string {
 }
 
 func validateTemplate(name, content string, host *hardware.Host) validateResponse {
-	ignCfg, _, entries, err := renderButane(name, content, templateDataFor(host, previewJoinString()))
+	ignCfg, entries, err := renderButane(name, content, templateDataFor(host, previewJoinString()))
 	if entries == nil {
 		entries = []reportEntry{}
 	}
