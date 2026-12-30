@@ -9,12 +9,14 @@ import (
 
 // trackingMetadata are the labels and annotations kubectl and Argo CD
 // write on live objects; Git never carries them.
-var trackingMetadata = []string{"kubectl.kubernetes.io/last-applied-configuration", ArgoTrackingID, ArgoInstance}
+var trackingMetadata = []string{"kubectl.kubernetes.io/last-applied-configuration", ArgoTrackingID, ArgoInstance, ArgoInstallationID}
 
 // Clean is the GitOps form of o: apiVersion, kind, name/namespace,
 // labels, annotations and spec, without trackingMetadata. Booty diffs and
-// commits this form, so a GitOps patch never deletes Argo CD's tracking
-// from the live object.
+// commits this form, and in direct mode server-side-applies it, so neither
+// a GitOps patch nor a direct apply touches Argo CD's tracking on the live
+// object (a direct apply releases any tracking key Booty's field manager
+// owned before).
 func Clean(k KindInfo, o Object) Object {
 	var cp Object
 	_ = decode(o, &cp)

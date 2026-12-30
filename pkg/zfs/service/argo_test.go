@@ -105,7 +105,11 @@ func TestArgoOwner(t *testing.T) {
 func TestGitOpsPatchKeepsArgoTracking(t *testing.T) {
 	s, k, _ := fixture()
 	const id = "booty-zfs:storage.bluefin.io/ZFSDataset:booty-zfs/tank-data"
-	meta(k.objs["ZFSDataset//tank-data"])["annotations"] = map[string]any{ArgoTrackingID: id}
+	live, ok := k.objs[key(mustKind("ZFSDataset"), "", "tank-data")]
+	if !ok {
+		t.Fatal("the fixture has no ZFSDataset tank-data")
+	}
+	meta(live)["annotations"] = map[string]any{ArgoTrackingID: id}
 	spec := func() map[string]any {
 		return map[string]any{"nodeName": "n1", "path": "tank/data", "properties": map[string]any{"compression": "zstd"}}
 	}
@@ -132,5 +136,30 @@ func TestGitOpsPatchKeepsArgoTracking(t *testing.T) {
 	}
 	if strings.Contains(p.Manifest, ArgoTrackingID) || strings.Contains(p.Manifest, ArgoInstance) || !strings.Contains(p.Manifest, "example.com/note: keep") {
 		t.Errorf("manifest, want example.com/note and no Argo CD tracking metadata:\n%s", p.Manifest)
+	}
+}
+
+func TestGitOpsPatchKeepsArgoInstallationID(t *testing.T) {
+	s, k, _ := fixture()
+	live, ok := k.objs[key(mustKind("ZFSDataset"), "", "tank-data")]
+	if !ok {
+		t.Fatal("the fixture has no ZFSDataset tank-data")
+	}
+	meta(live)["annotations"] = map[string]any{
+		ArgoTrackingID:     "booty-zfs:storage.bluefin.io/ZFSDataset:booty-zfs/tank-data",
+		ArgoInstallationID: "booty",
+	}
+	// The change as a user writes it: no labels or annotations.
+	ds := Object{"kind": "ZFSDataset", "metadata": map[string]any{"name": "tank-data"},
+		"spec": map[string]any{"nodeName": "n1", "path": "tank/data", "properties": map[string]any{"compression": "zstd"}}}
+	p, err := s.Preview(context.Background(), PreviewRequest{Object: ds})
+	if err != nil || p.GitOps == nil {
+		t.Fatalf("preview=%+v err=%v", p, err)
+	}
+	if strings.Contains(p.GitOps.Patch, "annotations") {
+		t.Errorf("the patch would strip Argo CD's installation-id:\n%s", p.GitOps.Patch)
+	}
+	if got := YAML(Clean(mustKind("ZFSDataset"), live)); strings.Contains(got, ArgoInstallationID) {
+		t.Errorf("Clean kept %s:\n%s", ArgoInstallationID, got)
 	}
 }

@@ -60,6 +60,9 @@ const (
 	// ArgoInstance is the legacy owner label (or annotation) of Argo CD
 	// installs that track resources by label with this instanceLabelKey.
 	ArgoInstance = "argocd.argoproj.io/instance"
+	// ArgoInstallationID is the annotation Argo CD writes next to the
+	// tracking-id on installs whose argocd-cm sets installationID.
+	ArgoInstallationID = "argocd.argoproj.io/installation-id"
 	// FieldManager owns what Booty server-side-applies.
 	FieldManager = "booty"
 	// DefaultJobNamespace is where ZFSJobs go without a namespace.
