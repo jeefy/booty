@@ -1,15 +1,18 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	osexec "os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jeefy/booty/pkg/platform"
 	zexec "github.com/jeefy/booty/pkg/zfs/exec"
 	"github.com/spf13/pflag"
 )
@@ -80,11 +83,21 @@ func TestHostRunnerKeepsNsenterWithHostRoot(t *testing.T) {
 	}
 }
 
-// TestHostRunnerFlagDefaults checks the defaults hostRunner sees when the
-// DaemonSet passes only --host-root (pkg/platform/zfs.go).
+// TestHostRunnerFlagDefaults parses the args Booty renders into the agent
+// DaemonSet (pkg/platform/zfs.go) and checks the runner they give: the
+// DaemonSet passes --host-root and leaves --nsenter at its default.
 func TestHostRunnerFlagDefaults(t *testing.T) {
+	ds := string(platform.RenderZFSFiles("", "", platform.State{})["zfs/agent.yaml"])
+	m := regexp.MustCompile(`args: (\[.*\])`).FindStringSubmatch(ds)
+	if m == nil {
+		t.Fatalf("no args in the rendered DaemonSet:\n%s", ds)
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(m[1]), &args); err != nil {
+		t.Fatalf("DaemonSet args %s: %v", m[1], err)
+	}
 	cmd := newRootCmd()
-	if err := cmd.Flags().Parse([]string{"--host-root=/proc/1/root"}); err != nil {
+	if err := cmd.Flags().Parse(args); err != nil {
 		t.Fatal(err)
 	}
 	nsenter, err := cmd.Flags().GetBool("nsenter")
@@ -97,15 +110,23 @@ func TestHostRunnerFlagDefaults(t *testing.T) {
 	}
 	want := zexec.HostRunner{Chroot: "/proc/1/root", Nsenter: true}
 	if got := hostRunner(options{hostRoot: root, nsenter: nsenter}); got != want {
-		t.Errorf("hostRunner(--host-root=/proc/1/root) = %+v, want %+v", got, want)
+		t.Errorf("hostRunner(%q) = %+v, want %+v", args, got, want)
 	}
 }
 
 func TestAgentRunnerUsesTheImageSmartctl(t *testing.T) {
 	o := options{hostRoot: "/proc/1/root", nsenter: true}
 	host := hostRunner(o)
+	look := func(path string, err error) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if name != "smartctl" {
+				t.Errorf("lookPath(%q), want smartctl", name)
+			}
+			return path, err
+		}
+	}
 
-	r, where := agentRunner(o, func(string) (string, error) { return "/usr/sbin/smartctl", nil })
+	r, where := agentRunner(o, look("/usr/sbin/smartctl", nil))
 	s, ok := r.(zexec.SplitRunner)
 	if !ok {
 		t.Fatalf("runner = %T, want zexec.SplitRunner when the image ships smartctl", r)
@@ -120,8 +141,13 @@ func TestAgentRunnerUsesTheImageSmartctl(t *testing.T) {
 		t.Errorf("host runner = %+v, want %+v", s.Host, host)
 	}
 
-	r, where = agentRunner(o, func(string) (string, error) { return "", osexec.ErrNotFound })
+	r, where = agentRunner(o, look("", osexec.ErrNotFound))
 	if r != zexec.Runner(host) || where != "host" {
 		t.Errorf("without smartctl in the image: runner %+v (%q), want the host runner", r, where)
+	}
+
+	r, where = agentRunner(o, look("smartctl", nil))
+	if r != zexec.Runner(host) || where != "host" {
+		t.Errorf("relative smartctl: runner %+v (%q), want the host runner", r, where)
 	}
 }
