@@ -106,14 +106,21 @@ func SettingValue(key string) string {
 // BOOTY_* environment variable) is split on commas and whitespace; a list
 // (a flag, which pflag splits on commas, or a default) keeps its elements.
 // Entries are trimmed and empty ones dropped. Not for values that contain
-// spaces, such as SSH keys.
+// spaces; SSH keys use SSHAuthorizedKeyList.
 func StringList(key string) []string {
+	return splitList(key, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+// splitList reads the list setting key: a string is split where sep
+// returns true, a list keeps its elements. Entries are trimmed and empty
+// ones dropped; an unset key gives nil.
+func splitList(key string, sep func(rune) bool) []string {
 	var parts []string
 	switch v := viper.Get(key).(type) {
 	case nil:
 		return nil
 	case string:
-		parts = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+		parts = strings.FieldsFunc(v, sep)
 	default:
 		parts = viper.GetStringSlice(key)
 	}

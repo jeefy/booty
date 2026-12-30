@@ -378,8 +378,8 @@ func IsBootFile(name string) bool {
 // version pin set via the Web UI.
 const FlatcarPinFile = "flatcar_pin.txt"
 
-// AuthDir holds the session signing key and the audit log (relative to
-// DataDir).
+// AuthDir holds the session signing key, the notify token and the audit log
+// (relative to DataDir).
 const AuthDir = "auth"
 
 // LocalPathDir is the DataDir-relative tree that holds the
