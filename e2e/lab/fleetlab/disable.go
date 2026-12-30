@@ -15,7 +15,8 @@ const CleanupJob = "flightctl-cleanup"
 
 // JobCompleted reads `kubectl get events -o json` and reports whether Job
 // name has a Completed event newer than since. It also returns the reasons
-// of the Job's newer events, oldest first.
+// of the Job's newer events, oldest first. An event's time is the latest of
+// its creation, lastTimestamp, eventTime and series.lastObservedTime.
 func JobCompleted(raw []byte, name string, since time.Time) (bool, []string, error) {
 	var list struct {
 		Items []struct {
@@ -29,6 +30,9 @@ func JobCompleted(raw []byte, name string, since time.Time) (bool, []string, err
 			Reason        string    `json:"reason"`
 			LastTimestamp time.Time `json:"lastTimestamp"`
 			EventTime     time.Time `json:"eventTime"`
+			Series        *struct {
+				LastObservedTime time.Time `json:"lastObservedTime"`
+			} `json:"series"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -44,7 +48,11 @@ func JobCompleted(raw []byte, name string, since time.Time) (bool, []string, err
 			continue
 		}
 		at := it.Metadata.CreationTimestamp
-		for _, t := range []time.Time{it.LastTimestamp, it.EventTime} {
+		ts := []time.Time{it.LastTimestamp, it.EventTime}
+		if it.Series != nil {
+			ts = append(ts, it.Series.LastObservedTime)
+		}
+		for _, t := range ts {
 			if t.After(at) {
 				at = t
 			}

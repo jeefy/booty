@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -553,7 +554,11 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 		if err != nil {
 			c.Fatalf("%v", err)
 		}
-		if !slices.Contains(p8RepoTop(c, repo), "flightctl") {
+		top, err := p8RepoTop(c.Ctx(), l, repo)
+		if err != nil {
+			c.Fatalf("%v", err)
+		}
+		if !slices.Contains(top, "flightctl") {
 			c.Fatalf("the GitOps repo %s has no flightctl/ before the disable", repo)
 		}
 		since := time.Now().Add(-2 * time.Minute) // node1's clock may lag
@@ -564,7 +569,11 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 		deletionErrors := map[string]bool{}
 		err = labenv.Eventually(c.Ctx(), 10*time.Minute, 15*time.Second, func(ctx context.Context) error {
 			// The repo first: an Application seen afterwards existed then.
-			inGit := slices.Contains(p8RepoTop(c, repo), "flightctl")
+			top, err := p8RepoTop(ctx, l, repo)
+			if err != nil {
+				return err
+			}
+			inGit := slices.Contains(top, "flightctl")
 			raw, err := l.Node1.Kubectl(ctx, "-n", "argocd", "get", "applications.argoproj.io", "flightctl", "--ignore-not-found", "-o", "json")
 			if err != nil {
 				return err
@@ -579,17 +588,19 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 			early = early || !inGit
 			if msg, ok := app.Conditions["DeletionError"]; ok {
 				deletionErrors[msg] = true
-				return fmt.Errorf("argocd application flightctl (deleting: %t) has DeletionError %q", app.Deleting, msg)
 			}
-			return fmt.Errorf("argocd application flightctl still exists (deleting: %t, %s)", app.Deleting, app.State())
+			return fmt.Errorf("argocd application flightctl still exists (%s)", p8AppStatus(app))
 		})
-		if err != nil {
-			c.Fatalf("after the disable: %v", err)
+		// Errorf, not Fatalf: the item still reports the cleanup Job's
+		// events, which may tell why the Application stayed.
+		gone := err == nil
+		if !gone {
+			c.Errorf("after the disable: %v", err)
 		}
 		if early {
 			c.Errorf("flightctl/ left the GitOps repo while the Application still existed (F22)")
 		}
-		for msg := range deletionErrors {
+		for _, msg := range slices.Sorted(maps.Keys(deletionErrors)) {
 			c.Errorf("the Application had DeletionError %q before it was gone", msg)
 		}
 		ev, err := l.Node1.Kubectl(c.Ctx(), "-n", platform.FleetNamespace, "get", "events",
@@ -603,8 +614,15 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 		case !done:
 			c.Errorf("Job %s/%s has no Completed event since the disable (events %v): the chart's post-delete hook did not run", platform.FleetNamespace, fleetlab.CleanupJob, reasons)
 		}
-		err = labenv.Eventually(c.Ctx(), 3*time.Minute, 15*time.Second, func(context.Context) error {
-			if slices.Contains(p8RepoTop(c, repo), "flightctl") {
+		if !gone {
+			return // Booty keeps flightctl/ in Git while the Application exists
+		}
+		err = labenv.Eventually(c.Ctx(), 3*time.Minute, 15*time.Second, func(ctx context.Context) error {
+			top, err := p8RepoTop(ctx, l, repo)
+			if err != nil {
+				return err
+			}
+			if slices.Contains(top, "flightctl") {
 				return errors.New("flightctl/ is still in the GitOps repo")
 			}
 			return nil
@@ -615,15 +633,37 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 	})
 }
 
-// p8RepoTop returns the names at the top of the GitOps repo.
-func p8RepoTop(c *labtest.C, repo string) []string {
+// p8RepoTop returns the names at the top of the GitOps repo. It returns a
+// Gitea error, so that a poll retries it.
+func p8RepoTop(ctx context.Context, l *labtest.Lab, repo string) ([]string, error) {
 	var es []gitea.ContentEntry
-	p5Gitea(c, "/api/v1/repos/"+repo+"/contents?ref="+telemetrylab.GiteaBranch, &es)
+	if err := p5GiteaGet(ctx, l, "/api/v1/repos/"+repo+"/contents?ref="+telemetrylab.GiteaBranch, &es); err != nil {
+		return nil, err
+	}
 	names := make([]string, 0, len(es))
 	for _, e := range es {
 		names = append(names, e.Name)
 	}
-	return names
+	return names, nil
+}
+
+// p8AppStatus describes the flightctl Application for the fleet-disable
+// wait: its state, its last operation and its conditions (type: message),
+// sorted by type.
+func p8AppStatus(app fleetlab.App) string {
+	op := "no operation"
+	if app.OpPhase != "" {
+		op = fmt.Sprintf("last operation %s: %s", app.OpPhase, app.OpMessage)
+	}
+	conds := make([]string, 0, len(app.Conditions))
+	for _, t := range slices.Sorted(maps.Keys(app.Conditions)) {
+		conds = append(conds, t+": "+app.Conditions[t])
+	}
+	cond := "no conditions"
+	if len(conds) > 0 {
+		cond = "conditions " + strings.Join(conds, "; ")
+	}
+	return fmt.Sprintf("deleting: %t, %s, %s, %s", app.Deleting, app.State(), op, cond)
 }
 
 // p8Ready returns the phase state. It skips the item unless the images are

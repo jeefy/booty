@@ -547,15 +547,24 @@ func p5Jobs(c *labtest.C, action zfsv1.JobAction) []string {
 // (pkg/platform/bootstrap.go ensureGiteaAdminSecret). The credentials
 // reach curl on stdin, never in an argv.
 func p5Gitea(c *labtest.C, apiPath string, v any) {
+	if err := p5GiteaGet(c.Ctx(), c.Lab(), apiPath, v); err != nil {
+		c.Fatalf("%v", err)
+	}
+}
+
+// p5GiteaGet is p5Gitea for a poll: it returns the error, so that one
+// transient Gitea error does not end the item.
+func p5GiteaGet(ctx context.Context, l *labtest.Lab, apiPath string, v any) error {
 	script := `set -euo pipefail
 s() { ` + zfsK0s + ` -n gitea get secret gitea-admin -o "jsonpath={.data.$1}" | base64 -d; }
 u=$(s username)
 p=$(s password)
 printf 'user = "%s:%s"\n' "$u" "$p" | curl -fsS --max-time 30 -K - -H 'Accept: application/json' ` +
 		labenv.ShellQuote(platform.DefaultGiteaHostURL+apiPath)
-	if err := c.Lab().Node1.RunJSON(c.Ctx(), script, v); err != nil {
-		c.Fatalf("Gitea GET %s: %v", apiPath, err)
+	if err := l.Node1.RunJSON(ctx, script, v); err != nil {
+		return fmt.Errorf("Gitea GET %s: %w", apiPath, err)
 	}
+	return nil
 }
 
 // p5JSON encodes v for a Playwright env variable.
