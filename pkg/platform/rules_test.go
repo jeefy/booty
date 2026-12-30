@@ -39,12 +39,8 @@ func ruleExpr(t *testing.T, rule, name string) string {
 // nothing, and a CronJob that failed from its first run never alerted.
 func TestGitOpsRulesCronJobNeverSucceeded(t *testing.T) {
 	expr := ruleExpr(t, renderGitOpsRules(), "CronJobFailedNoRecovery")
-	for _, want := range []string{
-		"(kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time and (time() - kube_cronjob_status_last_schedule_time) > 300)",
-		" or (kube_cronjob_status_last_schedule_time unless on(namespace, cronjob) kube_cronjob_status_last_successful_time)",
-	} {
-		if !strings.Contains(expr, want) {
-			t.Errorf("CronJobFailedNoRecovery expr lacks %q:\n%s", want, expr)
-		}
+	want := "(kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time and (time() - kube_cronjob_status_last_schedule_time) > 300) or (kube_cronjob_status_last_schedule_time unless on(namespace, cronjob) kube_cronjob_status_last_successful_time)"
+	if strings.TrimSpace(expr) != want {
+		t.Errorf("CronJobFailedNoRecovery expr:\n got: %s\nwant: %s", strings.TrimSpace(expr), want)
 	}
 }

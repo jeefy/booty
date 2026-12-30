@@ -1081,8 +1081,11 @@ spec:
           # The second arm is a CronJob that has run but never succeeded:
           # it has no last_successful_time series for the first to compare.
           # It has no kube_cronjob_status_active guard: a failing Job stays
-          # active through its retries, past the next schedule, as the
-          # descheduler's did (B20), so the guard would hide that case.
+          # active through its retries, past the next schedule, so the
+          # guard would hide it. Nor does it repeat the first arm's 300s
+          # guard: on a CronJob scheduled every 10 minutes that guard holds
+          # for only half of each interval, so the rule's for: 15m would
+          # never be met.
           expr: (kube_cronjob_status_last_schedule_time > kube_cronjob_status_last_successful_time and (time() - kube_cronjob_status_last_schedule_time) > 300) or (kube_cronjob_status_last_schedule_time unless on(namespace, cronjob) kube_cronjob_status_last_successful_time)
           for: 15m
           labels:
