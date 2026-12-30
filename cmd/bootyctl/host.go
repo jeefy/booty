@@ -458,7 +458,7 @@ func newUpCmd() *cobra.Command {
 // upSummary is the closing message of `bootyctl up`. Every bootyctl line in
 // it must name a real command (TestUpSummaryCommandsExist).
 func upSummary(endpoint string, port int) string {
-	server := fmt.Sprintf("http://%s:%d", endpoint, port)
+	server := "http://" + net.JoinHostPort(endpoint, strconv.Itoa(port))
 	return fmt.Sprintf("\nSolo homelab is up!\n"+
 		"  UI:         %s/ui/\n"+
 		"  Bootstrap:  bootyctl --server %s platform bootstrap --watch\n"+
