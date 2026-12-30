@@ -17,14 +17,10 @@ import (
 	"github.com/jeefy/booty/pkg/platform"
 )
 
-// tftpKey is --tftp's viper key, spelled out so the tests also run against
-// a tree without config.TFTP.
-const tftpKey = "tftp"
-
 // freeUDPPort returns a UDP port that was free a moment ago.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	c, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	c, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +37,7 @@ func TestStartServersWithoutTFTP(t *testing.T) {
 	setFlag(t, config.DataDir, dir)
 	setFlag(t, config.HttpPort, 0)
 	setFlag(t, config.ProxyDHCP, false)
-	setFlag(t, tftpKey, false)
+	setFlag(t, config.TFTP, false)
 	port := freeUDPPort(t)
 	setFlag(t, config.TFTPPort, port)
 	pm, err := platform.Open(filepath.Join(dir, "platform"), platform.ModeOff, "")
@@ -103,14 +99,14 @@ func TestStartupWarnsProxyDHCPWithoutTFTP(t *testing.T) {
 
 	const warning = "--proxyDHCP with --tftp=false"
 	setFlag(t, config.ProxyDHCP, true)
-	setFlag(t, tftpKey, false)
+	setFlag(t, config.TFTP, false)
 	logStartupSettings(startupSettings{})
 	if !strings.Contains(buf.String(), warning) {
 		t.Fatalf("no %q warning:\n%s", warning, buf.String())
 	}
 
 	buf.Reset()
-	setFlag(t, tftpKey, true)
+	setFlag(t, config.TFTP, true)
 	logStartupSettings(startupSettings{})
 	if strings.Contains(buf.String(), warning) {
 		t.Fatalf("warned with TFTP on:\n%s", buf.String())
