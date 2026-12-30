@@ -20,9 +20,10 @@ import (
 	"github.com/jeefy/booty/pkg/config"
 )
 
-// TestNewAuthenticatorSplitsRoleEnvOnCommasAndSpaces: BOOTY_AUTH* and
-// BOOTY_OIDCSCOPES are lists split on commas and whitespace (A3). Not
-// parallel: it changes viper and the default logger.
+// TestNewAuthenticatorSplitsRoleEnvOnCommasAndSpaces: BOOTY_AUTHADMINS,
+// BOOTY_AUTHOPERATORS, BOOTY_AUTHVIEWERS and BOOTY_OIDCSCOPES are lists
+// split on commas and whitespace (A3). Not parallel: it changes viper and
+// the default logger.
 func TestNewAuthenticatorSplitsRoleEnvOnCommasAndSpaces(t *testing.T) {
 	config.LoadConfig()
 	p := authtest.New(t)
@@ -68,6 +69,42 @@ func TestNewAuthenticatorSplitsRoleEnvOnCommasAndSpaces(t *testing.T) {
 	}
 }
 
+// TestNewAuthenticatorEmptyEnvLists: with BOOTY_OIDCSCOPES unset the
+// default scopes are requested, and a BOOTY_AUTHADMINS of only separators
+// is no admins at all, so the no-admins warning is logged. Not parallel:
+// it changes viper, the environment and the default logger.
+func TestNewAuthenticatorEmptyEnvLists(t *testing.T) {
+	config.LoadConfig()
+	p := authtest.New(t)
+	setFlag(t, config.DataDir, t.TempDir())
+	setFlag(t, config.Auth, "oidc")
+	setFlag(t, config.OIDCIssuer, p.Issuer())
+	setFlag(t, config.OIDCClientID, "booty")
+	t.Setenv("BOOTY_AUTHADMINS", ",")
+	t.Setenv("BOOTY_OIDCSCOPES", "")
+	if err := os.Unsetenv("BOOTY_OIDCSCOPES"); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	a, err := newAuthenticator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := a.Mapping(); len(m.Admin) != 0 {
+		t.Errorf("admins = %q, want none", m.Admin)
+	}
+	out := buf.String()
+	for _, want := range []string{"no --authAdmins", `scopes="[openid profile email groups]"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %s", want, out)
+		}
+	}
+}
+
 // TestNewAuthenticatorTrustsOIDCCAFile: --oidcCAFile adds a private CA
 // for the issuer on top of the system roots (B10). Discovery is lazy, so
 // ClientConfig shows it: the device endpoint is empty when discovery fails.
@@ -106,12 +143,12 @@ func TestNewAuthenticatorTrustsOIDCCAFile(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	deviceEndpoint := func(caFile string) string {
+	deviceEndpoint := func(file string) string {
 		t.Helper()
-		setFlag(t, config.OIDCCAFile, caFile)
+		setFlag(t, config.OIDCCAFile, file)
 		a, err := newAuthenticator()
 		if err != nil {
-			t.Fatalf("--oidcCAFile=%q: %v", caFile, err)
+			t.Fatalf("--oidcCAFile=%q: %v", file, err)
 		}
 		return a.ClientConfig(context.Background()).DeviceAuthorizationEndpoint
 	}
@@ -123,6 +160,9 @@ func TestNewAuthenticatorTrustsOIDCCAFile(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "OIDC discovery failed") || !strings.Contains(buf.String(), "x509") {
 		t.Errorf("a failed discovery is not logged: %s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "caFile="+caFile) {
+		t.Errorf("the startup line does not log caFile=%s: %s", caFile, buf.String())
 	}
 
 	notPEM := filepath.Join(dir, "not-pem.pem")
