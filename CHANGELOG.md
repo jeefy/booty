@@ -178,6 +178,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `bootyctl platform dex --admin-password-hash` with the new password's
   bcrypt hash. As above, give the operator role only to users you trust
   with the cluster and its secrets.
+- **Only admins see the role lists in `GET /config`.** With
+  `--oidcIssuer`, `GET /config`, which needs only the viewer role and
+  which the web UI's Config page loads, listed the values of `authAdmins`,
+  `authOperators` and `authViewers` to every viewer and operator, although
+  `/auth/settings`, which serves the same mapping, needs the admin role.
+  The lists can name users as well as groups, the admin logins included:
+  the [Bundled Dex](docs/auth.md#bundled-dex) setup puts the static user's
+  email in `--authAdmins`. Below the admin role `GET /config` now shows
+  each list as `••••` when it is set. Admins, and every caller under
+  `--auth=none`, still see them. v1.1.x has no login. The lists hold no
+  credential, so nothing needs to be rotated, but if a build from before
+  this fix ran with OIDC, treat the names in them as known to everyone who
+  held the viewer or operator role.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and

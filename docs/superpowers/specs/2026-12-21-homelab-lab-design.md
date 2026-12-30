@@ -99,7 +99,7 @@ The IDs come from the review that ran alongside the lab mapping, and from writin
 - P1 is accepted as designed. `docs/booting.md:54` documents it, so it has no row.
 - Z13's `NotInstalled` slice lands in M0. The SMART source stays in Z13's own plan.
 - F8's `resume --override-image-check` is parity only.
-- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9–A12, F13–F22, P7–P9, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
+- The lab's own IDs have no row but are M0 work too, each with an issue: B15–B22, Z14–Z17, A9–A13, F13–F22, P7–P9, S8 and S9 (Appendix A). B22 starts with a lab item. S9 goes with S7's plan. F23 is a follow-up, not M0 work.
 
 ### M0b: v1.1.1 backport
 
@@ -448,7 +448,7 @@ This goes in `docs/releases/` with the release that carries #104.
 
 ## Appendix A: defect IDs
 
-The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes. A11 was found on 2026-12-26 by the review of the A6 fix and confirmed on 2026-12-29. A10 was found on 2026-12-28 by a review of what `/register` accepts without a login. P9 was found on 2026-12-28 by the lab's fresh run after the P6 fix. B26 was found on 2026-12-29 in node1's journal after the lab's `--from 1` run, whose checks all passed. A12 was found on 2026-12-29 by the review of the plan for the A11 fix.
+The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was checked against the code with file:line evidence, and many were reproduced with probe tests. Z8–Z12, F12, P5 and P6 were found while writing the lab plan, and each was checked by an independent verifier. B12, B13, S7 and Z13 were found by the M2 install-to-disk spike on 2026-12-22 and the assessment that followed it. B14 was found by the lab's first phase 1 run on 2026-12-23, and B15 and B16 once the B14 fix let every Application compare. Z14–Z16, F13 and F15–F21 were found by the lab's runs of phases 3 to 7, and F14, F18 and F20 are worked around by those runs. B17–B22, Z17, A9, F22, F23, P7, P8, S8 and S9 were found by the lab and by the M0 mapping that checked every ID against the code before the fixes. A11 was found on 2026-12-26 by the review of the A6 fix and confirmed on 2026-12-29. A10 was found on 2026-12-28 by a review of what `/register` accepts without a login. P9 was found on 2026-12-28 by the lab's fresh run after the P6 fix. B26 was found on 2026-12-29 in node1's journal after the lab's `--from 1` run, whose checks all passed. A12 was found on 2026-12-29 by the review of the plan for the A11 fix. A13 was found on 2026-12-29 by the research for the A12 fix.
 
 - **B (platform):**
   - B1: wrong `bootstrap` hint
@@ -505,6 +505,7 @@ The IDs come from the adversarial review of #104 on 2026-12-21. Each finding was
   - A10: with `--oidcIssuer`, `POST /register` below the operator role, even without a login, could add a new MAC as `role: control-plane`, and under `--controlPlane=managed` the boot endpoints then served that control-plane host's Ignition, with the cluster CA key and the bootstrap tokens, to anyone who knew the MAC. Such a request could also set a new host's `ignitionFile`
   - A11: with `--oidcIssuer`, `GET /platform/status`, which needs only the viewer role, returned the whole platform state, as did the replies of `/platform/config`, `/platform/bootstrap` and `/platform/promote` to an operator, so a viewer or an operator could read every value of the bundled Dex connector's `config`, such as an LDAP connector's `bindPW` (the connector's `clientSecret` was never in it)
   - A12: with `--oidcIssuer`, the same four routes also returned the bundled Dex's static user below the admin role, so a viewer or an operator could read its email (`addons.dex.adminEmail`) and the bcrypt hash of its password (`addons.dex.adminPasswordHash`)
+  - A13: with `--oidcIssuer`, `GET /config`, which needs only the viewer role, listed the values of `authAdmins`, `authOperators` and `authViewers`, so a viewer or an operator could read every group and user (`user:<name>`) named in them, the admin logins included, such as the bundled Dex's static user in the setup docs/auth.md shows (`/auth/settings`, which serves the same mapping, needs the admin role)
 - **F (fleet):**
   - F1: checklist approves before the fleet exists
   - F2: no pause API; suspension comes from batch thresholds

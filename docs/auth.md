@@ -43,7 +43,7 @@ On a host set up with `bootyctl up`, put these settings in
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
 | operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
-| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets), and, in the platform state, the Dex static user's email and password hash and the values of the Dex connector's `config` ([Bundled Dex](#bundled-dex)) |
+| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets), the values of `authAdmins`, `authOperators` and `authViewers` in `GET /config`, and, in the platform state, the Dex static user's email and password hash and the values of the Dex connector's `config` ([Bundled Dex](#bundled-dex)) |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
 `--authOperators`, `--authViewers` take groups, `user:<name>` or `*`; the
@@ -61,6 +61,11 @@ BOOTY_AUTHVIEWERS='*'
 
 Booty logs the parsed lists at startup:
 `API authentication enabled issuer=... clientID=booty caFile="" admins="[user:me@home.lan homelab-admins]" operators=[] viewers=[*] defaultRole=none scopes="[openid profile email groups]"`.
+
+`/auth/settings`, which returns the role mapping, needs the admin role.
+For a viewer or an operator, `GET /config` and the web UI's Config page
+show each of `authAdmins`, `authOperators` and `authViewers` as `••••`
+when it is set. With `--auth=none` every caller is an admin.
 
 Session key: `<dataDir>/auth/session.key` (deleting it logs everyone out).
 
