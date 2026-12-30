@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +87,52 @@ func servicePorts(svc map[string]any) []int {
 		if pm, ok := p.(map[string]any); ok {
 			if n, ok := pm["port"].(int); ok {
 				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// containerArgs returns the args of the named container of a rendered
+// workload (Deployment, DaemonSet or StatefulSet).
+func containerArgs(obj map[string]any, container string) []string {
+	spec, _ := obj["spec"].(map[string]any)
+	tmpl, _ := spec["template"].(map[string]any)
+	podSpec, _ := tmpl["spec"].(map[string]any)
+	containers, _ := podSpec["containers"].([]any)
+	for _, c := range containers {
+		cm, _ := c.(map[string]any)
+		if cm["name"] != container {
+			continue
+		}
+		raw, _ := cm["args"].([]any)
+		out := make([]string, 0, len(raw))
+		for _, a := range raw {
+			if s, ok := a.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// ruleVerbs returns the verbs a rendered (Cluster)Role grants on resource
+// in API group.
+func ruleVerbs(role map[string]any, group, resource string) []string {
+	rules, _ := role["rules"].([]any)
+	var out []string
+	for _, r := range rules {
+		rm, _ := r.(map[string]any)
+		groups, _ := rm["apiGroups"].([]any)
+		resources, _ := rm["resources"].([]any)
+		if !slices.Contains(groups, any(group)) || !slices.Contains(resources, any(resource)) {
+			continue
+		}
+		verbs, _ := rm["verbs"].([]any)
+		for _, v := range verbs {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
 			}
 		}
 	}

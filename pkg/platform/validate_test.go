@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,9 +76,10 @@ func yamlDecode(b []byte) (map[string]any, error) {
 	return out, err
 }
 
-// Only metallb ignores differences (E2). Every other Application applies its
-// desired state as-is, so the shared renderers must not carry these options.
-func TestOnlyMetalLBIgnoresDifferences(t *testing.T) {
+// fullyEnabledRepo renders a GitOps repo with every optional Application
+// enabled, for the tests that check a property across all Applications.
+func fullyEnabledRepo(t *testing.T) map[string][]byte {
+	t.Helper()
 	st := fleetState()
 	st.Networking.MetalLBPool = "10.0.0.200-10.0.0.210"
 	st.Monitoring = MonitoringPrometheus
@@ -89,6 +91,13 @@ func TestOnlyMetalLBIgnoresDifferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return files
+}
+
+// Only metallb ignores differences (E2). Every other Application applies its
+// desired state as-is, so the shared renderers must not carry these options.
+func TestOnlyMetalLBIgnoresDifferences(t *testing.T) {
+	files := fullyEnabledRepo(t)
 	if _, ok := files["argocd-apps/metallb.yaml"]; !ok {
 		t.Fatal("metallb Application not rendered")
 	}
@@ -104,5 +113,41 @@ func TestOnlyMetalLBIgnoresDifferences(t *testing.T) {
 	}
 	if n < 20 {
 		t.Fatalf("checked only %d other Applications, want at least 20", n)
+	}
+}
+
+// TestOnlyDemocraticCSIAppsSkipServerSideDiff keeps the Server-Side Diff
+// opt-out of defect Z5 to the two democratic-csi Applications. Every other
+// Application of a fully enabled repo keeps Argo CD's default, the
+// Server-Side Diff (B14), and every Application, the two included, still
+// applies with ServerSideApply=true.
+func TestOnlyDemocraticCSIAppsSkipServerSideDiff(t *testing.T) {
+	files := fullyEnabledRepo(t)
+	optOut := map[string]bool{"argocd-apps/democratic-csi-dataset.yaml": true, "argocd-apps/democratic-csi-zvol.yaml": true}
+	for p := range optOut {
+		if _, ok := files[p]; !ok {
+			t.Fatalf("%s not rendered", p)
+		}
+	}
+	n := 0
+	for p, b := range files {
+		if !strings.HasPrefix(p, "argocd-apps/") {
+			continue
+		}
+		n++
+		var app argoAppMeta
+		if err := yaml.Unmarshal(b, &app); err != nil {
+			t.Fatalf("%s: %v\n%s", p, err, b)
+		}
+		got, has := app.Metadata.Annotations[compareOptionsAnnotation]
+		if want := optOut[p]; has != want {
+			t.Errorf("%s: has annotation %s %v (%q), want %v", p, compareOptionsAnnotation, has, got, want)
+		}
+		if !slices.Contains(app.Spec.SyncPolicy.SyncOptions, "ServerSideApply=true") {
+			t.Errorf("%s: syncOptions %q lack ServerSideApply=true", p, app.Spec.SyncPolicy.SyncOptions)
+		}
+	}
+	if n < 20 {
+		t.Fatalf("checked only %d Applications, want at least 20", n)
 	}
 }

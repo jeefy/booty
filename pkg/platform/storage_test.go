@@ -204,53 +204,7 @@ func TestSnapshotControllerChartRendersDistributedSnapshotting(t *testing.T) {
 	}
 }
 
-// containerArgs returns the args of the named container of a rendered
-// workload (Deployment, DaemonSet or StatefulSet).
-func containerArgs(obj map[string]any, container string) []string {
-	spec, _ := obj["spec"].(map[string]any)
-	tmpl, _ := spec["template"].(map[string]any)
-	podSpec, _ := tmpl["spec"].(map[string]any)
-	containers, _ := podSpec["containers"].([]any)
-	for _, c := range containers {
-		cm, _ := c.(map[string]any)
-		if cm["name"] != container {
-			continue
-		}
-		raw, _ := cm["args"].([]any)
-		out := make([]string, 0, len(raw))
-		for _, a := range raw {
-			if s, ok := a.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
-// ruleVerbs returns the verbs a rendered (Cluster)Role grants on resource
-// in API group.
-func ruleVerbs(role map[string]any, group, resource string) []string {
-	rules, _ := role["rules"].([]any)
-	var out []string
-	for _, r := range rules {
-		rm, _ := r.(map[string]any)
-		groups, _ := rm["apiGroups"].([]any)
-		resources, _ := rm["resources"].([]any)
-		if !slices.Contains(groups, any(group)) || !slices.Contains(resources, any(resource)) {
-			continue
-		}
-		verbs, _ := rm["verbs"].([]any)
-		for _, v := range verbs {
-			if s, ok := v.(string); ok {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
-// TestRenderStorageClassForceReplace checks Z5: a StorageClass's
+// TestRenderStorageClassForceReplace checks defect Z5: a StorageClass's
 // reclaimPolicy, like its provisioner, parameters and volumeBindingMode, is
 // immutable, so a changed reclaimPolicy reaches the cluster only when Argo
 // CD deletes and recreates the class. Replace=true alone is a PUT the API
@@ -283,8 +237,8 @@ func TestRenderStorageClassForceReplace(t *testing.T) {
 	}
 }
 
-// TestDemocraticCSIAppAppliesOutOfSyncOnly checks the other half of Z5: an
-// Argo CD sync applies every resource of an Application unless
+// TestDemocraticCSIAppAppliesOutOfSyncOnly checks the other half of defect
+// Z5: an Argo CD sync applies every resource of an Application unless
 // ApplyOutOfSyncOnly=true is set, so without it every sync of a
 // democratic-csi App would delete and recreate its Force=true,Replace=true
 // StorageClass, not only a sync that changes the class.
@@ -311,7 +265,7 @@ func TestDemocraticCSIAppAppliesOutOfSyncOnly(t *testing.T) {
 }
 
 // TestDemocraticCSIChartRendersClassSyncOptions renders the pinned
-// democratic-csi chart with Booty's values (Z5): the chart passes the
+// democratic-csi chart with Booty's values (defect Z5): the chart passes the
 // per-class annotations through, and its merge of the default-class
 // annotation keeps Booty's explicit "true" or "false".
 func TestDemocraticCSIChartRendersClassSyncOptions(t *testing.T) {
@@ -385,52 +339,6 @@ func TestDemocraticCSIAppsUseClientSideDiff(t *testing.T) {
 		if !slices.Contains(md.Finalizers, cascadeFinalizer) {
 			t.Errorf("%s: finalizers %q lack %s", f, md.Finalizers, cascadeFinalizer)
 		}
-	}
-}
-
-// TestOnlyDemocraticCSIAppsSkipServerSideDiff keeps the Server-Side Diff
-// opt-out of defect Z5 to the two democratic-csi Applications. Every other
-// Application of a fully enabled repo keeps Argo CD's default, the
-// Server-Side Diff (B14), and every Application, the two included, still
-// applies with ServerSideApply=true.
-func TestOnlyDemocraticCSIAppsSkipServerSideDiff(t *testing.T) {
-	st := fleetState()
-	st.Networking.MetalLBPool = "10.0.0.200-10.0.0.210"
-	st.Monitoring = MonitoringPrometheus
-	st.GiteaDB = GiteaDBPostgres
-	st.Addons.Fleet.Telemetry, st.Addons.Fleet.ImageChecks.Enabled = true, true
-	st.Addons.Backups.Enabled = true
-	st.Addons.Storage = StorageConfig{Enabled: true, ParentDataset: "tank/k8s", DefaultClass: StorageDefaultDataset, Zvol: true}
-	files, err := RenderGitOpsRepo(TemplateOptions{State: st})
-	if err != nil {
-		t.Fatal(err)
-	}
-	optOut := map[string]bool{"argocd-apps/democratic-csi-dataset.yaml": true, "argocd-apps/democratic-csi-zvol.yaml": true}
-	for p := range optOut {
-		if _, ok := files[p]; !ok {
-			t.Fatalf("%s not rendered", p)
-		}
-	}
-	n := 0
-	for p, b := range files {
-		if !strings.HasPrefix(p, "argocd-apps/") {
-			continue
-		}
-		n++
-		var app argoAppMeta
-		if err := yaml.Unmarshal(b, &app); err != nil {
-			t.Fatalf("%s: %v\n%s", p, err, b)
-		}
-		got, has := app.Metadata.Annotations[compareOptionsAnnotation]
-		if want := optOut[p]; has != want {
-			t.Errorf("%s: has annotation %s %v (%q), want %v", p, compareOptionsAnnotation, has, got, want)
-		}
-		if !slices.Contains(app.Spec.SyncPolicy.SyncOptions, "ServerSideApply=true") {
-			t.Errorf("%s: syncOptions %q lack ServerSideApply=true", p, app.Spec.SyncPolicy.SyncOptions)
-		}
-	}
-	if n < 20 {
-		t.Fatalf("checked only %d Applications, want at least 20", n)
 	}
 }
 

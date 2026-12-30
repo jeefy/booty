@@ -139,9 +139,11 @@ storageClasses:
   - name: %[5]s
     defaultClass: %[6]t
     # reclaimPolicy is immutable, like the class's provisioner, parameters
-    # and volumeBindingMode, so Argo CD deletes and recreates the class on
-    # any change to it. Existing PersistentVolumes keep their own reclaim
-    # policy. The chart marks only the default class, and Argo CD's diff
+    # and volumeBindingMode, so the class carries Force=true,Replace=true:
+    # Argo CD deletes and recreates the class on any change to the class,
+    # a chart bump or a --default-class change included. Existing
+    # PersistentVolumes keep their own reclaim policy.
+    # The chart marks only the default class, and Argo CD's diff
     # does not see an annotation that disappears, so every class says
     # "true" or "false": a --default-class change is a changed value.
     annotations:
