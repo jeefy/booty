@@ -43,7 +43,7 @@ On a host set up with `bootyctl up`, put these settings in
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
 | operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
-| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, and the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets) |
+| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets), and the values of the Dex connector's `config` in the platform state ([Bundled Dex](#bundled-dex)) |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
 `--authOperators`, `--authViewers` take groups, `user:<name>` or `*`; the
@@ -166,7 +166,13 @@ followed by `/callback`:
 Only the connector's `clientSecret` stays out of `config`: it comes from
 `BOOTY_DEX_CONNECTOR_SECRET` and lives only in Secret `dex/dex-connector`.
 Other secret settings, such as LDAP's `bindPW`, are stored with the rest of
-the config in Booty's state and in Git. Dex expands environment variables
+the config in Booty's state and in Git. Only an admin reads the values in
+`config` back through the API. For a viewer or an operator, the platform
+state in `GET /platform/status` and in the replies of `/platform/config`,
+`/platform/bootstrap` and `/platform/promote` keeps the connector's type,
+id and name and the keys, lists and objects of `config`, and shows every
+other value in `config` as `••••`. With `--auth=none` every caller is an
+admin. Dex expands environment variables
 (`$NAME`) in every string of the connector config, which is how it reads
 `clientSecret`, so a value with a literal `$`, such as an LDAP filter, is
 changed too.

@@ -148,6 +148,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   you did not register. If the Ignition of one may have been fetched,
   treat every key and token listed above as disclosed. Booty cannot
   rotate the cluster CA, so plan a rebuild with a new one.
+- **Only admins see the values in the Dex connector's `config`.** With
+  `--oidcIssuer`, `GET /platform/status`, which needs only the viewer role
+  and which the web UI loads, returned the whole platform state, so every
+  viewer and operator could read the `config` of the bundled Dex's
+  upstream connector, secret settings such as an LDAP connector's `bindPW`
+  included. The replies of `/platform/config`, `/platform/bootstrap` and
+  `/platform/promote` carried it to operators too. Below the admin role
+  all four now keep the connector's type, id and name and the keys, lists
+  and objects of its `config`, and show every other value in it as `••••`.
+  Admins, and every caller under `--auth=none`, still see the values. The
+  connector's `clientSecret` lives only in Secret `dex/dex-connector` and
+  was never in the state. v1.1.x has no platform. If a build from before
+  this fix had a secret in the connector's `config` while anyone held the
+  viewer or operator role, treat that secret as disclosed: change it at
+  its source, for example the LDAP bind account's password, and then send
+  the whole connector again as an admin. An operator can still deploy any
+  chart through the app catalog, so give the operator role only to users
+  you trust with the cluster and its secrets.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
