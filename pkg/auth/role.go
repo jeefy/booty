@@ -18,12 +18,14 @@ const (
 	// RoleNone may only reach public (machine) endpoints.
 	RoleNone Role = iota
 	// RoleViewer reads what the API serves, except the admin-only routes
-	// and the values of the Dex connector's config.
+	// and, in the platform state, the values of the Dex connector's config
+	// and the email and password hash of Dex's static user.
 	RoleViewer
 	// RoleOperator changes hosts, platform config, addons and ZFS.
 	RoleOperator
-	// RoleAdmin also reads the audit log, the auth settings and the values
-	// of the Dex connector's config.
+	// RoleAdmin also reads the audit log, the auth settings and, in the
+	// platform state, the values of the Dex connector's config and the
+	// email and password hash of Dex's static user.
 	RoleAdmin
 )
 

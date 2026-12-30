@@ -244,8 +244,46 @@ func TestStateRedactedMasksDexConnectorConfig(t *testing.T) {
 	}
 }
 
-// TestStateRedactedWithoutConnectorConfig: a state without a connector, or
-// with a connector without config, comes back as it is.
+// TestStateRedactedMasksDexStaticUser: Redacted masks the email and the
+// password hash of Dex's static user, with or without a connector and
+// with Dex on or off, and keeps them empty when Dex has no static user, so
+// a caller below admin still sees whether it has one. It leaves the state
+// alone (A12).
+func TestStateRedactedMasksDexStaticUser(t *testing.T) {
+	st := State{Mode: ModeSolo}
+	st.Addons.Dex = DexConfig{Enabled: true, BootyURL: "https://booty.lab.booty.test", AdminEmail: "admin@lab.booty.test", AdminPasswordHash: testHash}
+	got := st.Redacted()
+	if d := got.Addons.Dex; d.AdminEmail != RedactedValue || d.AdminPasswordHash != RedactedValue {
+		t.Errorf("redacted static user %q %q, want %q for both", d.AdminEmail, d.AdminPasswordHash, RedactedValue)
+	}
+	if d := st.Addons.Dex; d.AdminEmail != "admin@lab.booty.test" || d.AdminPasswordHash != testHash {
+		t.Errorf("Redacted changed the state's static user to %q %q", d.AdminEmail, d.AdminPasswordHash)
+	}
+	got.Addons.Dex.AdminEmail, got.Addons.Dex.AdminPasswordHash = st.Addons.Dex.AdminEmail, st.Addons.Dex.AdminPasswordHash
+	if !reflect.DeepEqual(got, st) {
+		t.Errorf("Redacted changed more than the static user: %+v", got.Addons.Dex)
+	}
+
+	st.Addons.Dex.Connector = typedDexConnector(t)
+	if d := st.Redacted().Addons.Dex; d.AdminEmail != RedactedValue || d.AdminPasswordHash != RedactedValue || d.Connector.Config["clientID"] != RedactedValue {
+		t.Errorf("redacted static user %q %q and clientID %v with a connector, want %q for all", d.AdminEmail, d.AdminPasswordHash, d.Connector.Config["clientID"], RedactedValue)
+	}
+
+	// Turning Dex off keeps the static user in the state.
+	st.Addons.Dex.Enabled = false
+	if d := st.Redacted().Addons.Dex; d.AdminEmail != RedactedValue || d.AdminPasswordHash != RedactedValue {
+		t.Errorf("redacted static user %q %q with Dex off, want %q for both", d.AdminEmail, d.AdminPasswordHash, RedactedValue)
+	}
+
+	st.Addons.Dex.AdminEmail, st.Addons.Dex.AdminPasswordHash = "", ""
+	if d := st.Redacted().Addons.Dex; d.AdminEmail != "" || d.AdminPasswordHash != "" {
+		t.Errorf("redacted Dex without a static user has %q %q, want both empty", d.AdminEmail, d.AdminPasswordHash)
+	}
+}
+
+// TestStateRedactedWithoutConnectorConfig: a state without a static user
+// and without a connector, or with a connector without config, comes back
+// as it is.
 func TestStateRedactedWithoutConnectorConfig(t *testing.T) {
 	st := State{Mode: ModeSolo}
 	if got := st.Redacted(); !reflect.DeepEqual(got, st) {

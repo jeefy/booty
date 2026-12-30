@@ -108,18 +108,26 @@ func cloneJSONValue(v any) any {
 	return v
 }
 
-// RedactedValue stands for every value of the Dex connector's config that
-// State.Redacted hides. GET /config masks secret settings the same way.
+// RedactedValue stands for each value State.Redacted hides. GET /config
+// masks secret settings the same way.
 const RedactedValue = "••••"
 
-// Redacted returns st with the Dex connector's config masked, for a caller
-// below the admin role (A11): every value in that config, at any depth,
-// reads RedactedValue, because it holds connector secrets such as LDAP's
-// bindPW. The keys, and the lists and objects around the values, stay.
-// Redacted masks nothing else: every other field of st comes back as it
-// is. The connector and its config are new copies, so st and the state it
-// came from are unchanged.
+// Redacted returns st as a caller below the admin role may read it. The
+// email and the password hash of Dex's static user each read RedactedValue
+// when set and stay empty when not, so the caller still sees whether Dex
+// has a static user (A12). Every value in the Dex connector's config, at
+// any depth, reads RedactedValue, because it holds connector secrets such
+// as LDAP's bindPW; the keys, and the lists and objects around the values,
+// stay (A11). Redacted masks nothing else: every other field of st comes
+// back as it is. The connector and its config are new copies, so st and
+// the state it came from are unchanged.
 func (st State) Redacted() State {
+	if st.Addons.Dex.AdminEmail != "" {
+		st.Addons.Dex.AdminEmail = RedactedValue
+	}
+	if st.Addons.Dex.AdminPasswordHash != "" {
+		st.Addons.Dex.AdminPasswordHash = RedactedValue
+	}
 	c := st.Addons.Dex.Connector
 	if c == nil || c.Config == nil {
 		return st
