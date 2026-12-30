@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
+	zexec "github.com/jeefy/booty/pkg/zfs/exec"
 )
 
 // addPartitionB gives fakeHost's USB disk sdb a partition sdb1, with its
@@ -203,5 +206,45 @@ func TestDesiredPoolListsImportOncePerInterval(t *testing.T) {
 	}
 	if c := reconciled(t, kube, "n1-tank"); c.Reason != "Importable" {
 		t.Errorf("Reconciled = %s/%s %q, want Importable", c.Status, c.Reason, c.Message)
+	}
+}
+
+// TestDesiredPoolImportListingFailureWarns checks that a failed zpool
+// import listing is logged at Warn, once per listing: the pool then counts
+// as not importable, so the Importable protection is off until the next
+// listing, and that should not show only at Debug.
+func TestDesiredPoolImportListingFailureWarns(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	r.Set("zpool import -d /dev/disk/by-id", nil, &zexec.ExitError{Cmd: "zpool", Code: 1, Stderr: "cannot discover pools: permission denied"})
+	kube.put(KindPool, "n1-tank", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "n1-tank"}, Spec: zfsv1.ZFSPoolSpec{NodeName: "n1", PoolName: "tank"}})
+	var logs bytes.Buffer
+	a.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx := context.Background()
+	// Two rounds within SMARTInterval: the second reuses the failed answer
+	// and does not list again.
+	for range 2 {
+		if err := a.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.ReconcileDesired(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var warns []string
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "level=WARN") {
+			warns = append(warns, line)
+		}
+	}
+	if len(warns) != 1 {
+		t.Fatalf("%d WARN lines, want 1:\n%s", len(warns), logs.String())
+	}
+	for _, want := range []string{"zpool import listing failed", "pool=tank", "cannot discover pools: permission denied"} {
+		if !strings.Contains(warns[0], want) {
+			t.Errorf("WARN line %q does not contain %q", warns[0], want)
+		}
+	}
+	if c := reconciled(t, kube, "n1-tank"); c.Reason != "NotImported" {
+		t.Errorf("Reconciled = %s/%s %q, want NotImported", c.Status, c.Reason, c.Message)
 	}
 }

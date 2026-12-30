@@ -9,6 +9,7 @@ import (
 	osexec "os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,5 +68,75 @@ func TestSmartctlMissing(t *testing.T) {
 		if got := smartctlMissing(tc.err); got != tc.want {
 			t.Errorf("%s: smartctlMissing(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
 		}
+	}
+}
+
+// TestRefreshSMARTLogsFailureOnce checks that a smartctl failure other than
+// a missing smartctl is logged once per device at Info, with the reason
+// smartctl gave, and at Debug after that, so a failing smartctl says why
+// without a line every SMARTInterval. The Info line says what the disk
+// reports meanwhile: its last good reading if it had one, else no SMART
+// data.
+func TestRefreshSMARTLogsFailureOnce(t *testing.T) {
+	const cmd = "smartctl -j -a -n standby /dev/disk/by-id/ata-DISK_A"
+	for _, tc := range []struct {
+		name     string
+		goodRead bool // one good read before smartctl starts failing
+		want     string
+	}{
+		{"no reading", false, "the disk reports no SMART data"},
+		{"kept reading", true, "the disk keeps its last SMART reading"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, r := newTestAgent(t)
+			var logs bytes.Buffer
+			a.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			d := Disk{ByID: "/dev/disk/by-id/ata-DISK_A"}
+			at := a.Now()
+			runs := 2
+			if tc.goodRead {
+				if info, err := a.refreshSMART(context.Background(), d, at); err != nil || info == nil {
+					t.Fatalf("good read: info %v, error %v", info, err)
+				}
+				at = at.Add(a.SMARTInterval)
+				runs++
+			}
+			r.Set(cmd, nil, &zexec.ExitError{Cmd: "smartctl", Code: 2, Stdout: []byte(`{"smartctl":{"messages":[{"string":"Unable to detect device type","severity":"error"}]}}`)})
+			for i := range 2 {
+				info, err := a.refreshSMART(context.Background(), d, at.Add(time.Duration(i)*a.SMARTInterval))
+				if err == nil || !strings.Contains(err.Error(), "Unable to detect device type") {
+					t.Fatalf("failing read #%d: error %v, want smartctl's reason", i+1, err)
+				}
+				if (info != nil) != tc.goodRead {
+					t.Fatalf("failing read #%d: info %v, want the kept reading: %v", i+1, info, tc.goodRead)
+				}
+			}
+			calls := 0
+			for _, c := range r.CallsSnapshot() {
+				if c == cmd {
+					calls++
+				}
+			}
+			if calls != runs {
+				t.Fatalf("%d smartctl runs, want %d (one per SMARTInterval)", calls, runs)
+			}
+			var infos, debugs []string
+			for line := range strings.Lines(logs.String()) {
+				switch {
+				case strings.Contains(line, "level=INFO"):
+					infos = append(infos, line)
+				case strings.Contains(line, "level=DEBUG"):
+					debugs = append(debugs, line)
+				}
+			}
+			if len(infos) != 1 || len(debugs) != 1 {
+				t.Fatalf("%d INFO and %d DEBUG lines, want 1 and 1:\n%s", len(infos), len(debugs), logs.String())
+			}
+			for _, want := range []string{"smartctl failed", tc.want, "device=/dev/disk/by-id/ata-DISK_A", "Unable to detect device type"} {
+				if !strings.Contains(infos[0], want) {
+					t.Errorf("INFO line %q does not contain %q", infos[0], want)
+				}
+			}
+		})
 	}
 }

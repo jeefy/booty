@@ -240,7 +240,7 @@ func (a *Agent) importable(ctx context.Context, pool string) bool {
 	}
 	names, err := zexec.ZpoolImportable(ctx, a.Runner, ByIDDir)
 	if err != nil {
-		a.logger().Debug("zpool import listing", "pool", pool, "error", err)
+		a.logger().Warn("zpool import listing failed; treating the pool as not importable until the next listing", "pool", pool, "error", err)
 	}
 	c = importCheck{at: now, importable: slices.Contains(names, pool)}
 	a.imports.mu.Lock()

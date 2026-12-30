@@ -95,10 +95,11 @@ type Agent struct {
 	// smartMissing warns once that the host has no smartctl.
 	smartMissing sync.Once
 
-	mu    sync.Mutex
-	smart map[string]smartEntry
-	snap  Snapshot
-	refs  objectRefs
+	mu          sync.Mutex
+	smart       map[string]smartEntry
+	smartLogged map[string]bool
+	snap        Snapshot
+	refs        objectRefs
 }
 
 type smartEntry struct {
@@ -307,7 +308,22 @@ func (a *Agent) refreshSMART(ctx context.Context, d Disk, now time.Time) (*zexec
 				a.logger().Warn("smartctl is not installed on the host: disks report no SMART data (SMARTAvailable False, reason NotInstalled)", "device", d.ByID, "error", err)
 			})
 		} else {
-			a.logger().Debug("smartctl", "device", d.ByID, "error", err)
+			a.mu.Lock()
+			first := !a.smartLogged[d.ByID]
+			if a.smartLogged == nil {
+				a.smartLogged = map[string]bool{}
+			}
+			a.smartLogged[d.ByID] = true
+			a.mu.Unlock()
+			if first {
+				msg := "smartctl failed; the disk reports no SMART data until it succeeds"
+				if e.info != nil {
+					msg = "smartctl failed; the disk keeps its last SMART reading until it succeeds"
+				}
+				a.logger().Info(msg, "device", d.ByID, "error", err)
+			} else {
+				a.logger().Debug("smartctl", "device", d.ByID, "error", err)
+			}
 		}
 		// Keep the last good reading (the disk may just be asleep).
 		info = e.info
