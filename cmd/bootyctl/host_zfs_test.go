@@ -15,9 +15,9 @@ import (
 	"github.com/jeefy/booty/pkg/platform"
 )
 
-// fakeZFSRoot points zfsHostRoot, for one test, at a new directory holding
-// the given directories, relative to it.
-func fakeZFSRoot(t *testing.T, dirs ...string) {
+// zfsRoot returns a new directory holding the given directories, relative
+// to it.
+func zfsRoot(t *testing.T, dirs ...string) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, d := range dirs {
@@ -25,6 +25,14 @@ func fakeZFSRoot(t *testing.T, dirs ...string) {
 			t.Fatal(err)
 		}
 	}
+	return root
+}
+
+// fakeZFSRoot points zfsHostRoot, for one test, at a new directory holding
+// the given directories, relative to it.
+func fakeZFSRoot(t *testing.T, dirs ...string) {
+	t.Helper()
+	root := zfsRoot(t, dirs...)
 	old := zfsHostRoot
 	t.Cleanup(func() { zfsHostRoot = old })
 	zfsHostRoot = root
@@ -40,6 +48,11 @@ func TestUpJoinHaveZFSFlag(t *testing.T) {
 		if f.Value.Type() != "bool" {
 			t.Errorf("bootyctl %s --zfs is a %s flag, want bool", name, f.Value.Type())
 		}
+		// kubelet applies join's labels only when the node first
+		// registers, and join does not patch the Node.
+		if name == "join" && !strings.Contains(f.Usage, "changes no label") {
+			t.Errorf("bootyctl join --zfs usage %q does not say a registered node keeps its label", f.Usage)
+		}
 	}
 }
 
@@ -53,13 +66,7 @@ func TestDetectZFS(t *testing.T) {
 		{"device only", []string{"dev/zfs"}, true},
 		{"neither", []string{"sys/module/ext4", "dev"}, false},
 	} {
-		root := t.TempDir()
-		for _, d := range tc.dirs {
-			if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := detectZFS(root); got != tc.want {
+		if got := detectZFS(zfsRoot(t, tc.dirs...)); got != tc.want {
 			t.Errorf("%s: detectZFS = %t, want %t", tc.name, got, tc.want)
 		}
 	}
@@ -112,20 +119,26 @@ func TestApplyZFSLabel(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
+		node    string
 		d       zfsDecision
 		patches []string
 		note    string
 	}{
-		{"label", zfsDecision{Label: true}, []string{`{"metadata":{"labels":{"booty.dev/zfs":"true"}}}`}, "Labelled node node1 booty.dev/zfs=true"},
-		{"--zfs=false", zfsDecision{Explicit: true}, []string{`{"metadata":{"labels":{"booty.dev/zfs":null}}}`}, "Removed label booty.dev/zfs from node node1"},
-		{"not detected", zfsDecision{}, nil, ""},
+		{"label", "node1", zfsDecision{Label: true}, []string{`{"metadata":{"labels":{"booty.dev/zfs":"true"}}}`}, "Labelled node node1 booty.dev/zfs=true"},
+		{"--zfs=false", "node1", zfsDecision{Explicit: true}, []string{`{"metadata":{"labels":{"booty.dev/zfs":null}}}`}, "Removed label booty.dev/zfs from node node1"},
+		{"not detected", "node1", zfsDecision{}, nil, ""},
+		// With no hostname there is no Node to patch: up prints how to
+		// do it by hand instead.
+		{"no hostname", "", zfsDecision{Label: true}, nil, "Hostname unknown; label this node booty.dev/zfs=true with kubectl"},
+		{"no hostname, --zfs=false", "", zfsDecision{Explicit: true}, nil, "Hostname unknown; remove the label booty.dev/zfs from this node with kubectl"},
+		{"no hostname, not detected", "", zfsDecision{}, nil, ""},
 	} {
 		api, client, _ := fake.New(t)
-		note, err := applyZFSLabel(ctx, client, "node1", tc.d)
+		note, err := applyZFSLabel(ctx, client, tc.node, tc.d)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got := api.Patches["/api/v1/nodes/node1"]; !slices.Equal(got, tc.patches) {
+		if got := api.Patches["/api/v1/nodes/"+tc.node]; !slices.Equal(got, tc.patches) {
 			t.Errorf("%s: patches = %q, want %q", tc.name, got, tc.patches)
 		}
 		if note != tc.note {
@@ -133,14 +146,24 @@ func TestApplyZFSLabel(t *testing.T) {
 		}
 	}
 
-	// A Node that has not registered yet gets the label from k0s --labels.
-	api, client, _ := fake.New(t)
-	api.Fail = http.StatusNotFound
-	note, err := applyZFSLabel(ctx, client, "node1", zfsDecision{Label: true})
-	if err != nil {
-		t.Fatalf("unregistered node: %v", err)
-	}
-	if want := "Node node1 has not registered yet; k0s labels it booty.dev/zfs=true when it does"; note != want {
-		t.Errorf("unregistered node: note = %q, want %q", note, want)
+	// A Node that has not registered yet gets the label from k0s --labels,
+	// and has no label for --zfs=false to remove.
+	for _, tc := range []struct {
+		name string
+		d    zfsDecision
+		note string
+	}{
+		{"unregistered node", zfsDecision{Label: true}, "Node node1 has not registered yet; k0s labels it booty.dev/zfs=true when it does"},
+		{"unregistered node, --zfs=false", zfsDecision{Explicit: true}, ""},
+	} {
+		api, client, _ := fake.New(t)
+		api.Fail = http.StatusNotFound
+		note, err := applyZFSLabel(ctx, client, "node1", tc.d)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if note != tc.note {
+			t.Errorf("%s: note = %q, want %q", tc.name, note, tc.note)
+		}
 	}
 }

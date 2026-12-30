@@ -620,7 +620,7 @@ func newJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&hostname, "hostname", "", "Hostname to register (defaults to local hostname)")
 	cmd.Flags().StringVar(&macAddr, "mac", "", "MAC address to register (defaults to primary NIC MAC)")
 	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
-	cmd.Flags().BoolVar(&zfs, "zfs", false, zfsUsage)
+	cmd.Flags().BoolVar(&zfs, "zfs", false, zfsJoinUsage)
 	cmd.Flags().BoolVar(&skipPreflight, "skip-preflight", false, "Continue even if preflight checks fail")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print join plan without enrolling or modifying the host")
 	cmd.Flags().BoolVar(&trustBootySum, "trust-booty-checksum", false, "When the published k0s checksum is unreachable (air-gapped), trust the one Booty supplies over plain HTTP")

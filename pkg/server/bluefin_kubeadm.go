@@ -90,7 +90,7 @@ func (s *Server) addBluefinKubeadmWorker(ctx context.Context, cfg *ign36.Config,
 func bluefinNodeLabels(exts []string) []string {
 	for _, e := range exts {
 		if e == hardware.ExtensionZFS {
-			return []string{platform.ZFSNodeLabel + "=true"}
+			return []string{platform.ZFSNodeLabelPair}
 		}
 	}
 	return nil

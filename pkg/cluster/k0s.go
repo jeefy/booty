@@ -202,7 +202,7 @@ func (m *Manager) k0sBootstrapSecrets() ([]byte, error) {
 // extension.
 func NodeLabels(host *hardware.Host) []string {
 	if slices.Contains(host.Extensions, hardware.ExtensionZFS) {
-		return []string{platform.ZFSNodeLabel + "=true"}
+		return []string{platform.ZFSNodeLabelPair}
 	}
 	return nil
 }

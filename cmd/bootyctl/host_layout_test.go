@@ -15,16 +15,19 @@ import (
 )
 
 // stubHostChecks fakes the host for one test. Preflight reports a root
-// Linux host with no problems, the detected layout is l, the SELinux
-// enforce file reads 1 when enforcing is true, and checkDestinations
-// returns errs. It returns the directories checkDestinations was asked
-// about. Tests using it must not run in parallel.
+// Linux host with no problems, the detected layout is l, no ZFS is
+// detected (zfsHostRoot is an empty directory; fakeZFSRoot after it
+// changes that), the SELinux enforce file reads 1 when enforcing is true,
+// and checkDestinations returns errs. It returns the directories
+// checkDestinations was asked about. Tests using it must not run in
+// parallel.
 func stubHostChecks(t *testing.T, l platform.Layout, enforcing bool, errs []string) *[]string {
 	t.Helper()
-	oldPreflight, oldCheck, oldLayout, oldEnforce := preflightHost, checkDestinations, hostLayout, selinuxEnforcePath
+	oldPreflight, oldCheck, oldLayout, oldEnforce, oldZFS := preflightHost, checkDestinations, hostLayout, selinuxEnforcePath, zfsHostRoot
 	t.Cleanup(func() {
-		preflightHost, checkDestinations, hostLayout, selinuxEnforcePath = oldPreflight, oldCheck, oldLayout, oldEnforce
+		preflightHost, checkDestinations, hostLayout, selinuxEnforcePath, zfsHostRoot = oldPreflight, oldCheck, oldLayout, oldEnforce, oldZFS
 	})
+	zfsHostRoot = t.TempDir()
 	preflightHost = func(string) preflightReport {
 		return preflightReport{OS: "linux", Arch: runtime.GOARCH, Hostname: "node2", IsRoot: true, HasSystem: true, CgroupsV2: true, FreeGB: 100}
 	}
