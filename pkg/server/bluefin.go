@@ -517,12 +517,23 @@ func (s *Server) renderBluefinNode(ctx context.Context, mac string, host *hardwa
 			addBluefinExtensions(&cfg, mac, release, exts)
 		}
 	}
+	var node *k0s.Node
 	if m := s.clusterManager; m != nil && m.Settings.Distribution == cluster.K0s {
-		node, err := m.K0sNodeFiles(ctx, hardware.Snapshot().Hosts, host, config.ServerHostPort(), mint)
+		var err error
+		node, err = m.K0sNodeFiles(ctx, hardware.Snapshot().Hosts, host, config.ServerHostPort(), mint)
 		if err != nil {
 			slog.Error("k0s node unavailable; serving the Bluefin node config without it", "mac", mac, "role", cluster.RoleOf(host), "error", err)
 		}
 		addK0sNode(&cfg, node)
+	}
+	if node == nil && slices.Contains(exts, hardware.ExtensionK0s) {
+		// The image's k0s-first-boot.service runs the k0s sysext without
+		// Booty's k0s node: outside --clusterDistribution=k0s, or when Booty
+		// renders none for the host (an external control plane's controller,
+		// a worker without a token, an error). Its k0s needs the inotify
+		// limits all the same; Booty's k0s node carries them otherwise.
+		f := k0s.InotifySysctlFile()
+		cfg.Storage.Files = append(cfg.Storage.Files, bluefinInlineFile(f.Path, f.Contents, f.Mode))
 	}
 	if s.bluefinJoinsKubeadm(mac, host) {
 		s.addBluefinKubeadmWorker(ctx, &cfg, mac, host, release, haveRelease, mint)

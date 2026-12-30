@@ -114,6 +114,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   authorized-keys entries and none of them worked. It is now split on
   commas and newlines only. The repeated `--sshAuthorizedKeys` flag and
   `--sshAuthorizedKeysFile` are unchanged.
+- **k0s nodes raise their inotify limits.** Booty set no inotify sysctl,
+  so k0s nodes kept the kernel's limit of 128 inotify instances per user.
+  k0s, containerd, the kubelet, the control plane and the pods that run
+  as root all count against root's, and a controller running the
+  platform holds about 140, so `inotify_init1` failed with "Too many
+  open files" and systemd could not start root's user manager. Every k0s
+  node now gets `/etc/sysctl.d/60-booty-inotify.conf`, which sets
+  `fs.inotify.max_user_instances` to 8192 and
+  `fs.inotify.max_user_watches` to 524288: PXE-booted Flatcar and Fedora
+  CoreOS nodes and Bluefin hosts with the `k0s` extension from their
+  Ignition config, and the hosts of `bootyctl up` and `bootyctl join`,
+  which apply it before they start k0s. The kernel sizes
+  `max_user_watches` from memory, so on hosts with more than about
+  64 GiB the file lowers it; [Managed k0s](docs/cluster.md#managed-k0s)
+  shows how to keep the higher value and how to add the file to nodes
+  set up earlier (#197).
 
 ### Security
 

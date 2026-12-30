@@ -54,7 +54,9 @@ func addKubeadmSysextToFixture(t *testing.T, dir string) {
 // their pools at boot, which gives the zfs host the two zfs-import links,
 // and when the install unit started reporting the finished install (P9),
 // which gives the installing host's booty-install.service --reboot=no,
-// SuccessAction=reboot and the report to /bluefin/<mac>/installed.
+// SuccessAction=reboot and the report to /bluefin/<mac>/installed, and
+// when k0s nodes started raising the inotify limits (#197), which gives
+// the k0s host /etc/sysctl.d/60-booty-inotify.conf.
 func TestBluefinNodeWithoutKubeadmJoinIsByteIdentical(t *testing.T) {
 	srv, dir := newTestServer(t)
 	installBluefinFixture(t, dir)

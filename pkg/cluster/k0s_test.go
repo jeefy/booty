@@ -78,7 +78,7 @@ func TestK0sNodeFilesManaged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", mac, err)
 		}
-		if n.Role != k0s.Worker || len(n.Files) != 2 || k0sToken(n) == "" {
+		if n.Role != k0s.Worker || len(n.Files) != 3 || k0sToken(n) == "" {
 			t.Fatalf("%s: %+v", mac, n)
 		}
 		join, err := token.ParseK0s(strings.TrimSpace(k0sToken(n)))

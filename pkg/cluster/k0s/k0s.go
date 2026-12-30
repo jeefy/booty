@@ -79,6 +79,11 @@ const (
 	// writes its mirror config into.
 	RegistryConfigDir = "/etc/containerd/certs.d"
 
+	// SysctlDir is where systemd-sysctl.service reads the local sysctl
+	// drop-ins from; InotifySysctlDropIn is Booty's file in it.
+	SysctlDir           = "/etc/sysctl.d"
+	InotifySysctlDropIn = SysctlDir + "/60-booty-inotify.conf"
+
 	ScriptDir          = "/opt/booty"
 	ClusterReadyScript = ScriptDir + "/cluster-ready.sh"
 
@@ -299,7 +304,7 @@ func Render(o Options) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n.Files = append(n.Files, ContainerdRegistryFile())
+	n.Files = append(n.Files, ContainerdRegistryFile(), InotifySysctlFile())
 	sort.Slice(n.Files, func(i, j int) bool { return n.Files[i].Path < n.Files[j].Path })
 	return n, nil
 }
@@ -322,6 +327,27 @@ const containerdRegistryDropIn = `version = 3
 // RegistryConfigDir.
 func ContainerdRegistryFile() File {
 	return File{Path: ContainerdRegistryDropIn, Mode: 0o644, Contents: containerdRegistryDropIn}
+}
+
+// inotifySysctlDropIn raises the per-user inotify limits. The kernel allows
+// 128 instances per uid (fs.inotify.max_user_instances) and sizes
+// fs.inotify.max_user_watches from RAM. On a k0s controller with its
+// worker, root alone holds more than 128 instances: k0s, containerd and
+// its shims, the kubelet, the control plane, systemd and the containers
+// that run as root. Past the limit inotify_init1 fails with EMFILE and
+// systemd cannot start root's user manager. The file name's 60 is the
+// start of the range sysctl.d(5) recommends for /etc: it overrides the
+// OS's own drop-ins and yields to an administrator's later file.
+const inotifySysctlDropIn = `# Written by Booty: a k0s node needs more inotify instances and watches per user than the kernel's defaults.
+fs.inotify.max_user_instances = 8192
+fs.inotify.max_user_watches = 524288
+`
+
+// InotifySysctlFile is the sysctl drop-in every k0s node gets.
+// systemd-sysctl.service applies it at boot, before k0s starts; bootyctl up
+// and join, which run on a booted host, apply it themselves.
+func InotifySysctlFile() File {
+	return File{Path: InotifySysctlDropIn, Mode: 0o644, Contents: inotifySysctlDropIn}
 }
 
 func (n *Node) worker(o Options, p platform) error {

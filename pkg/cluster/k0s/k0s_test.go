@@ -239,7 +239,7 @@ func TestRenderWorker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := strings.Join(n.paths(), ","), ContainerdRegistryDropIn+","+TokenPath; got != want {
+		if got, want := strings.Join(n.paths(), ","), ContainerdRegistryDropIn+","+TokenPath+","+wantInotifyPath; got != want {
 			t.Fatalf("%s: worker files %s, want %s", os, got, want)
 		}
 		tf := n.file(t, TokenPath)

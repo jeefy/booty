@@ -241,8 +241,9 @@ func newUpCmd() *cobra.Command {
 					dataDir, endpoint, cniName, k0sVersion, monitoring, exposure)
 				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", upEnvFile, envContent)
 				_, _ = fmt.Fprintf(out, "\n--- /etc/systemd/system/%s ---\n%s", k0s.ControllerUnit, k0sUnit)
-				drop := k0s.ContainerdRegistryFile()
-				_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", drop.Path, drop.Contents)
+				for _, f := range []k0s.File{k0s.ContainerdRegistryFile(), k0s.InotifySysctlFile()} {
+					_, _ = fmt.Fprintf(out, "\n--- %s ---\n%s", f.Path, f.Contents)
+				}
 				_, _ = fmt.Fprintf(out, "\n--- /etc/systemd/system/%s ---\n%s", platform.BootyServiceUnit, bootyUnit)
 				return nil
 			}
@@ -322,6 +323,9 @@ func newUpCmd() *cobra.Command {
 			if err := writeK0sFile(out, k0s.ContainerdRegistryFile()); err != nil {
 				return err
 			}
+			if err := writeK0sFile(out, k0s.InotifySysctlFile()); err != nil {
+				return err
+			}
 			secretsYAML, err := renderK0sBootstrapSecrets(tokStore)
 			if err != nil {
 				return err
@@ -383,6 +387,7 @@ func newUpCmd() *cobra.Command {
 			if err := runSystemctl(ctx, "daemon-reload"); err != nil {
 				return err
 			}
+			applySysctl(ctx, out)
 			if err := runSystemctl(ctx, "enable", "--now", k0s.ControllerUnit); err != nil {
 				return err
 			}
@@ -516,8 +521,8 @@ func newJoinCmd() *cobra.Command {
 			}
 
 			if dryRun {
-				_, _ = fmt.Fprintf(out, "[dry-run] Would enroll %s (%s, arch=%s) against %s, install k0s to %s, write %s, and start %s\n",
-					hostname, macAddr, k0s.NormalizeArch(runtime.GOARCH), bootyURL, k0sBin, k0s.ContainerdRegistryDropIn, k0s.WorkerUnit)
+				_, _ = fmt.Fprintf(out, "[dry-run] Would enroll %s (%s, arch=%s) against %s, install k0s to %s, write %s and %s, apply the sysctl drop-ins, and start %s\n",
+					hostname, macAddr, k0s.NormalizeArch(runtime.GOARCH), bootyURL, k0sBin, k0s.ContainerdRegistryDropIn, k0s.InotifySysctlDropIn, k0s.WorkerUnit)
 				return nil
 			}
 
@@ -566,6 +571,9 @@ func newJoinCmd() *cobra.Command {
 			if err := writeK0sFile(out, k0s.ContainerdRegistryFile()); err != nil {
 				return err
 			}
+			if err := writeK0sFile(out, k0s.InotifySysctlFile()); err != nil {
+				return err
+			}
 			if err := writeFileMode(filepath.Join("/etc/systemd/system", k0s.WorkerUnit), []byte(workerUnit), 0o644); err != nil {
 				return err
 			}
@@ -583,6 +591,7 @@ func newJoinCmd() *cobra.Command {
 			if err := runSystemctl(ctx, "daemon-reload"); err != nil {
 				return err
 			}
+			applySysctl(ctx, out)
 			if err := runSystemctl(ctx, "enable", "--now", k0s.WorkerUnit); err != nil {
 				return err
 			}
@@ -744,6 +753,21 @@ func writeK0sFile(out io.Writer, f k0s.File) error {
 	}
 	return writeFileMode(f.Path, []byte(f.Contents), mode)
 }
+
+// applySysctl has systemd-sysctl.service apply the sysctl drop-ins again,
+// k0s.InotifySysctlFile among them, so that k0s starts with the raised
+// limits without a reboot. It applies every drop-in in the order
+// systemd-sysctl uses at boot, so an administrator's later file still
+// wins. A failure only warns: the drop-in applies at the next boot, and
+// join has already spent its enrollment token.
+func applySysctl(ctx context.Context, out io.Writer) {
+	if err := runSystemctl(ctx, "restart", sysctlService); err != nil {
+		_, _ = fmt.Fprintf(out, "WARN: %v; %s applies at the next boot\n", err, k0s.InotifySysctlDropIn)
+	}
+}
+
+// sysctlService applies /etc/sysctl.d and the other sysctl.d directories.
+const sysctlService = "systemd-sysctl.service"
 
 func runSystemctl(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "systemctl", args...)
