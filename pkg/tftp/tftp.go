@@ -47,7 +47,8 @@ type Config struct {
 	// DataDir confines every other request; empty means --dataDir.
 	DataDir string
 	// HardwareMap is the DataDir-relative hardware map filename denied over
-	// TFTP; empty means --hardwareMap.
+	// TFTP; empty means the hardwareMap setting (config.HardwareMap:
+	// BOOTY_HARDWAREMAP or HARDWARE_MAP).
 	HardwareMap string
 	// ServerHostPort is the host[:port] the booty.ipxe stub chains to; nil
 	// means config.ServerHostPort.

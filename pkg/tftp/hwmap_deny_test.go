@@ -3,6 +3,7 @@ package tftp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,8 +15,11 @@ func TestOpenDeniesAbsoluteHardwareMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHandler(Config{HardwareMap: "/hw.json"})
-	if r, err := h.open("hw.json"); err == nil {
+	r, err := h.open("hw.json")
+	if err == nil {
 		readAll(t, r)
 		t.Error("hw.json (the hardware map) must not be served over TFTP")
+	} else if !strings.Contains(err.Error(), "is not served") {
+		t.Errorf("error %q, want the deny list's \"is not served\"", err)
 	}
 }
