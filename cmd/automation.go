@@ -118,8 +118,8 @@ func init() {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("deploy-watchdog checked=%d degraded=%d reverted=%d closed_prs=%d skipped=%q\n",
-				res.CheckedApps, len(res.DegradedApps), len(res.RevertedCommits), len(res.ClosedFollowupPRs), res.SkippedReason)
+			fmt.Printf("deploy-watchdog checked=%d degraded=%d history_failed=%d reverted=%d closed_prs=%d skipped=%q\n",
+				res.CheckedApps, len(res.DegradedApps), len(res.HistoryFailed), len(res.RevertedCommits), len(res.ClosedFollowupPRs), res.SkippedReason)
 			return nil
 		},
 	}

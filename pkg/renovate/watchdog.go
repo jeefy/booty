@@ -86,6 +86,9 @@ type WatchdogResult struct {
 	RevertedCommits   []string
 	SkippedReason     string
 	ClosedFollowupPRs []int64
+	// HistoryFailed lists the apps whose health history could not be read;
+	// they were not reverted.
+	HistoryFailed []string
 }
 
 var prNumberRe = regexp.MustCompile(`\(#(\d+)\)`)
@@ -166,6 +169,7 @@ func RunDeployWatchdog(ctx context.Context, cfg WatchdogConfig) (WatchdogResult,
 		samples, err := backend.AppHistory(ctx, appName, WatchdogSustained+2*time.Minute)
 		if err != nil {
 			slog.Warn("deploy-watchdog: reading app health history failed; not reverting", "app", appName, "error", err)
+			res.HistoryFailed = append(res.HistoryFailed, appName)
 			continue
 		}
 		if !isSustainedDegraded(samples, now, WatchdogSustained) {

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -181,6 +182,9 @@ func TestDeployWatchdogLogsHistoryErrors(t *testing.T) {
 	}
 	if len(res.RevertedCommits) != 0 {
 		t.Fatalf("RevertedCommits = %v, want none", res.RevertedCommits)
+	}
+	if want := []string{"jellyfin"}; !slices.Equal(res.HistoryFailed, want) {
+		t.Errorf("HistoryFailed = %v, want %v", res.HistoryFailed, want)
 	}
 	out := buf.String()
 	for _, want := range []string{"level=WARN", "app=jellyfin", "monitor history returned 401"} {
