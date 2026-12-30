@@ -100,10 +100,7 @@ func consoleMetadata(r *http.Request) fleet.ConsoleMetadata {
 		// With a terminal the agent runs `sudo --login`. Without one it
 		// runs `sudo --non-interactive -- <command>`, and with no command
 		// sudo only prints its usage (F17). A login shell reads stdin.
-		m.Command = &struct {
-			Command string   `json:"command,omitempty"`
-			Args    []string `json:"args,omitempty"`
-		}{Command: "/bin/sh", Args: []string{"-l"}}
+		m.Command = &fleet.ConsoleCommand{Command: "/bin/sh", Args: []string{"-l"}}
 	}
 	return m
 }

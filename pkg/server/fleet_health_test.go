@@ -91,4 +91,19 @@ func TestTelemetryConfigCarriesFleetCA(t *testing.T) {
 	if len(hooks) != 1 {
 		t.Errorf("the provider ships afterupdating hooks %v, want one that reloads the agent", hooks)
 	}
+
+	fk.Mu.Lock()
+	fk.EnrollmentCA = []byte("not a cert")
+	fk.Mu.Unlock()
+	if w := fleetDo(s, "GET", "/api/fleet/telemetryconfig", ""); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a bad enrollment CA: %d %s, want 503", w.Code, w.Body)
+	}
+	pm := telemetryPlatform(t)
+	if _, err := pm.UpdateConfig(func(st *platform.State) error { st.Addons.Fleet.Telemetry = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.setPlatformManager(pm)
+	if w := fleetDo(s, "GET", "/api/fleet/telemetryconfig", ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "telemetry is off") {
+		t.Errorf("telemetry off: %d %s, want 409 telemetry is off", w.Code, w.Body)
+	}
 }

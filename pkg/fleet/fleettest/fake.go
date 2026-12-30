@@ -44,6 +44,9 @@ type Server struct {
 	Approvals map[string]fleet.Approval
 	// DenyCSR makes the CSR endpoint answer 403.
 	DenyCSR bool
+	// EnrollmentCA is the enrollment config's certificate-authority-data
+	// (nil: the server certificate).
+	EnrollmentCA []byte
 	// Rendered overrides a device's rendered spec (default: its spec).
 	Rendered map[string]json.RawMessage
 	// Decommissions records decommission targets by device.
@@ -527,8 +530,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		notFound(w)
 	case parts[0] == "enrollmentconfig" && get:
+		ca := s.EnrollmentCA
+		if ca == nil {
+			ca = s.CAPEM()
+		}
 		write(w, 200, map[string]any{"enrollment-service": map[string]any{
-			"service":                map[string]string{"server": "https://agent-api.fleet.home.lan", "certificate-authority-data": base64.StdEncoding.EncodeToString(s.CAPEM())},
+			"service":                map[string]string{"server": "https://agent-api.fleet.home.lan", "certificate-authority-data": base64.StdEncoding.EncodeToString(ca)},
 			"authentication":         map[string]string{"client-certificate-data": "", "client-key-data": ""},
 			"enrollment-ui-endpoint": "https://ui.fleet.home.lan",
 		}})

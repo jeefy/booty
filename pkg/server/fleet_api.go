@@ -240,7 +240,7 @@ func fleetDecide(s *Server, c *fleet.Client, w http.ResponseWriter, r *http.Requ
 	}
 	if !approve {
 		// Flight Control ignores an approval with approved: false (F15).
-		e, err := c.DenyEnrollmentRequest(ctx, name, "denied by "+auth.Actor(r)+" via Booty", s.now())
+		e, err = c.DenyEnrollmentRequest(ctx, name, "denied by "+auth.Actor(r)+" via Booty", s.now())
 		if err != nil {
 			fleetError(w, err)
 			return

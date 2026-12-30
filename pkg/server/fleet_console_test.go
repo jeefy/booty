@@ -148,20 +148,41 @@ func TestConsoleMetadataNoTTYRunsShell(t *testing.T) {
 	}
 
 	// Through the relay: Flight Control gets the command, and the
-	// console.start entry an admin reads (JSON) records tty and the
-	// command.
-	e := newConsoleEnv(t, time.Minute, time.Hour)
-	conn, st := e.dial(t, "/api/fleet/devices/ws1/console?reason=script&tty=false", bearerHdr(e.tokens[auth.RoleOperator]))
-	if conn == nil {
-		t.Fatalf("dial = %d", st)
-	}
-	start := waitAudit(t, e, "console.start")
-	if sess := e.fk.ConsoleSessions(); len(sess) != 1 || sess[0].Metadata.Command == nil || sess[0].Metadata.Command.Command != "/bin/sh" {
-		t.Errorf("upstream sessions %+v, want one with the command /bin/sh", sess)
-	}
-	b, err := json.Marshal(start)
-	if err != nil || !strings.Contains(string(b), `"tty":false,"command":"/bin/sh -l"`) {
-		t.Errorf("console.start %s (%v), want \"tty\":false,\"command\":\"/bin/sh -l\"", b, err)
+	// console.start and console.stop entries an admin reads (JSON) record
+	// tty and the command.
+	for _, tc := range []struct {
+		tty, want string
+		wantTTY   bool
+	}{
+		{"false", `"tty":false,"command":"/bin/sh -l"`, false},
+		{"0", `"tty":false,"command":"/bin/sh -l"`, false},
+		{"1", `"tty":true`, true},
+	} {
+		e := newConsoleEnv(t, time.Minute, time.Hour)
+		conn, st := e.dial(t, "/api/fleet/devices/ws1/console?reason=script&tty="+tc.tty, bearerHdr(e.tokens[auth.RoleOperator]))
+		if conn == nil {
+			t.Fatalf("tty=%s: dial = %d", tc.tty, st)
+		}
+		start := waitAudit(t, e, "console.start")
+		var sess []fleettest.ConsoleSession
+		for range 100 {
+			if sess = e.fk.ConsoleSessions(); len(sess) > 0 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if len(sess) != 1 || sess[0].Metadata.TTY != tc.wantTTY || (sess[0].Metadata.Command != nil) == tc.wantTTY ||
+			!tc.wantTTY && (sess[0].Metadata.Command.Command != "/bin/sh" || !slices.Equal(sess[0].Metadata.Command.Args, []string{"-l"})) {
+			t.Errorf("tty=%s: upstream sessions %+v, want one with TTY %v and, without a TTY, the command /bin/sh -l", tc.tty, sess, tc.wantTTY)
+		}
+		_ = conn.Close()
+		stop := waitAudit(t, e, "console.stop")
+		for _, en := range []auth.AuditEntry{start, stop} {
+			b, err := json.Marshal(en)
+			if err != nil || !strings.Contains(string(b), tc.want) || (tc.wantTTY && strings.Contains(string(b), `"command"`)) {
+				t.Errorf("tty=%s: %s %s (%v), want %s", tc.tty, en.Event, b, err, tc.want)
+			}
+		}
 	}
 }
 

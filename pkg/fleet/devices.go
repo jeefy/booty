@@ -201,13 +201,16 @@ func orRoot(p string) string {
 // ConsoleMetadata is flightctl's DeviceConsoleSessionMetadata, sent as
 // the "metadata" query parameter of the console WebSocket.
 type ConsoleMetadata struct {
-	Term              string        `json:"term,omitempty"`
-	InitialDimensions *TerminalSize `json:"initialDimensions,omitempty"`
-	Command           *struct {
-		Command string   `json:"command,omitempty"`
-		Args    []string `json:"args,omitempty"`
-	} `json:"command,omitempty"`
-	TTY bool `json:"tty,omitempty"`
+	Term              string          `json:"term,omitempty"`
+	InitialDimensions *TerminalSize   `json:"initialDimensions,omitempty"`
+	Command           *ConsoleCommand `json:"command,omitempty"`
+	TTY               bool            `json:"tty,omitempty"`
+}
+
+// ConsoleCommand is the command a console session without a terminal runs.
+type ConsoleCommand struct {
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
 }
 
 // TerminalSize is a terminal's size in cells (flightctl encodes it with
