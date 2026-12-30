@@ -179,8 +179,8 @@ func TestTFTPDenied(t *testing.T) {
 	}
 	for out, want := range map[string]string{
 		tftpOutServed:  "was served",
-		tftpOutMissing: "is not served",
-		tftpOutTimeout: "is not served",
+		tftpOutMissing: "tftp failed, but not with",
+		tftpOutTimeout: "tftp failed, but not with",
 		"rc=0\n":       "exited 0",
 		"oops\n":       "no rc= line",
 	} {

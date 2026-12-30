@@ -821,35 +821,59 @@ func p4LocalPathVolume(c *labtest.C) {
 
 // p4LocalPathNotServed puts a canary volume where hosts set up before the
 // local-path move keep their volumes and checks that node1's Booty serves
-// none of it: /data/ answers 404, TFTP refuses it with the deny list, and
-// the template editor rejects its name. It removes the canary again.
+// none of it: /data/ answers 404 for the canary but serves a control file
+// at the data dir's root, TFTP refuses the canary with the deny list, and
+// the template editor rejects its name. It removes the canary and the
+// control file again.
 func p4LocalPathNotServed(c *labtest.C) {
 	l := c.Lab()
 	legacy := path.Join(platform.DefaultDataDir, config.LocalPathDir)
 	vol := path.Join(legacy, p4LocalCanary)
 	file := path.Join(vol, "config.yaml")
 	rel := strings.TrimPrefix(file, platform.DefaultDataDir+"/")
-	secret := p4Marker + "-local-path-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	secret := p4Marker + "-local-path-" + suffix
+	// control is at the data dir's root, outside every tree
+	// config.DeniedDataPathFor denies, so /data/ serves it.
+	control := path.Join(platform.DefaultDataDir, "lab-p4-control-"+suffix+".txt")
+	controlMarker := p4Marker + "-control-" + suffix
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx()), 2*time.Minute)
 		defer cancel()
 		// rmdir keeps legacy when it holds real volumes, as on a host
 		// set up before the move.
-		if _, err := l.Node1.Run(ctx, "rm -rf "+labenv.ShellQuote(vol)+"; rmdir "+labenv.ShellQuote(legacy)+" 2>/dev/null || true"); err != nil {
-			c.Errorf("remove the canary %s: %v", vol, err)
+		if _, err := l.Node1.Run(ctx, "rm -rf "+labenv.ShellQuote(vol)+" "+labenv.ShellQuote(control)+" && { rmdir "+labenv.ShellQuote(legacy)+" 2>/dev/null || true; }"); err != nil {
+			c.Errorf("remove the canary %s and the control file %s: %v", vol, control, err)
 		}
 	}()
 	zfsSh(c, l.Node1, labenv.WriteFileScript(file, "booty-lab: "+secret+"\n", 0o600))
+	zfsSh(c, l.Node1, labenv.WriteFileScript(control, "booty-lab: "+controlMarker+"\n", 0o644))
 
+	controlURL, err := bootstrap.DataURL(labenv.Node1Booty, control)
+	if err != nil {
+		c.Fatalf("%v", err)
+	}
+	if code, body := p4Get(c, controlURL, ""); code != http.StatusOK || !strings.Contains(body, controlMarker) {
+		c.Fatalf("GET %s: status %d body %.300q; want 200 with %q, or the 404 below proves nothing", controlURL, code, body, controlMarker)
+	}
 	target, err := bootstrap.DataURL(labenv.Node1Booty, file)
 	if err != nil {
 		c.Fatalf("%v", err)
 	}
+	ok := true
 	if code, body := p4Get(c, target, ""); code != http.StatusNotFound || strings.Contains(body, secret) {
 		c.Errorf("GET %s: status %d, canary in the body %t; want 404", target, code, strings.Contains(body, secret))
+		ok = false
 	}
 
 	p4Apply(c, zfslab.HostNetworkPodYAML(p4NS, p4TFTPPod, labenv.Node1.Name, platform.LocalPathHelperImage))
+	// The delete after the TFTP reads reports a failure; this one also
+	// removes the host-network pod when the item ends early.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx()), 3*time.Minute)
+		defer cancel()
+		_, _ = l.Node1.Kubectl(ctx, "-n", p4NS, "delete", "pod", p4TFTPPod, "--ignore-not-found", "--wait=true", "--timeout=3m")
+	}()
 	p4PodReady(c, p4TFTPPod)
 	// pkg/tftp always serves the booty.ipxe stub, so a pass there shows
 	// that the probe reaches node1's TFTP server.
@@ -858,6 +882,7 @@ func p4LocalPathNotServed(c *labtest.C) {
 	}
 	if err := bootstrap.TFTPDenied(p4Exec(c, p4TFTPPod, bootstrap.TFTPGetScript("127.0.0.1", rel)), secret); err != nil {
 		c.Errorf("TFTP %s on node1: %v", rel, err)
+		ok = false
 	}
 	zfsKubectl(c, "-n", p4NS, "delete", "pod", p4TFTPPod, "--ignore-not-found", "--wait=true", "--timeout=3m")
 
@@ -867,9 +892,10 @@ func p4LocalPathNotServed(c *labtest.C) {
 	editor := labenv.Node1Booty + "/config/template?name=" + url.QueryEscape(rel)
 	if code, body := p4Get(c, editor, p2AdminToken(c)); code != http.StatusBadRequest || !strings.Contains(body, "not a template") || strings.Contains(body, secret) {
 		c.Errorf("GET %s as the admin: status %d body %.300q, want 400 \"not a template\"", editor, code, body)
+		ok = false
 	}
-	if !c.Failed() {
-		c.Logf("canary %s: /data/ 404, TFTP \"is not served\", template editor 400", file)
+	if ok {
+		c.Logf("canary %s: /data/ 404 (control %s 200), TFTP \"is not served\", template editor 400", file, control)
 	}
 }
 
