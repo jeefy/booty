@@ -62,28 +62,34 @@ func staticUserFor(masked bool) (email, hash string) {
 	return dexAdminEmail, dexAdminHash
 }
 
-// newLDAPDexPlatform is a solo platform whose bundled Dex has a static
-// user and an LDAP connector with a bind password in its config.
-func newLDAPDexPlatform(t *testing.T) *platform.Manager {
+// newDexPlatform is a solo platform whose bundled Dex has a static user
+// and the connector c, nil for none.
+func newDexPlatform(t *testing.T, c *platform.DexConnector) *platform.Manager {
 	t.Helper()
 	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "10.77.0.10")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cfg platform.DexConnectorConfig
-	if err := json.Unmarshal([]byte(fullLDAPConfig), &cfg); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := pm.UpdateConfig(func(st *platform.State) error {
 		st.Networking.MetalLBPool = "10.77.0.200-10.77.0.220"
 		st.Addons.Dex = platform.DexConfig{Enabled: true, BootyURL: "https://booty.lab.booty.test",
-			AdminEmail: dexAdminEmail, AdminPasswordHash: dexAdminHash,
-			Connector: &platform.DexConnector{Type: "ldap", ID: "ldap", Name: "LDAP", Config: cfg}}
+			AdminEmail: dexAdminEmail, AdminPasswordHash: dexAdminHash, Connector: c}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	return pm
+}
+
+// newLDAPDexPlatform is newDexPlatform with an LDAP connector that has a
+// bind password in its config.
+func newLDAPDexPlatform(t *testing.T) *platform.Manager {
+	t.Helper()
+	var cfg platform.DexConnectorConfig
+	if err := json.Unmarshal([]byte(fullLDAPConfig), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	return newDexPlatform(t, &platform.DexConnector{Type: "ldap", ID: "ldap", Name: "LDAP", Config: cfg})
 }
 
 // jsonAt decodes body and returns the value under keys; nil if the last
@@ -152,6 +158,15 @@ func checkDexStaticUser(t *testing.T, what, body string, masked bool, path ...st
 	}
 }
 
+// checkWholeStaticUser fails unless d holds Dex's static user whole: its
+// real email and password hash.
+func checkWholeStaticUser(t *testing.T, what string, d platform.DexConfig) {
+	t.Helper()
+	if d.AdminEmail != dexAdminEmail || d.AdminPasswordHash != dexAdminHash {
+		t.Errorf("%s: static user %q %q, want %q %q", what, d.AdminEmail, d.AdminPasswordHash, dexAdminEmail, dexAdminHash)
+	}
+}
+
 // checkStoredLDAPConfig fails unless the stored connector config and the
 // stored static user are whole.
 func checkStoredLDAPConfig(t *testing.T, pm *platform.Manager) {
@@ -160,9 +175,7 @@ func checkStoredLDAPConfig(t *testing.T, pm *platform.Manager) {
 	if got, _ := json.Marshal(d.Connector.Config); string(got) != fullLDAPConfig {
 		t.Errorf("stored connector config %s, want %s", got, fullLDAPConfig)
 	}
-	if d.AdminEmail != dexAdminEmail || d.AdminPasswordHash != dexAdminHash {
-		t.Errorf("stored static user %q %q, want %q %q", d.AdminEmail, d.AdminPasswordHash, dexAdminEmail, dexAdminHash)
-	}
+	checkWholeStaticUser(t, "stored", d)
 }
 
 // TestPlatformStatusMasksDexConnectorBelowAdmin: GET /platform/status
@@ -189,7 +202,8 @@ func TestPlatformStatusMasksDexConnectorBelowAdmin(t *testing.T) {
 }
 
 // TestPlatformStatusShowsDexConnectorWithoutAuth: with --auth=none every
-// caller is an admin and reads the whole connector config.
+// caller is an admin: it reads the whole connector config and Dex's static
+// user unmasked (A11, A12).
 func TestPlatformStatusShowsDexConnectorWithoutAuth(t *testing.T) {
 	h := NewHandler(Options{Platform: newLDAPDexPlatform(t)})
 	rec := httptest.NewRecorder()
@@ -204,18 +218,7 @@ func TestPlatformStatusShowsDexConnectorWithoutAuth(t *testing.T) {
 // and no connector, the setup docs/auth.md shows, GET /platform/status
 // shows the static user's email and password hash only to an admin (A12).
 func TestPlatformStatusMasksDexStaticUserWithoutConnector(t *testing.T) {
-	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "10.77.0.10")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pm.UpdateConfig(func(st *platform.State) error {
-		st.Networking.MetalLBPool = "10.77.0.200-10.77.0.220"
-		st.Addons.Dex = platform.DexConfig{Enabled: true, BootyURL: "https://booty.lab.booty.test",
-			AdminEmail: dexAdminEmail, AdminPasswordHash: dexAdminHash}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	pm := newDexPlatform(t, nil)
 	e := newAuthEnvWith(t, Options{Platform: pm})
 	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleAdmin} {
 		st, body := e.do(t, "GET", "/platform/status", e.tokens[role], nil)
@@ -224,9 +227,7 @@ func TestPlatformStatusMasksDexStaticUserWithoutConnector(t *testing.T) {
 		}
 		checkDexStaticUser(t, role.String()+" GET /platform/status", body, role < auth.RoleAdmin, "state")
 	}
-	if d := pm.State().Addons.Dex; d.AdminEmail != dexAdminEmail || d.AdminPasswordHash != dexAdminHash {
-		t.Errorf("stored static user %q %q, want %q %q", d.AdminEmail, d.AdminPasswordHash, dexAdminEmail, dexAdminHash)
-	}
+	checkWholeStaticUser(t, "stored", pm.State().Addons.Dex)
 }
 
 // TestPlatformStatusWithoutDexConnector: a viewer's status works without
@@ -362,7 +363,5 @@ func TestStateForMasksUnlessAdmin(t *testing.T) {
 	if got, _ := json.Marshal(st.Addons.Dex.Connector.Config); string(got) != fullLDAPConfig {
 		t.Errorf("stateFor changed the state: %s", got)
 	}
-	if d := st.Addons.Dex; d.AdminEmail != dexAdminEmail || d.AdminPasswordHash != dexAdminHash {
-		t.Errorf("stateFor changed the static user to %q %q", d.AdminEmail, d.AdminPasswordHash)
-	}
+	checkWholeStaticUser(t, "the state after stateFor", st.Addons.Dex)
 }

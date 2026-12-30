@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,11 +84,15 @@ func TestRegisterBelowOperatorCreatesOnlyWorkers(t *testing.T) {
 func TestRegisterOperatorSetsRoleAndIgnitionFile(t *testing.T) {
 	check := func(t *testing.T, name string, post func(body map[string]any) (int, string), mac string) {
 		t.Helper()
+		if st, resp := post(map[string]any{"mac": mac, "hostname": "cp", "os": "flatcar", "role": "worker"}); st != 200 {
+			t.Fatalf("%s: create = %d %s", name, st, resp)
+		}
+		if h, ok := hardware.Get(mac); !ok || h.IsControlPlane() || h.IgnitionFile != "" {
+			t.Fatalf("%s: created %+v (ok=%v)", name, h, ok)
+		}
 		body := map[string]any{"mac": mac, "hostname": "cp", "os": "flatcar", "role": "control-plane", "ignitionFile": "./config/cp.yaml"}
-		for i := 0; i < 2; i++ { // create, then update
-			if st, resp := post(body); st != 200 {
-				t.Fatalf("%s: POST /register #%d = %d %s", name, i+1, st, resp)
-			}
+		if st, resp := post(body); st != 200 {
+			t.Fatalf("%s: update = %d %s", name, st, resp)
 		}
 		if h, ok := hardware.Get(mac); !ok || !h.IsControlPlane() || h.IgnitionFile != "config/cp.yaml" {
 			t.Fatalf("%s: stored %+v (ok=%v)", name, h, ok)
@@ -99,7 +104,11 @@ func TestRegisterOperatorSetsRoleAndIgnitionFile(t *testing.T) {
 	}
 	srv, _ := newTestServer(t)
 	check(t, "--auth=none", func(b map[string]any) (int, string) {
-		r := do(t, "POST", srv.URL+"/register", fmt.Sprintf(`{"mac":%q,"hostname":%q,"os":%q,"role":%q,"ignitionFile":%q}`, b["mac"], b["hostname"], b["os"], b["role"], b["ignitionFile"]))
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := do(t, "POST", srv.URL+"/register", string(raw))
 		return r.status, r.body
 	}, "02:00:00:00:01:10")
 }

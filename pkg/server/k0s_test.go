@@ -48,6 +48,8 @@ func newK0sServer(t *testing.T, mode string) (*httptest.Server, *cluster.Manager
 
 // newK0sManager sets newK0sServer's k0s flags on the current test
 // configuration and builds the cluster Manager for them.
+// Call it after newTestServer or newAuthEnv: they reset the viper keys it
+// sets.
 func newK0sManager(t *testing.T, mode string) *cluster.Manager {
 	t.Helper()
 	viper.Set(config.ClusterDistribution, "k0s")

@@ -307,6 +307,11 @@ func TestMonitorHistoryAcceptsNotifyTokenUnderOIDC(t *testing.T) {
 			t.Errorf("%s: GET /monitor/apps/x/history = %d, want %d", c.name, got, c.want)
 		}
 	}
+	for _, p := range []string{"/hosts", "/cluster/kubeconfig", "/platform/status"} {
+		if st, _ := e.do(t, http.MethodGet, p, "nt", nil); st != http.StatusUnauthorized {
+			t.Errorf("GET %s with the notify token = %d, want 401", p, st)
+		}
+	}
 }
 
 // TestLogoutRefusesCrossOrigin: /auth/logout is public, so the handler
@@ -314,7 +319,9 @@ func TestMonitorHistoryAcceptsNotifyTokenUnderOIDC(t *testing.T) {
 // (SameSite=Lax) but must not clear the user's cookies either (A2).
 func TestLogoutRefusesCrossOrigin(t *testing.T) {
 	e := newAuthEnv(t)
-	post := func(origin string) (int, map[string]bool) {
+	// post returns the status, the cookies the answer clears and how many
+	// Set-Cookie headers it has.
+	post := func(origin string) (int, map[string]bool, int) {
 		t.Helper()
 		req, _ := http.NewRequest("POST", e.srv.URL+"/auth/logout", nil)
 		if origin != "" {
@@ -331,13 +338,17 @@ func TestLogoutRefusesCrossOrigin(t *testing.T) {
 				cleared[c.Name] = true
 			}
 		}
-		return res.StatusCode, cleared
+		return res.StatusCode, cleared, len(res.Header.Values("Set-Cookie"))
 	}
-	if st, cleared := post("https://evil.example"); st != http.StatusForbidden || len(cleared) != 0 {
-		t.Errorf("cross-origin logout = %d clearing %v, want 403 clearing nothing", st, cleared)
+	// Origin: null, as a sandboxed page sends, has no host and is refused
+	// like a foreign Origin.
+	for _, origin := range []string{"https://evil.example", "null"} {
+		if st, _, set := post(origin); st != http.StatusForbidden || set != 0 {
+			t.Errorf("logout with Origin %q = %d with %d Set-Cookie, want 403 and none", origin, st, set)
+		}
 	}
 	for _, origin := range []string{"", e.srv.URL} {
-		st, cleared := post(origin)
+		st, cleared, _ := post(origin)
 		if st != http.StatusNoContent || !cleared[auth.SessionCookie] || !cleared[auth.CSRFCookie] {
 			t.Errorf("logout with Origin %q = %d clearing %v, want 204 clearing both cookies", origin, st, cleared)
 		}
@@ -388,5 +399,24 @@ func TestDexIdentityNeedsAdmin(t *testing.T) {
 	}
 	if got := pm.State().Addons.Dex.AdminEmail; got != "ops@x" {
 		t.Errorf("after the admin's change adminEmail = %q, want ops@x", got)
+	}
+}
+
+// TestDexIdentityAllowedWithoutAuth: under --auth=none every caller is an
+// admin, so the Dex identity fields TestDexIdentityNeedsAdmin keeps from
+// an operator stay settable.
+func TestDexIdentityAllowedWithoutAuth(t *testing.T) {
+	_, dir := newTestServer(t)
+	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewHandler(Options{WebDir: dir, BootFiles: testBootFiles, Platform: pm}))
+	t.Cleanup(srv.Close)
+	if r := do(t, http.MethodPost, srv.URL+"/platform/config", `{"addons":{"dex":{"adminEmail":"a@lab.booty.test"}}}`); r.status != http.StatusOK {
+		t.Fatalf("POST /platform/config = %d %s, want 200", r.status, r.body)
+	}
+	if got := pm.State().Addons.Dex.AdminEmail; got != "a@lab.booty.test" {
+		t.Errorf("adminEmail = %q, want a@lab.booty.test", got)
 	}
 }
