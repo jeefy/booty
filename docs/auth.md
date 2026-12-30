@@ -43,7 +43,7 @@ On a host set up with `bootyctl up`, put these settings in
 |---|---|
 | viewer | every GET, `/config/template/validate`, ZFS reads and previews |
 | operator | everything that changes state (hosts, power, apps, alerts, platform, ZFS jobs, fleet enrollment, device labels/resume/decommission, remote console) |
-| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets), and the values of the Dex connector's `config` in the platform state ([Bundled Dex](#bundled-dex)) |
+| admin | `/cluster/kubeconfig`, `/auth/audit`, `/auth/settings`, the Dex login settings of `POST /platform/config` (`addons.dex` admin email, password hash, connector and secrets), and, in the platform state, the Dex static user's email and password hash and the values of the Dex connector's `config` ([Bundled Dex](#bundled-dex)) |
 
 Groups come from `--oidcGroupsClaim` (default `groups`). `--authAdmins`,
 `--authOperators`, `--authViewers` take groups, `user:<name>` or `*`; the
@@ -171,7 +171,9 @@ the config in Booty's state and in Git. Only an admin reads the values in
 state in `GET /platform/status` and in the replies of `/platform/config`,
 `/platform/bootstrap` and `/platform/promote` keeps the connector's type,
 id and name and the keys, lists and objects of `config`, and shows every
-other value in `config` as `••••`. With `--auth=none` every caller is an
+other value in `config` as `••••`. The static user's email and password
+hash read `••••` there too, when they are set, so a viewer still sees
+whether Dex has a static user. With `--auth=none` every caller is an
 admin. Dex expands environment variables
 (`$NAME`) in every string of the connector config, which is how it reads
 `clientSecret`, so a value with a literal `$`, such as an LDAP filter, is

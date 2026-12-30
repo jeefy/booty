@@ -166,6 +166,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the whole connector again as an admin. An operator can still deploy any
   chart through the app catalog, so give the operator role only to users
   you trust with the cluster and its secrets.
+- **Only admins see the bundled Dex's admin password hash.** With
+  `--oidcIssuer`, the same four routes also returned the email
+  (`addons.dex.adminEmail`) and the bcrypt password hash
+  (`addons.dex.adminPasswordHash`) of the bundled Dex's static user to
+  callers below the admin role, who now see each as `••••` when it is set.
+  Admins, and every caller under `--auth=none`, still see both. Whoever
+  read the hash can test password guesses against it offline, so if a
+  build from before this fix had a static user while anyone held the
+  viewer or operator role, give that user a new password: as an admin, run
+  `bootyctl platform dex --admin-password-hash` with the new password's
+  bcrypt hash. As above, give the operator role only to users you trust
+  with the cluster and its secrets.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
