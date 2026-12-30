@@ -25,8 +25,9 @@ const (
 	LocalPathHelperImage        = "busybox:1.37"
 	// LocalPathStorageDir holds the local-path volumes. It sits next to
 	// DefaultDataDir, not in it, so that no serving channel can reach the
-	// volumes; hosts set up before the move keep theirs in
-	// DefaultDataDir/local-path (config.LocalPathDir), which is denied.
+	// volumes. Volumes made before the move stay in DefaultDataDir/local-path
+	// (config.LocalPathDir), which is denied; the next bootyctl up or
+	// bootstrap step 1 points new claims here.
 	LocalPathStorageDir = "/var/lib/booty-local-path"
 )
 

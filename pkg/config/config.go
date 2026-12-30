@@ -417,7 +417,8 @@ func DeniedDataPathFor(p, hardwareMap string) bool {
 	}
 	// bin and libexec hold the binaries and node-health script of
 	// pkg/platform's VarLib install layout under the default data dir;
-	// LocalPathDir holds the cluster's volumes on homelab hosts.
+	// LocalPathDir holds the local-path volumes made before they moved to
+	// /var/lib/booty-local-path.
 	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", LocalPathDir} {
 		if rel == dir || strings.HasPrefix(rel, dir+"/") {
 			return true

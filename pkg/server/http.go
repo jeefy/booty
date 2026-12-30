@@ -382,8 +382,9 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // dataHandler serves DataDir read-only over /data/: no directory listings,
-// and Booty's own state files (hardware map, pin, temp files, a leftover
-// registry/ blob cache, the cluster CA and tokens) are hidden.
+// and every path config.DeniedDataPath denies (hardware map, pin, temp
+// files, and the registry/, cluster/, platform/, auth/, bin/, libexec/ and
+// local-path/ trees) is hidden.
 type dataHandler struct {
 	root  *os.Root
 	files http.Handler
