@@ -248,8 +248,10 @@ func TestFleetApplyOverrideWhileImageCheckRunning(t *testing.T) {
 	}
 	const img = "quay.io/os:new"
 
-	// Running: no override is 409, an override goes through.
-	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf", fleetImageBody("bf", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check running for "+img) {
+	// Running: no override is 409 and names the override, an override
+	// goes through.
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf", fleetImageBody("bf", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check running for "+img) ||
+		!strings.Contains(w.Body.String(), "type the image as imageCheckOverride") {
 		t.Fatalf("write without override while running: %d %s", w.Code, w.Body)
 	}
 	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf", fleetImageBody("bf", img, img)); w.Code != 200 {
@@ -262,11 +264,13 @@ func TestFleetApplyOverrideWhileImageCheckRunning(t *testing.T) {
 		t.Errorf("override audit while running: %+v (found %v), want reason %q", e, ok, "image check still running")
 	}
 
-	// Failed: the error is kept, so no override is 409 "failed" and an
-	// override goes through without a new check.
+	// Failed: the error is kept, so no override is 409 "failed" (naming
+	// image-check --force for the image) and an override goes through
+	// without a new check.
 	release()
 	waitImageCheck(t, s, img)
-	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf2", fleetImageBody("bf2", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check failed (registry denied)") {
+	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf2", fleetImageBody("bf2", img, "")); w.Code != 409 || !strings.Contains(w.Body.String(), "image check failed (registry denied)") ||
+		!strings.Contains(w.Body.String(), "bootyctl fleet image-check --force "+img) {
 		t.Fatalf("write without override after the check failed: %d %s", w.Code, w.Body)
 	}
 	if w := fleetDo(s, "PUT", "/api/fleet/fleets/bf2", fleetImageBody("bf2", img, img)); w.Code != 200 {

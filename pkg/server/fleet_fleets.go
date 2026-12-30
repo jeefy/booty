@@ -156,8 +156,8 @@ func fleetGet(c *fleet.Client, w http.ResponseWriter, r *http.Request, name stri
 // fleetBody is the body of POST /fleets and PUT /fleets/<name>.
 type fleetBody struct {
 	Fleet json.RawMessage `json:"fleet"`
-	// ImageCheckOverride (the new OS image, typed) rolls out an image
-	// the image check blocked; audited.
+	// ImageCheckOverride (the new OS image, typed) lets the write go
+	// through whatever the image check's state; audited.
 	ImageCheckOverride string `json:"imageCheckOverride,omitempty"`
 }
 
@@ -296,8 +296,8 @@ type confirmBody struct {
 	TemplateVersion string `json:"templateVersion,omitempty"`
 	// SuccessThreshold is the resume threshold ("" = last batch's).
 	SuccessThreshold string `json:"successThreshold,omitempty"`
-	// ImageCheckOverride (the OS image, typed) rolls back to an image
-	// the image check now blocks; audited.
+	// ImageCheckOverride (the new OS image, typed) lets the write go
+	// through whatever the image check's state; audited.
 	ImageCheckOverride string `json:"imageCheckOverride,omitempty"`
 }
 

@@ -115,8 +115,9 @@ type imageGate struct {
 	// image is the OS image to write: the digest the check scanned and
 	// verified ("" = leave the desired image as is).
 	image string
-	// overridden: the user typed the image to roll out a blocked one;
-	// audit once the write succeeded (auditOverride).
+	// overridden: the user typed the image, so the write goes through
+	// whatever the check's state (running, failed, blocked, no digest or
+	// passed); audit once the write succeeded (auditOverride).
 	overridden bool
 }
 
@@ -157,13 +158,13 @@ func (s *Server) gateImage(_ *http.Request, cur *fleet.Fleet, desired fleet.Flee
 	case override == img:
 		g.overridden = true
 	case rep.State == imagecheck.StateRunning:
-		g.stop, g.message = http.StatusConflict, "image check running for "+img+"; retry when it finishes"
+		g.stop, g.message = http.StatusConflict, "image check running for "+img+"; retry when it finishes, or type the image as imageCheckOverride to roll out anyway"
 	case rep.Passed() && rep.PinnedImage == "":
 		g.stop, g.message = http.StatusConflict, "image check did not resolve a digest for "+img+"; type the image as imageCheckOverride to roll out the tag anyway"
 	case rep.Passed():
 		return g
 	case rep.State == imagecheck.StateError:
-		g.stop, g.message = http.StatusConflict, "image check failed ("+rep.Error+"); type the image as imageCheckOverride to roll out anyway"
+		g.stop, g.message = http.StatusConflict, "image check failed ("+rep.Error+"); the result is kept for a few minutes: rerun it with bootyctl fleet image-check --force "+img+", or type the image as imageCheckOverride to roll out anyway"
 	default:
 		g.stop, g.message = http.StatusConflict, "image blocked: "+strings.Join(rep.Decision.Reasons, "; ")+"; type the image as imageCheckOverride to roll out anyway"
 	}
