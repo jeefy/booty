@@ -126,25 +126,25 @@ jobs:
           version: v2.15.0
 
       - name: golangci-lint (e2e)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           args: --build-tags=e2e ./e2e
 
       - name: golangci-lint (lab)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           args: --build-tags=lab ./e2e/lab/...
 
       - name: golangci-lint (live)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           args: --build-tags=live ./pkg/autopilot/report/
 
       - name: golangci-lint (zfsintegration)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           args: --build-tags=zfsintegration ./pkg/zfs/...
@@ -320,7 +320,7 @@ jobs:
 
       # The ZFS agent image (Dockerfile target zfs-agent): the agent plus
       # smartmontools, published next to every Booty tag as <tag>-zfs-agent
-      # (pkg/platform.ZFSAgentImage renders that name). It reads the Booty
+      # (pkg/platform.ZFSAgentImage derives that name). It reads the Booty
       # build's cache for the shared Go stage and writes its own scope, so
       # neither build evicts the other's layers.
       - name: Extract Docker metadata (ZFS agent)
