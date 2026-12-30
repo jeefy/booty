@@ -34,7 +34,7 @@ func validateTemplateRefs(spec map[string]any) []error {
 	check := func(where string, v any) {
 		s, _ := v.(string)
 		if err := checkTemplateRefs(s); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", where, err))
+			errs = append(errs, fmt.Errorf("spec.template.spec.%s: %w", where, err))
 		}
 	}
 	if os, ok := spec["os"].(map[string]any); ok {
@@ -46,9 +46,7 @@ func validateTemplateRefs(spec map[string]any) []error {
 		for _, r := range templatedRefs {
 			ref, _ := cfg[r.key].(map[string]any)
 			for _, f := range r.fields {
-				if ref != nil {
-					check(fmt.Sprintf("config[%d].%s.%s", i, r.key, f), ref[f])
-				}
+				check(fmt.Sprintf("config[%d].%s.%s", i, r.key, f), ref[f])
 			}
 		}
 		inline, _ := cfg["inline"].([]any)
@@ -79,14 +77,20 @@ func checkTemplateRefs(s string) error {
 	}
 	t := parse.New("t")
 	t.Mode = parse.SkipFuncCheck
-	if _, err := t.Parse(s, "", "", map[string]*parse.Tree{}); err != nil {
+	ts := map[string]*parse.Tree{}
+	if _, err := t.Parse(s, "", "", ts); err != nil {
 		return fmt.Errorf("invalid parameter syntax: %w", err)
 	}
-	return checkTemplateNodes(t.Root.Nodes, true, 0)
+	root := t
+	if d := ts["t"]; d != nil {
+		root = d
+	}
+	return checkTemplateNodes(root.Root.Nodes, true, 0)
 }
 
 // checkTemplateNodes checks nodes; root says whether the dot is the device.
-// Inside a with body it is not, so only $-rooted references are checked.
+// Inside a with body it is not: $-rooted references are checked, and a
+// dot-relative .metadata.* is rejected (use $.metadata).
 func checkTemplateNodes(nodes []parse.Node, root bool, depth int) error {
 	if depth > maxTemplateDepth {
 		return fmt.Errorf("template exceeds maximum nesting depth of %d", maxTemplateDepth)
