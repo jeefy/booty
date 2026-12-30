@@ -86,12 +86,12 @@ func newRootCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&o.listen, "listen", ":9850", "address for /healthz and /readyz")
 	f.StringVar(&o.nodeName, "node-name", os.Getenv("NODE_NAME"), "Kubernetes node this agent manages (default $NODE_NAME)")
-	f.BoolVar(&o.nsenter, "nsenter", true, "run host tools in the host mount namespace via `nsenter -t 1 -m --` (needs hostPID and privileged; with --host-root it is the host's nsenter)")
+	f.BoolVar(&o.nsenter, "nsenter", true, "run host tools in the host mount namespace via 'nsenter -t 1 -m --' (needs hostPID and privileged; with --host-root it is the host's nsenter)")
 	f.DurationVar(&o.probeTimeout, "probe-timeout", 5*time.Second, "timeout for the /readyz host tool probe")
 	f.BoolVar(&o.debug, "debug", false, "debug logging")
 	f.StringVar(&o.hostRoot, "host-root", "/", "host root as seen by the agent (/proc/1/root in the pod); when not / host tools are started chrooted there, through the host's /usr/bin/env")
 	f.DurationVar(&o.interval, "interval", time.Minute, "reconcile interval")
-	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk, and the longest a managed pool that stays not imported waits for its next zpool import listing")
+	f.DurationVar(&o.smartEvery, "smart-interval", 30*time.Minute, "how often SMART data is refreshed per disk; a managed pool that stays not imported is looked for with zpool import at most once per this interval")
 	f.StringVar(&o.exclude, "dataset-exclude", "", "regexp of dataset names not to adopt")
 	f.IntVar(&o.maxDatasets, "max-datasets", 500, "cap on datasets adopted per node (0: none)")
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
@@ -134,7 +134,7 @@ func run(ctx context.Context, o options, r zexec.Runner, smartctl string) error 
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter, "smartctl", smartctl)
+	log.Info("starting booty-zfs-agent", "version", version, "built", timestamp, "node", o.nodeName, "nsenter", o.nsenter, "hostRoot", o.hostRoot, "smartctl", smartctl)
 
 	a := &agent.Agent{Node: o.nodeName, Runner: r, Host: agent.Host{Root: o.hostRoot}, Log: log, SMARTInterval: o.smartEvery, MaxDatasets: o.maxDatasets, SSHDir: o.sshDir}
 	if o.exclude != "" {

@@ -11,7 +11,14 @@ import (
 	"time"
 
 	zexec "github.com/jeefy/booty/pkg/zfs/exec"
+	"github.com/spf13/pflag"
 )
+
+func TestNsenterUsageHasNoPlaceholder(t *testing.T) {
+	if name, _ := pflag.UnquoteUsage(newRootCmd().Flags().Lookup("nsenter")); name != "" {
+		t.Errorf("--nsenter usage has a value placeholder %q", name)
+	}
+}
 
 func TestHealthAndReady(t *testing.T) {
 	f := zexec.NewFakeRunner()
