@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jeefy/booty/e2e/lab/bootstrap"
+	"github.com/jeefy/booty/e2e/lab/fleetlab"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
 	"github.com/jeefy/booty/e2e/lab/zfslab"
@@ -263,7 +264,7 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	l.Item(t, "reclaim-class-change", 65*time.Minute, func(c *labtest.C) {
+	l.Item(t, "reclaim-class-change", 70*time.Minute, func(c *labtest.C) {
 		// Defect Z5: a StorageClass's reclaimPolicy is immutable, so the
 		// change reaches the cluster only because Argo CD deletes and
 		// recreates the classes (Force=true,Replace=true). Argo CD must
@@ -274,9 +275,9 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		// phase 4 set up.
 		//
 		// Worst case: 2 x (2m CLI + 10m classes + 2 x 3m Applications) =
-		// 36m, 2 x 5m p4Resync, 2 x 3m p4Refresh, 2 x 3m Applications and
-		// 1m for the deferred restore: 59m of the 65m. The kubectl reads
-		// in between take seconds.
+		// 36m, 2 x (3m idle + 5m sync) p4Resync, 2 x 3m p4Refresh, 2 x 3m
+		// Applications and 1m for the deferred restore: 65m of the 70m.
+		// The kubectl reads in between take seconds.
 		defer func() {
 			if !c.Failed() {
 				return
@@ -578,37 +579,43 @@ func p4Resync(c *labtest.C, app string) {
 	if err != nil {
 		c.Fatalf("%v", err)
 	}
-	start := time.Now().Add(-5 * time.Second)
-	zfsKubectl(c, "-n", "argocd", "patch", "applications.argoproj.io", app, "--type=merge", "-p", string(patch))
-	zfsWait(c, "the lab's sync of Application "+app, 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
-		var s struct {
-			Operation json.RawMessage `json:"operation"`
-			Status    struct {
-				OperationState struct {
-					Operation struct {
-						InitiatedBy struct {
-							Username string `json:"username"`
-						} `json:"initiatedBy"`
-					} `json:"operation"`
-					Phase     string    `json:"phase"`
-					Message   string    `json:"message"`
-					StartedAt time.Time `json:"startedAt"`
-				} `json:"operationState"`
-			} `json:"status"`
-		}
-		if err := zfsKubeJSON(ctx, l, &s, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json"); err != nil {
+	zfsWait(c, "Application "+app+" idle", p4AppWait, 5*time.Second, func(ctx context.Context) error {
+		a, err := p4App(ctx, l, app)
+		if err != nil {
 			return err
 		}
-		op := s.Status.OperationState
-		if (len(s.Operation) > 0 && string(s.Operation) != "null") || op.Operation.InitiatedBy.Username != p4SyncUser || !op.StartedAt.After(start) {
-			return fmt.Errorf("Argo CD has not finished the sync yet (last operation by %q, started %s: %s)", op.Operation.InitiatedBy.Username, op.StartedAt.Format(time.RFC3339), op.Phase)
-		}
-		if op.Phase != "Succeeded" {
-			return fmt.Errorf("the sync is %s: %s", op.Phase, op.Message)
+		if a.Requested || a.OpPhase == "Running" || a.OpPhase == "Terminating" {
+			return fmt.Errorf("operation by %q is %s", a.OpUser, a.OpPhase)
 		}
 		return nil
 	})
+	start := time.Now().Add(-5 * time.Second)
+	zfsKubectl(c, "-n", "argocd", "patch", "applications.argoproj.io", app, "--type=merge", "-p", string(patch))
+	var result fleetlab.App
+	zfsWait(c, "the lab's sync of Application "+app, 5*time.Minute, 5*time.Second, func(ctx context.Context) error {
+		a, err := p4App(ctx, l, app)
+		if err != nil {
+			return err
+		}
+		if a.Requested || a.OpUser != p4SyncUser || !a.OpStarted.After(start) {
+			return fmt.Errorf("Argo CD has not finished the sync yet (last operation by %q, started %s: %s)", a.OpUser, a.OpStarted.Format(time.RFC3339), a.OpPhase)
+		}
+		result = a
+		return nil
+	})
+	if result.OpPhase != "Succeeded" {
+		c.Fatalf("the lab's sync of Application %s is %s: %s", app, result.OpPhase, result.OpMessage)
+	}
 	c.Logf("the lab's sync of Application %s succeeded", app)
+}
+
+// p4App reads Argo CD Application app.
+func p4App(ctx context.Context, l *labtest.Lab, app string) (fleetlab.App, error) {
+	out, err := l.Node1.Kubectl(ctx, "-n", "argocd", "get", "applications.argoproj.io", app, "-o", "json")
+	if err != nil {
+		return fleetlab.App{}, err
+	}
+	return fleetlab.ParseApp([]byte(out))
 }
 
 // p4Bind creates claim (class "" for the default class) with a pod of the

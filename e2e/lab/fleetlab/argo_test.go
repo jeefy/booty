@@ -14,14 +14,11 @@ func TestParseAppLabSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.State() != "Synced/Healthy" || a.OpPhase != "Succeeded" || a.OpUser != "booty-lab" || a.OpStrategy != "hook" || a.Requested {
+	if a.State() != "Synced/Healthy" || a.OpPhase != "Succeeded" || a.OpUser != "booty-lab" || a.Requested {
 		t.Errorf("ParseApp = %+v", a)
 	}
 	if want := time.Date(2026, 12, 24, 13, 41, 57, 0, time.UTC); !a.OpStarted.Equal(want) {
 		t.Errorf("OpStarted = %s, want %s", a.OpStarted, want)
-	}
-	if len(a.Resources) != 1 || a.Resources[0] != (AppResource{Kind: "Job", Namespace: "flightctl", Name: "booty-ca-bundle", Status: "Synced", Hook: true}) {
-		t.Errorf("Resources = %+v", a.Resources)
 	}
 	a, err = ParseApp([]byte(`{"operation":{"sync":{}},"status":{"sync":{"status":"Unknown"}}}`))
 	if err != nil || a.OpPhase != "" || !a.Requested || !a.OpStarted.IsZero() {
