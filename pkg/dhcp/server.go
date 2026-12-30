@@ -40,8 +40,9 @@ type Server struct {
 // Without relay, port 67 only needs the clients' broadcast DISCOVERs, so
 // unless Listen is an IP address it binds 255.255.255.255: a DHCP server on
 // the same host (dnsmasq) then keeps the unicast renewals sent to its
-// wildcard socket. Relay mode gets unicast from the relay on 67, so it
-// binds 0.0.0.0 there; port 4011 always does.
+// wildcard socket. Relay mode gets unicast from the relay on 67, so there
+// port 67 binds like port 4011: the Listen IP if Listen is one, else
+// 0.0.0.0.
 func Start(c Config, errCh chan<- error) (*Server, error) {
 	c = c.withDefaults()
 	if err := c.validate(); err != nil {
@@ -186,7 +187,7 @@ func listen(target string, port int, broadcastOnly bool) (*net.UDPConn, error) {
 
 func describeListen(target string) string {
 	if target == "" {
-		return "0.0.0.0"
+		return "all interfaces"
 	}
 	return target
 }

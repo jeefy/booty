@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strconv"
 	"syscall"
 	"testing"
@@ -44,6 +45,76 @@ func TestPort67BindsLimitedBroadcastWithoutRelay(t *testing.T) {
 				t.Fatalf("Addrs = %v, want %v:%d and %v:%d", addrs, tc.want67, p67, tc.want4011, p4011)
 			}
 		})
+	}
+}
+
+// TestPort67BroadcastSocketReceivesBroadcast: the port 67 socket bound to
+// 255.255.255.255 still receives a limited broadcast, and a unicast to the
+// host does not reach it.
+func TestPort67BroadcastSocketReceivesBroadcast(t *testing.T) {
+	p67, _ := freePorts(t)
+	srv, err := listen("lo", p67, true)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skipf("SO_BINDTODEVICE needs Linux >= 5.7 or CAP_NET_RAW: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
+		var opErr error
+		if err := rc.Control(func(fd uintptr) {
+			if opErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1); opErr == nil {
+				opErr = syscall.BindToDevice(int(fd), "lo")
+			}
+		}); err != nil {
+			return err
+		}
+		return opErr
+	}}
+	pc, err := lc.ListenPacket(context.Background(), "udp4", "0.0.0.0:0")
+	if errors.Is(err, syscall.EPERM) {
+		t.Skipf("client SO_BINDTODEVICE needs Linux >= 5.7 or CAP_NET_RAW: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := pc.(*net.UDPConn)
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if _, err := client.WriteToUDP([]byte("discover"), &net.UDPAddr{IP: net.IPv4bcast, Port: p67}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	n, _, err := srv.ReadFromUDP(buf)
+	if err != nil || string(buf[:n]) != "discover" {
+		t.Fatalf("the broadcast socket must get the limited broadcast, got %q, %v", buf[:n], err)
+	}
+
+	if _, err := client.WriteToUDP([]byte("unicast"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: p67}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	n, _, err = srv.ReadFromUDP(buf)
+	if err == nil {
+		t.Fatalf("a unicast reached the broadcast socket: %q", buf[:n])
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("read after the unicast: want a timeout, got %v", err)
 	}
 }
 
