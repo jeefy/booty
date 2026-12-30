@@ -347,3 +347,9 @@ func TestVeleroBackupPods(t *testing.T) {
 		t.Error("non-JSON output decoded")
 	}
 }
+
+func TestIsVeleroMaintenancePod(t *testing.T) {
+	if !IsVeleroMaintenancePod("velero/repo-maintain-job-1") || IsVeleroMaintenancePod("lab/maintain-job-1") {
+		t.Error("IsVeleroMaintenancePod")
+	}
+}

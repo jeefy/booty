@@ -497,9 +497,15 @@ func VeleroBackupPods(data []byte) ([]string, error) {
 func VeleroMaintenancePods(pods []string) []string {
 	var out []string
 	for _, p := range pods {
-		if strings.HasPrefix(p, "velero/") && strings.Contains(p, "maintain-job-") {
+		if IsVeleroMaintenancePod(p) {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// IsVeleroMaintenancePod tells whether p ("namespace/name") is a Velero
+// repository-maintenance pod.
+func IsVeleroMaintenancePod(p string) bool {
+	return strings.HasPrefix(p, "velero/") && strings.Contains(p, "maintain-job-")
 }

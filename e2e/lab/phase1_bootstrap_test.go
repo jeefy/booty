@@ -823,8 +823,12 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if pv = strings.TrimSpace(pv); err != nil || pv == "" {
 			c.Fatalf("PVC %s/data is not bound (%q, %v)", ns, pv, err)
 		}
-		if path, err := l.Node1.Kubectl(ctx, "get", "pv", pv, "-o", "jsonpath={.spec.local.path}"); err != nil || strings.TrimSpace(path) == "" {
-			c.Errorf("B22: PV %s of the local-path claim %s/data is not a local volume (%v), and Velero's file-system backup skips hostPath PVs", pv, ns, err)
+		path, err := l.Node1.Kubectl(ctx, "get", "pv", pv, "-o", "jsonpath={.spec.local.path}")
+		if err != nil {
+			c.Fatalf("read PV %s: %v", pv, err)
+		}
+		if strings.TrimSpace(path) == "" {
+			c.Errorf("B22: PV %s of the local-path claim %s/data is not a local volume, and Velero's file-system backup skips hostPath PVs", pv, ns)
 		}
 		if _, err := l.Node1.Kubectl(ctx, "-n", ns, "exec", "holder", "--", "sh", "-c", "printf %s "+value+" > "+marker); err != nil {
 			c.Fatalf("write %s: %v", marker, err)
@@ -832,14 +836,18 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		if _, err := l.Node1.Run(ctx, bootstrap.ApplyScript(bootstrap.VeleroBackup(backup, ns))); err != nil {
 			c.Fatalf("create Backup %s: %v", backup, err)
 		}
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if out, err := l.Node1.Kubectl(cctx, "-n", "velero", "get", "podvolumebackups.velero.io", "-l", "velero.io/backup-name="+backup, "-o", "yaml"); err == nil {
+				c.Artifact("podvolumebackups.yaml", []byte(out))
+			} else {
+				c.Logf("list PodVolumeBackups: %v", err)
+			}
+		}()
 		p1WaitVelero(c, "backups.velero.io", "Backup", backup)
-		if out, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "podvolumebackups.velero.io", "-l", "velero.io/backup-name="+backup, "-o", "yaml"); err == nil {
-			c.Artifact("podvolumebackups.yaml", []byte(out))
-		} else {
-			c.Logf("list PodVolumeBackups: %v", err)
-		}
 		if phases, err := l.Node1.Kubectl(ctx, "-n", "velero", "get", "podvolumebackups.velero.io", "-l", "velero.io/backup-name="+backup, "-o", "jsonpath={.items[*].status.phase}"); err != nil {
-			c.Logf("list PodVolumeBackup phases: %v", err)
+			c.Errorf("list PodVolumeBackup phases of Backup %s: %v", backup, err)
 		} else if phases = strings.TrimSpace(phases); phases != "Completed" {
 			c.Errorf("B22: Backup %s has PodVolumeBackups in phases %q, want one Completed; see podvolumebackups.yaml", backup, phases)
 		}
@@ -875,7 +883,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 	// races nothing, so without the fix the Backup completes and lists it.
 	// The Backup is a plain one, not one made from a Schedule, so it counts
 	// toward no Argo CD Application's health. Then `velero backup delete`,
-	// which B25's upgrade note gives for a PartiallyFailed Backup, must
+	// the CHANGELOG's way (#188) to clear a PartiallyFailed Backup, must
 	// remove the Backup for good: the backup sync undoes a `kubectl delete`.
 	// Last, the velero Application must still be Synced and Healthy.
 	l.Item(t, "velero-maint-excluded", 40*time.Minute, func(c *labtest.C) {
@@ -1021,7 +1029,7 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		// The server pod is in every backup of namespace velero, so its entry
 		// shows that the resource list was read.
 		if !slices.ContainsFunc(listed, func(p string) bool {
-			return strings.HasPrefix(p, "velero/velero-") && !strings.Contains(p, "maintain-job-")
+			return strings.HasPrefix(p, "velero/velero-") && !bootstrap.IsVeleroMaintenancePod(p)
 		}) {
 			c.Errorf("Backup %s lists no Velero server pod (%q), so its resource list cannot show which pods it leaves out; see backup-describe.json", backup, listed)
 		}

@@ -148,7 +148,7 @@ spec:
 
 // VeleroBackup returns a velero.io/v1 Backup of namespace to the
 // BackupStorageLocation "default" Booty renders
-// (pkg/platform/addons_templates.go:205-256).
+// (pkg/platform/addons_templates.go renderVeleroValues).
 func VeleroBackup(name, namespace string) string {
 	return fmt.Sprintf(`apiVersion: velero.io/v1
 kind: Backup
