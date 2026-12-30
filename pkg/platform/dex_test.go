@@ -213,3 +213,46 @@ func TestStateCopiesDexConnectorConfig(t *testing.T) {
 		t.Errorf("reloaded config is %s, want %s", got, wantJSON)
 	}
 }
+
+// TestStateRedactedMasksDexConnectorConfig: Redacted masks every value of
+// the connector config at any depth, keeps its keys, lists and objects,
+// and leaves the state it was called on alone (A11).
+func TestStateRedactedMasksDexConnectorConfig(t *testing.T) {
+	st := State{Mode: ModeSolo}
+	st.Addons.Dex = DexConfig{Enabled: true, BootyURL: "https://booty.lab.booty.test", Connector: typedDexConnector(t)}
+	st.Addons.Dex.Connector.Config["bindPW"] = "lab-bind-pw"
+	st.Addons.Dex.Connector.Config["unset"] = nil
+	st.Addons.Dex.Connector.Config["scopes"] = []any{}
+	st.Addons.Dex.Connector.Config["claimMapping"] = map[string]any{}
+	before, _ := json.Marshal(st)
+
+	got := st.Redacted()
+	want := `{"bindPW":"••••","claimMapping":{},"clientID":"••••","limit":"••••","loadAllGroups":"••••","orgs":[{"name":"••••","teams":["••••"]}],"ratio":"••••","redirectURI":"••••","scopes":[],"unset":"••••"}`
+	if b, _ := json.Marshal(got.Addons.Dex.Connector.Config); string(b) != want {
+		t.Errorf("redacted connector config %s, want %s", b, want)
+	}
+	if c := got.Addons.Dex.Connector; c.Type != "github" || c.ID != "github" || c.Name != "GitHub" {
+		t.Errorf("redacted connector %+v, want github/github/GitHub", c)
+	}
+	if got.Addons.Dex.BootyURL != st.Addons.Dex.BootyURL || got.Mode != st.Mode {
+		t.Errorf("Redacted changed more than the connector config: %+v", got)
+	}
+	got.Addons.Dex.Connector.Config["orgs"].([]any)[0].(map[string]any)["name"] = "changed"
+	got.Addons.Dex.Connector.Name = "changed"
+	if after, _ := json.Marshal(st); string(after) != string(before) {
+		t.Errorf("Redacted or a change to its result changed the state:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// TestStateRedactedWithoutConnectorConfig: a state without a connector, or
+// with a connector without config, comes back as it is.
+func TestStateRedactedWithoutConnectorConfig(t *testing.T) {
+	st := State{Mode: ModeSolo}
+	if got := st.Redacted(); !reflect.DeepEqual(got, st) {
+		t.Errorf("Redacted without Dex = %+v", got)
+	}
+	st.Addons.Dex = DexConfig{Enabled: true, Connector: &DexConnector{Type: "ldap", ID: "ldap", Name: "LDAP"}}
+	if got := st.Redacted(); !reflect.DeepEqual(got, st) {
+		t.Errorf("Redacted with a connector without config = %+v", got.Addons.Dex.Connector)
+	}
+}

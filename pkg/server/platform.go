@@ -54,7 +54,7 @@ func (s *Server) handlePlatformStatusRequest(w http.ResponseWriter, r *http.Requ
 	}
 	st := s.effectivePlatformState()
 	resp := platformStatusResponse{
-		State:        st,
+		State:        stateFor(r, st),
 		CanPromote:   st.Mode == platform.ModeSolo,
 		CanDowngrade: false,
 		K0sCached:    cachedK0sExistsForArch("amd64") || cachedK0sExistsForArch("arm64"),
@@ -70,6 +70,16 @@ func (s *Server) handlePlatformStatusRequest(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// stateFor is st as r's caller may read it: whole for an admin, which every
+// caller is with --auth=none, and st.Redacted() for everyone else, so only
+// an admin reads the Dex connector's config values (A11).
+func stateFor(r *http.Request, st platform.State) platform.State {
+	if id := auth.FromContext(r.Context()); id != nil && id.Role >= auth.RoleAdmin {
+		return st
+	}
+	return st.Redacted()
 }
 
 func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +134,7 @@ func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Req
 			slog.Warn("Alertmanager sync after fleet promotion failed", "error", err)
 		}
 	}
+	res.State = stateFor(r, res.State)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, res)
 }
@@ -251,7 +262,7 @@ func (s *Server) handlePlatformBootstrapRequest(w http.ResponseWriter, r *http.R
 			slog.Error("platform bootstrap failed", "error", err)
 		}
 	}()
-	writeJSON(w, http.StatusAccepted, s.platformManager.State())
+	writeJSON(w, http.StatusAccepted, stateFor(r, s.platformManager.State()))
 }
 
 type backupConfigPatch struct {
@@ -777,7 +788,7 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, struct {
 		platform.State
 		Warnings []string `json:"warnings,omitempty"`
-	}{st, warnings})
+	}{stateFor(r, st), warnings})
 }
 
 func (s *Server) handleClusterKubeconfigRequest(w http.ResponseWriter, r *http.Request) {

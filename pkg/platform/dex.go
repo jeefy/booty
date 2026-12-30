@@ -108,6 +108,51 @@ func cloneJSONValue(v any) any {
 	return v
 }
 
+// RedactedValue stands for every value of the Dex connector's config that
+// State.Redacted hides. GET /config masks secret settings the same way.
+const RedactedValue = "••••"
+
+// Redacted returns st with the Dex connector's config masked, for a caller
+// below the admin role (A11): every value in that config, at any depth,
+// reads RedactedValue, because it holds connector secrets such as LDAP's
+// bindPW. The keys, and the lists and objects around the values, stay.
+// Redacted masks nothing else: every other field of st comes back as it
+// is. The connector and its config are new copies, so st and the state it
+// came from are unchanged.
+func (st State) Redacted() State {
+	c := st.Addons.Dex.Connector
+	if c == nil || c.Config == nil {
+		return st
+	}
+	cc := *c
+	cc.Config = make(DexConnectorConfig, len(c.Config))
+	for k, v := range c.Config {
+		cc.Config[k] = redactJSONValue(v)
+	}
+	st.Addons.Dex.Connector = &cc
+	return st
+}
+
+// redactJSONValue copies v with every value in it that is not a list or an
+// object replaced by RedactedValue.
+func redactJSONValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = redactJSONValue(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = redactJSONValue(e)
+		}
+		return out
+	}
+	return RedactedValue
+}
+
 // dexConfigMaxDepth caps how deep lists and objects nest in a connector
 // config.
 const dexConfigMaxDepth = 10

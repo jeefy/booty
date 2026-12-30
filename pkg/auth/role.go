@@ -17,11 +17,13 @@ type Role int
 const (
 	// RoleNone may only reach public (machine) endpoints.
 	RoleNone Role = iota
-	// RoleViewer reads everything the API serves.
+	// RoleViewer reads what the API serves, except the admin-only routes
+	// and the values of the Dex connector's config.
 	RoleViewer
 	// RoleOperator changes hosts, platform config, addons and ZFS.
 	RoleOperator
-	// RoleAdmin also reads the audit log and the auth settings.
+	// RoleAdmin also reads the audit log, the auth settings and the values
+	// of the Dex connector's config.
 	RoleAdmin
 )
 
