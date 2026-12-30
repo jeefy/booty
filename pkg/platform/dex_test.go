@@ -169,6 +169,7 @@ func TestDexConnectorConfigKeepsYAMLTypes(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`{"orgs":[{"name":"o\nx"}]}`,
+		`{"orgs":[{"n\u0001":"x"}]}`,
 		`{"orgs":` + strings.Repeat("[", 12) + strings.Repeat("]", 12) + `}`,
 	} {
 		var c DexConnector
@@ -179,6 +180,32 @@ func TestDexConnectorConfigKeepsYAMLTypes(t *testing.T) {
 		if err := validateDex(st.Addons.Dex); err == nil {
 			t.Errorf("connector config %s accepted", bad)
 		}
+	}
+
+	// A config built in Go can hold a value no JSON decodes to, such as an
+	// int. DexConnectorConfig's doc does not list it, so validateDex
+	// rejects it.
+	st.Addons.Dex.Connector = &DexConnector{Type: "github", ID: "github", Name: "GitHub", Config: DexConnectorConfig{"limit": int(1)}}
+	if err := validateDex(st.Addons.Dex); err == nil || !strings.Contains(err.Error(), "not a JSON value") {
+		t.Errorf("connector config with a Go int: err = %v, want not a JSON value", err)
+	}
+
+	// Each list, object and scalar is one level, so a string inside
+	// dexConfigMaxDepth-1 lists is the deepest config validateDex accepts.
+	nested := func(lists int) DexConnectorConfig {
+		var v any = "x"
+		for range lists {
+			v = []any{v}
+		}
+		return DexConnectorConfig{"orgs": v}
+	}
+	st.Addons.Dex.Connector.Config = nested(dexConfigMaxDepth - 1)
+	if err := validateDex(st.Addons.Dex); err != nil {
+		t.Errorf("connector config %d levels deep: %v", dexConfigMaxDepth, err)
+	}
+	st.Addons.Dex.Connector.Config = nested(dexConfigMaxDepth)
+	if err := validateDex(st.Addons.Dex); err == nil || !strings.Contains(err.Error(), "nests deeper than 10 levels") {
+		t.Errorf("connector config %d levels deep: err = %v, want nests deeper than 10 levels", dexConfigMaxDepth+1, err)
 	}
 }
 
@@ -196,7 +223,7 @@ func TestStateCopiesDexConnectorConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	cp := m.State()
-	orgs, _ := any(cp.Addons.Dex.Connector.Config["orgs"]).([]any)
+	orgs, _ := cp.Addons.Dex.Connector.Config["orgs"].([]any)
 	if len(orgs) != 1 {
 		t.Fatalf("orgs = %#v", cp.Addons.Dex.Connector.Config["orgs"])
 	}

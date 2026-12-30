@@ -61,8 +61,9 @@ type DexConnector struct {
 	Config DexConnectorConfig `json:"config,omitempty"`
 }
 
-// DexConnectorConfig is a connector's settings: strings, json.Number, bools,
-// lists ([]any) and objects (map[string]any).
+// DexConnectorConfig is a connector's settings: strings, numbers
+// (json.Number or float64), bools, null, lists ([]any) and objects
+// (map[string]any).
 type DexConnectorConfig map[string]any
 
 // UnmarshalJSON keeps numbers as json.Number, so Dex gets an integer as
@@ -119,8 +120,9 @@ const RedactedValue = "••••"
 // any depth, reads RedactedValue, because it holds connector secrets such
 // as LDAP's bindPW; the keys, and the lists and objects around the values,
 // stay (A11). Redacted masks nothing else: every other field of st comes
-// back as it is. The connector and its config are new copies, so st and
-// the state it came from are unchanged.
+// back as it is. It never writes through st, so st and the state it came
+// from are unchanged: a masked connector and its config are new copies,
+// and without a connector config the result shares st's connector.
 func (st State) Redacted() State {
 	if st.Addons.Dex.AdminEmail != "" {
 		st.Addons.Dex.AdminEmail = RedactedValue
@@ -161,8 +163,8 @@ func redactJSONValue(v any) any {
 	return RedactedValue
 }
 
-// dexConfigMaxDepth caps how deep lists and objects nest in a connector
-// config.
+// dexConfigMaxDepth caps the levels of a connector config value; each list,
+// object and scalar counts as one level.
 const dexConfigMaxDepth = 10
 
 // validateDexConfigValue checks one connector config value at nesting
@@ -198,8 +200,8 @@ func validateDexConfigValue(field string, v any, depth int) error {
 	return fmt.Errorf("%s holds a %T, not a JSON value", field, v)
 }
 
-// dexYAMLValue is v with each json.Number turned into the int64 or float64
-// yaml.v3 renders as that number.
+// dexYAMLValue is v converted for yaml.v3: each json.Number in it becomes
+// an int64 or a float64; a number out of float64 range stays a string.
 func dexYAMLValue(v any) any {
 	switch x := v.(type) {
 	case json.Number:
