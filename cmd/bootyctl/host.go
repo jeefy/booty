@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -126,10 +127,12 @@ func readUpEnv(out io.Writer, dryRun bool) (string, error) {
 	case errors.Is(err, os.ErrNotExist):
 		return "", nil
 	case dryRun:
-		_, _ = fmt.Fprintf(out, "WARN: %v; the dry run shows %s without its current keys\n", err, upEnvFile)
+		_, _ = fmt.Fprintf(out, "  WARN: %v; the dry run shows booty.env without its current keys\n", err)
 		return "", nil
+	case errors.Is(err, fs.ErrPermission) && os.Geteuid() != 0:
+		return "", fmt.Errorf("%w; must run as root (re-run with sudo)", err)
 	}
-	return "", fmt.Errorf("reading %s: %w", upEnvFile, err)
+	return "", err
 }
 
 func newUpCmd() *cobra.Command {
@@ -161,14 +164,20 @@ func newUpCmd() *cobra.Command {
 				return err
 			}
 			prev := platform.ParseBootyEnv(existingEnv)
+			seeded := map[string]bool{}
 			for key, v := range map[string]*string{
 				"BOOTY_DATADIR":              &dataDir,
 				"BOOTY_CONTROLPLANEENDPOINT": &endpoint,
 				"BOOTY_CNI":                  &cniName,
 				"BOOTY_K0SVERSION":           &k0sVersion,
 			} {
-				if prev[key] != "" && !cmd.Flags().Changed(upEnvFlags[key]) {
+				flag, ok := upEnvFlags[key]
+				if !ok {
+					return fmt.Errorf("internal: %s has no flag in upEnvFlags", key)
+				}
+				if prev[key] != "" && !cmd.Flags().Changed(flag) {
 					*v = prev[key]
+					seeded[key] = true
 				}
 			}
 			if p := prev["BOOTY_HTTPPORT"]; p != "" && !cmd.Flags().Changed("http-port") {
@@ -183,6 +192,9 @@ func newUpCmd() *cobra.Command {
 				return err
 			}
 			if err := k0s.ValidateVersion(k0sVersion); err != nil {
+				if seeded["BOOTY_K0SVERSION"] {
+					return fmt.Errorf("%s: BOOTY_K0SVERSION: %w", upEnvFile, err)
+				}
 				return err
 			}
 
@@ -438,11 +450,11 @@ func newUpCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&endpoint, "endpoint", "", "Control-plane IP or DNS name (autodetected from default route when empty)")
-	cmd.Flags().StringVar(&dataDir, "data-dir", platform.DefaultDataDir, "Booty data directory")
-	cmd.Flags().IntVar(&httpPort, "http-port", 8080, "HTTP port for booty.service")
-	cmd.Flags().StringVar(&cniName, "cni", cni.Cilium, "CNI plugin (cilium, calico, flannel, none)")
-	cmd.Flags().StringVar(&k0sVersion, "k0s-version", k0s.DefaultVersion, "Pinned k0s version to install (v1.36 or later)")
+	cmd.Flags().StringVar(&endpoint, "endpoint", "", "Control-plane IP or DNS name (a re-run takes BOOTY_CONTROLPLANEENDPOINT from booty.env; else autodetected from the default route)")
+	cmd.Flags().StringVar(&dataDir, "data-dir", platform.DefaultDataDir, "Booty data directory (a re-run takes BOOTY_DATADIR from booty.env)")
+	cmd.Flags().IntVar(&httpPort, "http-port", 8080, "HTTP port for booty.service (a re-run takes BOOTY_HTTPPORT from booty.env)")
+	cmd.Flags().StringVar(&cniName, "cni", cni.Cilium, "CNI plugin (cilium, calico, flannel, none; a re-run takes BOOTY_CNI from booty.env)")
+	cmd.Flags().StringVar(&k0sVersion, "k0s-version", k0s.DefaultVersion, "Pinned k0s version to install (v1.36 or later; a re-run takes BOOTY_K0SVERSION from booty.env)")
 	cmd.Flags().StringVar(&bootyBin, "booty-bin", "", bootyBinUsage)
 	cmd.Flags().StringVar(&k0sBin, "k0s-bin", "", k0sBinUsage)
 	cmd.Flags().StringVar(&monitoring, "monitoring", string(platform.MonitoringLite), "Monitoring profile: 'lite' (default) or 'prometheus'")
@@ -762,7 +774,7 @@ func writeK0sFile(out io.Writer, f k0s.File) error {
 // join has already spent its enrollment token.
 func applySysctl(ctx context.Context, out io.Writer) {
 	if err := runSystemctl(ctx, "restart", sysctlService); err != nil {
-		_, _ = fmt.Fprintf(out, "WARN: %v; %s applies at the next boot\n", err, k0s.InotifySysctlDropIn)
+		_, _ = fmt.Fprintf(out, "  WARN: %v; %s applies at the next boot\n", err, k0s.InotifySysctlDropIn)
 	}
 }
 

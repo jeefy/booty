@@ -69,3 +69,67 @@ func TestUpDryRunMergesBootyEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestUpSeededK0sVersionNamesBootyEnv(t *testing.T) {
+	stubHostChecks(t, platform.UsrLocal, false, nil)
+	file := stubUpEnvFile(t, "BOOTY_K0SVERSION=v0.0.1\n")
+	out, err := runCLI(t, "", "up", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), file+": BOOTY_K0SVERSION: ") {
+		t.Fatalf("up --dry-run with a bad seeded k0s version: %v\n%s", err, out)
+	}
+}
+
+func TestUpUnreadableBootyEnv(t *testing.T) {
+	stubHostChecks(t, platform.UsrLocal, false, nil)
+	upEnvFile = t.TempDir() // a directory: reading it fails
+	out, err := runCLI(t, "", "up", "--dry-run")
+	if err != nil {
+		t.Fatalf("up --dry-run: %v\n%s", err, out)
+	}
+	warn, _, _ := strings.Cut(out, "\n")
+	if !strings.HasPrefix(warn, "  WARN: ") || strings.Count(warn, upEnvFile) != 1 {
+		t.Errorf("up --dry-run's first line is %q, want an indented WARN naming %s once", warn, upEnvFile)
+	}
+	out, err = runCLI(t, "", "up")
+	if err == nil || strings.Count(err.Error(), upEnvFile) != 1 {
+		t.Fatalf("up: %v, want an error naming %s once\n%s", err, upEnvFile, out)
+	}
+}
+
+func TestUpBootyEnvPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode 0 file")
+	}
+	stubHostChecks(t, platform.UsrLocal, false, nil)
+	file := stubUpEnvFile(t, "BOOTY_CNI=calico\n")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCLI(t, "", "up")
+	if err == nil || !strings.Contains(err.Error(), "re-run with sudo") || strings.Count(err.Error(), file) != 1 {
+		t.Fatalf("up: %v, want the sudo hint naming %s once\n%s", err, file, out)
+	}
+}
+
+func TestUpBadHTTPPort(t *testing.T) {
+	stubHostChecks(t, platform.UsrLocal, false, nil)
+	stubUpEnvFile(t, "BOOTY_HTTPPORT=abc\n")
+	out, err := runCLI(t, "", "up", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "BOOTY_HTTPPORT=abc is not a port") {
+		t.Fatalf("up --dry-run with BOOTY_HTTPPORT=abc: %v\n%s", err, out)
+	}
+}
+
+func TestUpSeedsDataDirAndK0sVersion(t *testing.T) {
+	stubHostChecks(t, platform.UsrLocal, false, nil)
+	stubUpEnvFile(t, "BOOTY_DATADIR=/srv/booty\nBOOTY_K0SVERSION=v1.36.1+k0s.0\n")
+	out, err := runCLI(t, "", "up", "--dry-run")
+	if err != nil {
+		t.Fatalf("up --dry-run: %v\n%s", err, out)
+	}
+	for _, want := range []string{"  dataDir:    /srv/booty\n", "  k0sVersion: v1.36.1+k0s.0\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("up --dry-run lacks %q:\n%s", want, out)
+		}
+	}
+}
