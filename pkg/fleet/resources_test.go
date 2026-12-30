@@ -213,6 +213,31 @@ func TestCreateEnrollmentBundle(t *testing.T) {
 	}
 }
 
+// A CSR nobody signs times out with a hint that names both roles that may
+// sign it.
+func TestCreateEnrollmentBundleTimeoutHint(t *testing.T) {
+	fk := fleettest.New()
+	t.Cleanup(fk.Close)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/certificatesigningrequests") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(api.Close)
+	cfg := fk.Config()
+	cfg.APIURL, cfg.CAPEM = api.URL, nil
+	c, err := fleet.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CreateEnrollmentBundle(context.Background(), fleet.BundleOptions{PollInterval: time.Millisecond, PollTimeout: 20 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "flightctl-org-admin or flightctl-installer role") {
+		t.Fatalf("want a timeout naming both signer roles, got %v", err)
+	}
+}
+
 // rawERClient returns a client whose API answers GET enrollmentrequests/x
 // with get and records the PUT .../status body; the issuer is the fake's.
 func rawERClient(t *testing.T, get string) (*fleet.Client, *[]byte) {

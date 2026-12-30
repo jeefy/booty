@@ -202,7 +202,11 @@ func TestOTelReloadHook(t *testing.T) {
 func TestParseCABundle(t *testing.T) {
 	ca := testCAPEM(t)
 	b64 := func(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
-	for name, in := range map[string][]byte{"one": ca, "bundle": append(append([]byte{}, ca...), testCAPEM(t)...)} {
+	for name, in := range map[string][]byte{
+		"one":             ca,
+		"bundle":          append(append([]byte{}, ca...), testCAPEM(t)...),
+		"leading comment": append([]byte("# Issuer: test\n"), ca...),
+	} {
 		if got, err := parseCABundle(b64(in)); err != nil || !bytes.Equal(got, in) {
 			t.Errorf("%s: parseCABundle = %q, %v", name, got, err)
 		}

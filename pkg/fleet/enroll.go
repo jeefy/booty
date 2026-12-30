@@ -60,7 +60,8 @@ func (c *Client) EnrollmentCA(ctx context.Context) ([]byte, error) {
 }
 
 // parseCABundle decodes base64 data that must be one or more PEM
-// certificates and nothing else.
+// CERTIFICATE blocks; text before or between blocks (such as # Issuer:
+// comments) is kept, and trailing data or another block type is rejected.
 func parseCABundle(data string) ([]byte, error) {
 	ca, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
@@ -209,7 +210,7 @@ func (c *Client) CreateEnrollmentBundle(ctx context.Context, o BundleOptions) (*
 			}
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("CSR %s was not signed within %s (does Booty's identity have the flightctl-org-admin role?)", name, o.PollTimeout)
+			return nil, fmt.Errorf("CSR %s was not signed within %s (does Booty's identity have the flightctl-org-admin or flightctl-installer role?)", name, o.PollTimeout)
 		}
 		select {
 		case <-ctx.Done():

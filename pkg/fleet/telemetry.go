@@ -43,18 +43,18 @@ processors:
     detectors: [system, env]
 exporters:
   otlp:
-    endpoint: %s
+    endpoint: %[1]s
     tls:
-      ca_file: /etc/otelcol/certs/ca.crt
-      cert_file: /etc/otelcol/certs/otel.crt
-      key_file: /etc/otelcol/certs/otel.key
+      ca_file: %[2]s
+      cert_file: %[3]s
+      key_file: %[4]s
 service:
   pipelines:
     metrics:
       receivers: [hostmetrics, prometheus/hwstats]
       processors: [resourcedetection, batch]
       exporters: [otlp]
-`, endpoint)
+`, endpoint, OTelCAPath, OTelCertPath, OTelKeyPath)
 }
 
 // Files Booty's telemetry provider writes on a device.
@@ -65,6 +65,10 @@ const (
 	// OTelCAPath is Flight Control's CA bundle, which signs the telemetry
 	// gateway's server certificate (the collector config's tls.ca_file).
 	OTelCAPath = "/etc/otelcol/certs/ca.crt"
+	// OTelCertPath and OTelKeyPath are the collector's client certificate
+	// and key, which the agent stores there (OTelCertRequest).
+	OTelCertPath = "/etc/otelcol/certs/otel.crt"
+	OTelKeyPath  = "/etc/otelcol/certs/otel.key"
 	// OTelReloadHookPath holds OTelReloadHook. Its name differs from the
 	// agent's own 00-default.yaml, which a file of the same name in
 	// /etc/flightctl/hooks.d would replace.
@@ -76,7 +80,7 @@ const (
 // (which wants a common name ending in -<device name>) stored where the
 // collector config reads it. Fleet templates may reference only
 // .metadata.name and .metadata.labels.<key>.
-const OTelCertRequest = `# Managed by Booty (fleet telemetry).
+var OTelCertRequest = fmt.Sprintf(`# Managed by Booty (fleet telemetry).
 name: otel
 provisioner:
   type: csr
@@ -86,15 +90,18 @@ provisioner:
 storage:
   type: filesystem
   config:
-    cert-path: /etc/otelcol/certs/otel.crt
-    key-path: /etc/otelcol/certs/otel.key
-`
+    cert-path: %s
+    key-path: %s
+`, OTelCertPath, OTelKeyPath)
 
 // OTelReloadHook is an afterupdating hook that reloads the flightctl agent
 // when an update changes certs.d: the agent reads certs.d only at start, on
 // SIGHUP and hourly, and its default hook sends SIGHUP only for conf.d. The
 // agent reads hooks.d when the hook runs, so the update that delivers this
-// file also runs it.
+// file also runs it. Removing the whole provider removes this hook in the
+// same update, so that update reloads nothing; the agent drops the otel
+// request at its next hourly certs.d read or restart. The removed op covers
+// an update that drops only the request.
 const OTelReloadHook = `# Managed by Booty (fleet telemetry).
 - if:
   - path: /etc/flightctl/certs.d/
