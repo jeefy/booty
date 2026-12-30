@@ -373,9 +373,11 @@ func (s *Server) alertmanager() (alertmanagerClient, bool) {
 	return alertmanagerClient{do: c.API().Do}, true
 }
 
-// notifyAuthorized checks the shared bearer token of /alerts/notify (the
-// route is public to the session middleware; jobs present this token).
-// The scheme is case-insensitive, as in auth.Identify.
+// notifyAuthorized checks the shared bearer token that /alerts/notify
+// requires and that GET /monitor/apps/<app>/history accepts in place of a
+// viewer login (routeRole passes both past the session middleware when the
+// token is sent; the pr-gate and deploy-watchdog jobs send it). The scheme
+// is case-insensitive, as in auth.Identify.
 func (s *Server) notifyAuthorized(r *http.Request) bool {
 	scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	tok = strings.TrimSpace(tok)

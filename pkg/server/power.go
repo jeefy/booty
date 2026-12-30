@@ -46,8 +46,9 @@ const powerPrefix = "/power/"
 // handlePowerRequest is GET /power (every host's power block, the power
 // events, the capabilities and the summary) and POST
 // /power/{mac}/{on|reboot|shutdown|cancel} with an optional JSON body
-// {reason, force, drain}. Like /register, the writes have no
-// authentication beyond reaching the port (plan 2026-09-30-power).
+// {reason, force, drain}. Under --auth=none the writes need nothing
+// beyond reaching the port (plan 2026-09-30-power); under OIDC routeRole
+// requires operator.
 func (s *Server) handlePowerRequest(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, powerPrefix) {
 		s.handlePowerAction(w, r)

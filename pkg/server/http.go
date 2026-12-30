@@ -94,7 +94,9 @@ func remoteIP(r *http.Request) string {
 type Options struct {
 	// Context is the app lifetime: it bounds background work a handler
 	// starts that outlives its request (the Flatcar check after a pin
-	// change). nil means context.Background().
+	// change) and the loop that keeps the renovate/booty-notify-token Secret
+	// current (reconcileNotifyToken). nil means context.Background() for the
+	// Flatcar check and starts no Secret loop.
 	Context   context.Context
 	WebFS     fs.FS
 	WebDir    string
@@ -124,9 +126,11 @@ type Options struct {
 	Monitor *monitor.Monitor
 	// Auth authenticates API requests; nil is --auth=none.
 	Auth *auth.Authenticator
-	// NotifyToken is the bearer token /alerts/notify requires (the
-	// pr-gate and deploy-watchdog jobs read it from the
-	// renovate/booty-notify-token Secret). "" refuses every notify.
+	// NotifyToken is the bearer token /alerts/notify requires and
+	// /monitor/apps/<app>/history accepts (the pr-gate and deploy-watchdog
+	// jobs read it from the renovate/booty-notify-token Secret). "" refuses
+	// every notify. With a Context and a Platform that is not off, NewHandler
+	// also keeps a non-empty token in the Secret (reconcileNotifyToken).
 	NotifyToken string
 }
 
@@ -241,8 +245,8 @@ func NewHandler(o Options) http.Handler {
 	s.setPowerTracker(o.Power)
 	s.auth = o.Auth
 	s.notifyToken = o.NotifyToken
-	// The notify token Secret is platform state: with --platform=off (or no
-	// platform manager) Booty must not write to the cluster (S2).
+	// The notify token Secret is platform state: with the platform off (or no
+	// platform manager) Booty must not write that Secret to the cluster (S2).
 	if o.Context != nil && s.notifyToken != "" && o.Platform != nil && o.Platform.Mode() != platform.ModeOff {
 		go s.reconcileNotifyToken(5 * time.Minute)
 	}

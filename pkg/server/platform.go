@@ -73,9 +73,9 @@ func (s *Server) handlePlatformStatusRequest(w http.ResponseWriter, r *http.Requ
 }
 
 // stateFor is st as r's caller may read it: whole for an admin, which every
-// caller is with --auth=none, and st.Redacted() for everyone else, so only
-// an admin reads the Dex connector's config values (A11) and the email and
-// password hash of Dex's static user (A12).
+// caller is with --auth=none, and st.Redacted() for everyone else, so in st
+// only an admin reads the Dex connector's config values (A11) and the email
+// and password hash of Dex's static user (A12).
 func stateFor(r *http.Request, st platform.State) platform.State {
 	if id := auth.FromContext(r.Context()); id != nil && id.Role >= auth.RoleAdmin {
 		return st

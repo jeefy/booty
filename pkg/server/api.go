@@ -189,9 +189,10 @@ func handleDataRequest(w http.ResponseWriter, r *http.Request) {
 
 // handleBootedRequest is the callback booty-booted.service POSTs once a
 // host is up (see examples/*.but). It stamps booted and the IP and feeds the
-// power tracker and the autopilot. For Flatcar and CoreOS it is the only
-// place doInstall is cleared when --doInstallClearOn=booted. It never
-// changes a pending Bluefin install: the live install boot runs
+// power tracker and the autopilot. For every OS but Bluefin (Flatcar,
+// CoreOS, and hosts with no or another OS) it clears doInstall; with
+// --doInstallClearOn=booted or next-boot it is the only place that does. It
+// never changes a pending Bluefin install: the live install boot runs
 // booty-booted.service too, so its POST arrives before systemd-sysinstall
 // has written the disk. The install unit's success report
 // (handleBluefinInstalled), bluefinInstallDone and serveBluefinNodeConfig
@@ -236,7 +237,7 @@ func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "host not registered")
 		return
 	case err != nil:
-		slog.Error("Recording install completion failed", "mac", mac, "error", err)
+		slog.Error("Recording boot failed", "mac", mac, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to update host")
 		return
 	}
