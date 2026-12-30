@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/jeefy/booty/pkg/imagecheck"
 	"gopkg.in/yaml.v3"
 	"reflect"
 	"regexp"
@@ -252,6 +253,86 @@ func TestRenovateTracksArgoCDInstallVersion(t *testing.T) {
 		return
 	}
 	t.Fatal("renovate.json has no customManagers entry for argoproj/argo-cd")
+}
+
+// Booty renders its own image into the in-cluster jobs and the ZFS agent,
+// and a bootstrap or config sync moves it. renovate.json must turn
+// Renovate's updates off for that image's repository, the agent's
+// -zfs-agent tags included, and for Booty's release repository, but not for
+// Renovate's own image.
+func TestRenovateNeverBumpsBootyImage(t *testing.T) {
+	type rule struct {
+		Description       string   `json:"description"`
+		MatchDatasources  []string `json:"matchDatasources"`
+		MatchPackageNames []string `json:"matchPackageNames"`
+		MatchFileNames    []string `json:"matchFileNames"`
+		MatchUpdateTypes  []string `json:"matchUpdateTypes"`
+		Enabled           *bool    `json:"enabled"`
+	}
+	imageRe := regexp.MustCompile(`(?m)^\s*(?:-\s*)?image:\s*"?([^"\s]+)"?\s*$`)
+	for _, tc := range []struct {
+		name, image string
+		want        []string
+	}{
+		{"release image", BootyImageRepo + ":v1.2.0", []string{BootyImageRepo}},
+		{"floating latest", DefaultBootyContainerImage, []string{BootyImageRepo}},
+		{"another repository", "registry.example:5000/mirror/booty:v1.2.0", []string{BootyImageRepo, "registry.example:5000/mirror/booty"}},
+		{"pinned by digest", "registry.example/booty@sha256:" + strings.Repeat("a", 64), []string{BootyImageRepo, "registry.example/booty"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files, err := RenderGitOpsRepo(TemplateOptions{State: DefaultState(ModeSolo, "10.0.0.1"), BootyImage: tc.image})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				PackageRules []rule `json:"packageRules"`
+			}
+			if err := json.Unmarshal(files["renovate.json"], &cfg); err != nil {
+				t.Fatalf("renovate.json: %v", err)
+			}
+			var off []rule
+			for _, r := range cfg.PackageRules {
+				if r.Enabled != nil {
+					off = append(off, r)
+				}
+			}
+			if len(off) != 1 || *off[0].Enabled {
+				t.Fatalf("renovate.json has %d rules that set enabled, want one with enabled: false: %+v", len(off), off)
+			}
+			r := off[0]
+			if !slices.Equal(r.MatchDatasources, []string{"docker"}) || !slices.Equal(r.MatchPackageNames, tc.want) {
+				t.Errorf("the disabled rule matches datasources %v, packages %v; want [docker], %v", r.MatchDatasources, r.MatchPackageNames, tc.want)
+			}
+			if len(r.MatchFileNames) > 0 || len(r.MatchUpdateTypes) > 0 {
+				t.Errorf("the disabled rule is limited to files %v, update types %v; want every file and update", r.MatchFileNames, r.MatchUpdateTypes)
+			}
+			if slices.Contains(r.MatchPackageNames, imagecheck.Repository(RenovateImage)) {
+				t.Errorf("the disabled rule matches Renovate's own image %s", RenovateImage)
+			}
+			agent := ZFSAgentImage(tc.image)
+			var sawAgent bool
+			for _, f := range []string{"renovate/renovate.yaml", "renovate/pr-gate-cronjob.yaml", "renovate/deploy-watchdog-cronjob.yaml", "zfs/agent.yaml"} {
+				var booty int
+				for _, m := range imageRe.FindAllStringSubmatch(string(files[f]), -1) {
+					img := m[1]
+					if img == RenovateImage {
+						continue
+					}
+					booty++
+					sawAgent = sawAgent || img == agent
+					if !slices.Contains(r.MatchPackageNames, imagecheck.Repository(img)) {
+						t.Errorf("%s runs %s, and the disabled rule (%v) lets Renovate bump it", f, img, r.MatchPackageNames)
+					}
+				}
+				if booty == 0 {
+					t.Errorf("%s runs no Booty image:\n%s", f, files[f])
+				}
+			}
+			if !sawAgent {
+				t.Errorf("no rendered file runs the ZFS agent image %s", agent)
+			}
+		})
+	}
 }
 
 // argoAppSpec is the part of a rendered Application that the E2 tests read.

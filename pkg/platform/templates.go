@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeefy/booty/pkg/config"
+	"github.com/jeefy/booty/pkg/imagecheck"
 )
 
 var (
@@ -121,7 +122,7 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 	}
 	repoURL := strings.TrimRight(opts.GiteaInternal, "/") + "/" + opts.Repo + ".git"
 
-	renovateJSON, err := RenderRenovateJSON(opts.StatefulApps, opts.ManualOnlyApps)
+	renovateJSON, err := RenderRenovateJSON(opts.BootyImage, opts.StatefulApps, opts.ManualOnlyApps)
 	if err != nil {
 		return nil, err
 	}
@@ -236,9 +237,10 @@ spec:
 }
 
 // RenderRenovateJSON builds a clean homelab renovate.json with 3-day soak,
-// non-Docker-Hub soak gate (pr-gate/soak), major hold rules, and no-auto-revert
-// labels matching Booty's stateful/infra apps.
-func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
+// non-Docker-Hub soak gate (pr-gate/soak), major hold rules, no-auto-revert
+// labels matching Booty's stateful/infra apps, and no updates for Booty's
+// own image: bootyImage's repository and BootyImageRepo (bootyImageRepos).
+func RenderRenovateJSON(bootyImage string, extraStateful, manualOnly []string) ([]byte, error) {
 	noAutoRevert := []string{
 		"gitea/**", "argocd-apps/gitea.yaml",
 		"argocd/**", "argocd-apps/argocd.yaml",
@@ -324,6 +326,17 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 			})
 		}
 	}
+	// Booty renders its own image into the in-cluster jobs and, with
+	// ZFSAgentSuffix, the ZFS agent; a bootstrap or config sync sets it. A
+	// Renovate bump would run them ahead of the server, and the GitOps sync
+	// would skip the bumped files until Booty renders the same content.
+	// Last, so that no later rule turns the updates back on.
+	rules = append(rules, map[string]any{
+		"description":       "Booty's own image, -zfs-agent tags included: Booty's bootstrap and config sync set it, Renovate never bumps it.",
+		"matchDatasources":  []string{"docker"},
+		"matchPackageNames": bootyImageRepos(bootyImage),
+		"enabled":           false,
+	})
 
 	doc := map[string]any{
 		"$schema":                  "https://docs.renovatebot.com/renovate-schema.json",
@@ -361,6 +374,17 @@ func RenderRenovateJSON(extraStateful, manualOnly []string) ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+// bootyImageRepos returns BootyImageRepo and, when it differs, the
+// repository of image, the Booty image a render runs (--booty-image or
+// $BOOTY_IMAGE). The ZFS agent's tags are in the same repository.
+func bootyImageRepos(image string) []string {
+	repos := []string{BootyImageRepo}
+	if r := imagecheck.Repository(strings.TrimSpace(image)); r != "" && r != BootyImageRepo {
+		repos = append(repos, r)
+	}
+	return repos
 }
 
 func renderArgoBootstrapApp(repoURL string) string {

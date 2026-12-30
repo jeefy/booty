@@ -34,8 +34,11 @@ prereleases included), else `ghcr.io/jeefy/booty:latest`. The DaemonSet
 runs that image's `-zfs-agent` sibling, or the image itself when it is
 `:latest`, untagged or pinned by digest (see the SMART paragraph above). A
 default image is derived again on every bootstrap and config sync, so it
-follows a Booty upgrade. `bootyctl platform status` prints the image of the
-last bootstrap and where it came from.
+follows a Booty upgrade. Renovate bumps neither image: the rendered
+`renovate.json` turns updates off for the release image's repository and
+for that of the image in use, `-zfs-agent` tags included.
+`bootyctl platform status` prints the image of the last bootstrap and
+where it came from.
 
 ## Which nodes run the agent
 
