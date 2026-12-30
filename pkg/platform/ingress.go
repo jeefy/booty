@@ -70,10 +70,11 @@ func addressEntry(lo, hi netip.Addr) string {
 // ValidateAdGuardIPs rejects a change that puts an AdGuard LoadBalancer IP
 // on the ingress VIP (D-B7). cur is the saved state and next the state a
 // request would save. Only what the request changes is checked: an AdGuard
-// IP it changes, or both of them when it moves the VIP. The API's config and
-// promote handlers call it; ValidateState does not. So a state that already
-// has the clash can still change its other settings, also from the web UI,
-// whose forms send the current pool and AdGuard IP back unchanged.
+// IP it changes, or both of them when it moves the VIP. Manager.Promote, the
+// API's config handler and bootyctl up's re-run call it; ValidateState does
+// not. So a state that already has the clash can still change its other
+// settings, also from the web UI, whose forms send the current pool and
+// AdGuard IP back unchanged.
 func ValidateAdGuardIPs(cur, next State) error {
 	if strings.TrimSpace(next.Networking.MetalLBPool) == "" {
 		return nil

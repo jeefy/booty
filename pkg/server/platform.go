@@ -97,16 +97,6 @@ func (s *Server) handlePlatformPromoteRequest(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 		return
 	}
-	if pool := strings.TrimSpace(req.MetalLBPool); pool != "" {
-		// The new pool's first address becomes the ingress VIP (D-B7).
-		cur := s.platformManager.State()
-		next := cur
-		next.Networking.MetalLBPool = pool
-		if err := platform.ValidateAdGuardIPs(cur, next); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
 	res, err := s.platformManager.Promote(req)
 	if err != nil {
 		switch {
@@ -758,7 +748,15 @@ func (s *Server) handlePlatformConfigRequest(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	st, err := s.platformManager.UpdateConfig(mutate)
+	// Check again under the manager's lock: a concurrent request can have
+	// changed the pool or an AdGuard IP since the dry run (D-B7).
+	st, err := s.platformManager.UpdateConfig(func(next *platform.State) error {
+		cur := *next
+		if err := mutate(next); err != nil {
+			return err
+		}
+		return platform.ValidateAdGuardIPs(cur, *next)
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

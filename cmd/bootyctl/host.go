@@ -289,6 +289,9 @@ func newUpCmd() *cobra.Command {
 			if apply("metallb-pool") {
 				st.Networking.MetalLBPool = metallbPool
 			}
+			if err := platform.ValidateAdGuardIPs(pm.State(), st); err != nil {
+				return err
+			}
 			if err := pm.Save(st); err != nil {
 				return err
 			}

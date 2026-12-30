@@ -704,9 +704,12 @@ spec:
 // renderMetalLBPool reserves the ingress VIP in homelab-ingress, which only
 // a Service that names the address (Envoy) can draw from, and leaves the rest
 // of the pool to homelab-pool (D-B7). MetalLB refuses a pool that overlaps
-// another, so homelab-pool, which on an older install still holds the VIP,
-// comes first, and the metallb Application retries a refused sync
-// (metalLBSyncRetry).
+// another, and on an older install homelab-pool still holds the VIP.
+// homelab-pool comes first only for an applier that applies the documents in
+// order, such as kubectl. Argo CD applies the two pools together, in the
+// same wave, ordered by kind and then name, so homelab-ingress goes first.
+// What gets an older install through there is the metallb Application's
+// retry of the refused sync (metalLBSyncRetry).
 func renderMetalLBPool(poolRange string) string {
 	vip, rest, ok := splitIngressPool(poolRange)
 	if !ok {

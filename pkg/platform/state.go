@@ -412,7 +412,7 @@ func ValidateMetalLBPool(pool string) error {
 	if a, b, ok := strings.Cut(pool, "-"); ok {
 		start, err1 := netip.ParseAddr(strings.TrimSpace(a))
 		end, err2 := netip.ParseAddr(strings.TrimSpace(b))
-		if err1 != nil || err2 != nil || start.Is4() != end.Is4() {
+		if err1 != nil || err2 != nil || start.Is4() != end.Is4() || end.Less(start) {
 			return fmt.Errorf("invalid metallbPool range %q", pool)
 		}
 		return nil
@@ -926,6 +926,9 @@ func (m *Manager) Promote(req PromoteRequest) (PromoteResult, error) {
 		next.Monitoring = req.Monitoring
 	}
 	if err := ValidateState(next); err != nil {
+		return PromoteResult{}, err
+	}
+	if err := ValidateAdGuardIPs(m.state, next); err != nil {
 		return PromoteResult{}, err
 	}
 	now := m.nowFunc().UTC()

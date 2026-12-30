@@ -179,6 +179,9 @@ func TestShellQuotingAndValidationHardening(t *testing.T) {
 	if err := ValidateMetalLBPool("not-an-ip\nevil"); err == nil {
 		t.Errorf("ValidateMetalLBPool should reject invalid range")
 	}
+	if err := ValidateMetalLBPool("10.0.0.5-10.0.0.3"); err == nil {
+		t.Errorf("ValidateMetalLBPool should reject an inverted range")
+	}
 }
 
 func TestAutomationJobsReadNotifyToken(t *testing.T) {

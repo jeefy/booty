@@ -133,6 +133,42 @@ func TestEnrollmentTokenExpiryAndRevoke(t *testing.T) {
 	}
 }
 
+// TestPromoteRejectsInvalidPool: a pool Promote is given goes through
+// ValidateState, so one that does not parse is refused and the platform
+// stays in solo mode.
+func TestPromoteRejectsInvalidPool(t *testing.T) {
+	m, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Promote(PromoteRequest{Confirm: true, MetalLBPool: "garbage"}); err == nil || !strings.Contains(err.Error(), `invalid metallbPool "garbage"`) {
+		t.Fatalf("Promote with pool garbage = %v, want the invalid metallbPool error", err)
+	}
+	if st := m.State(); st.Mode != ModeSolo || st.Networking.MetalLBPool != "" {
+		t.Fatalf("a refused promote changed the state: mode %q, pool %q", st.Mode, st.Networking.MetalLBPool)
+	}
+}
+
+// TestPromoteRejectsPoolOnAdGuardIP: Promote itself, under its lock, refuses
+// a pool whose first address, the ingress VIP, is a pinned AdGuard IP (D-B7).
+func TestPromoteRejectsPoolOnAdGuardIP(t *testing.T) {
+	m, err := Open(t.TempDir(), ModeSolo, "192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := m.State()
+	st.Addons.DNS.AdGuardIP = "192.168.50.230"
+	if err := m.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Promote(PromoteRequest{Confirm: true, MetalLBPool: "192.168.50.230-192.168.50.240"}); err == nil || !strings.Contains(err.Error(), "dns.adguardIP 192.168.50.230 is the ingress VIP") {
+		t.Fatalf("Promote with the VIP on adguardIP = %v, want the ingress VIP error", err)
+	}
+	if st := m.State(); st.Mode != ModeSolo || st.Networking.MetalLBPool != "" {
+		t.Fatalf("a refused promote changed the state: mode %q, pool %q", st.Mode, st.Networking.MetalLBPool)
+	}
+}
+
 func TestHostUnitsAndLocalPathManifest(t *testing.T) {
 	unit := SoloControllerUnit("", nil)
 	if strings.Contains(unit, "--single") {
