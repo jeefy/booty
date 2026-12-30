@@ -69,10 +69,28 @@ func (c *Client) token(ctx context.Context) (string, bool, error) {
 	if c.tok != "" && time.Now().Before(c.tokExp) {
 		return c.tok, true, nil
 	}
+	tok, err := c.mintLocked(ctx)
+	return tok, false, err
+}
+
+// renew replaces old, which flightctl refused, with a new token. Another
+// caller may have renewed it already; then that token is used. When the
+// issuer fails, old stays cached.
+func (c *Client) renew(ctx context.Context, old string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tok != "" && c.tok != old && time.Now().Before(c.tokExp) {
+		return c.tok, nil
+	}
+	return c.mintLocked(ctx)
+}
+
+// mintLocked fetches a new token and caches it; c.mu is held.
+func (c *Client) mintLocked(ctx context.Context) (string, error) {
 	ctx = oidc.ClientContext(ctx, c.idp)
 	p, err := oidc.NewProvider(ctx, c.cfg.Issuer)
 	if err != nil {
-		return "", false, fmt.Errorf("discovering %s: %w", c.cfg.Issuer, err)
+		return "", fmt.Errorf("discovering %s: %w", c.cfg.Issuer, err)
 	}
 	cc := clientcredentials.Config{
 		ClientID: c.cfg.ClientID, ClientSecret: c.cfg.ClientSecret,
@@ -80,7 +98,7 @@ func (c *Client) token(ctx context.Context) (string, bool, error) {
 	}
 	tok, err := cc.Token(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("client_credentials token: %w", err)
+		return "", fmt.Errorf("client_credentials token: %w", err)
 	}
 	// flightctl verifies an ID token (audience = its client ID).
 	out := tok.AccessToken
@@ -88,11 +106,13 @@ func (c *Client) token(ctx context.Context) (string, bool, error) {
 		out = id
 	}
 	// Reuse the token until a minute before it expires (callers such as
-	// the SSE stream poll every few seconds).
+	// the SSE stream poll every few seconds). A token without an expiry
+	// is not cached, and the token it replaces is dropped.
+	c.tok, c.tokExp = "", time.Time{}
 	if !tok.Expiry.IsZero() {
 		c.tok, c.tokExp = out, tok.Expiry.Add(-time.Minute)
 	}
-	return out, false, nil
+	return out, nil
 }
 
 // forget drops tok from the cache after flightctl refused it (401 or
@@ -124,10 +144,15 @@ func (e *APIError) Error() string {
 
 // Do sends method <APIURL><path> with an optional JSON body (contentType
 // defaults to application/json) and decodes a 2xx answer into dst. A
-// cached token that gets 401 or 403 is dropped and the request is sent
-// once more with a new token. A new token that gets 401 or 403 stays
-// cached: it carries the issuer's current groups, so another token would
-// be refused too, and it still serves the calls its role allows.
+// cached token that gets 401 or 403 is replaced and the request is sent
+// once more with the new token; no other answer drops the token. If the
+// issuer cannot mint a new token, the old one stays cached and Do returns
+// the 401 or 403 with the issuer's error attached. A new token that gets
+// 401 or 403 stays cached: it carries the issuer's current groups, so
+// another token would be refused too, and it still serves the calls its
+// role allows. If Flight Control refuses every token with 401 (it no
+// longer trusts the issuer), each call mints a new one; the install is
+// broken then anyway.
 func (c *Client) Do(ctx context.Context, method, path, contentType string, body, dst any) error {
 	var raw []byte
 	if body != nil {
@@ -137,18 +162,20 @@ func (c *Client) Do(ctx context.Context, method, path, contentType string, body,
 		}
 		raw = b
 	}
-	for {
-		tok, cached, err := c.token(ctx)
-		if err != nil {
-			return err
-		}
-		err = c.send(ctx, tok, method, path, contentType, raw, dst)
-		var ae *APIError
-		if !cached || !errors.As(err, &ae) || !refused(ae.Status) {
-			return err
-		}
-		c.forget(tok)
+	tok, cached, err := c.token(ctx)
+	if err != nil {
+		return err
 	}
+	err = c.send(ctx, tok, method, path, contentType, raw, dst)
+	var ae *APIError
+	if !cached || !errors.As(err, &ae) || !refused(ae.Status) {
+		return err
+	}
+	tok, mintErr := c.renew(ctx, tok)
+	if mintErr != nil {
+		return fmt.Errorf("%w (fetching a new token failed: %v)", ae, mintErr)
+	}
+	return c.send(ctx, tok, method, path, contentType, raw, dst)
 }
 
 // send makes one request of Do with tok.

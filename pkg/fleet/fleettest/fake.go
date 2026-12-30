@@ -44,6 +44,8 @@ type Server struct {
 	Approvals map[string]fleet.Approval
 	// DenyCSR makes the CSR endpoint answer 403.
 	DenyCSR bool
+	// FailToken makes the issuer's token endpoint answer 500.
+	FailToken bool
 	// EnrollmentCA is the enrollment config's certificate-authority-data
 	// (nil: the server certificate).
 	EnrollmentCA []byte
@@ -56,7 +58,9 @@ type Server struct {
 	// Groups, when not nil, go into the tokens the issuer mints, and the
 	// API checks every request against Flight Control 1.4.1's roles for
 	// the token's groups (authz.go), answering 403 "Forbidden" as Flight
-	// Control does. With nil Groups the token "idt" may do everything.
+	// Control does. With nil Groups the issuer mints the token "idt", which
+	// may do everything while Groups stays nil; a token minted while Groups
+	// was nil (idt) is checked against the current Groups.
 	Groups []string
 	// Tokens counts the tokens the issuer has minted.
 	Tokens int
@@ -297,6 +301,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"issuer": s.URL, "token_endpoint": s.URL + "/token", "authorization_endpoint": s.URL + "/auth", "jwks_uri": s.URL + "/keys"})
 		return
 	case "/token":
+		s.Mu.Lock()
+		fail := s.FailToken
+		s.Mu.Unlock()
+		if fail {
+			write(w, 500, map[string]any{"error": "server_error"})
+			return
+		}
 		write(w, 200, map[string]any{"access_token": "at", "id_token": s.mint(), "token_type": "bearer", "expires_in": 3600})
 		return
 	}
@@ -562,12 +573,15 @@ func (s *Server) mint() string {
 // the role r needs, else 200.
 func (s *Server) authorize(r *http.Request) int {
 	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if tok == "idt" {
-		return http.StatusOK
-	}
 	s.Mu.Lock()
 	groups, ok := s.tokenGroups[tok]
+	if tok == "idt" {
+		groups, ok = s.Groups, true
+	}
 	s.Mu.Unlock()
+	if tok == "idt" && groups == nil {
+		return http.StatusOK
+	}
 	if !ok {
 		return http.StatusUnauthorized
 	}
