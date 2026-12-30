@@ -184,3 +184,21 @@ func TestPruneAfterAppDeletion(t *testing.T) {
 		}
 	}
 }
+
+// An API error is not a deleted Application: the waiter keeps the files,
+// and its timeout names the error, not only Argo CD.
+func TestPruneAfterAppDeletionReportsAPIErrors(t *testing.T) {
+	repo, _, cfg := disabledWhileAppsExist(t)
+	api, client, _ := fake.New(t)
+	api.Fail = http.StatusInternalServerError
+	cfg.K8s = client
+	err := PruneAfterAppDeletion(context.Background(), cfg, 5*time.Millisecond, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "still waiting for Argo CD to delete flightctl, spegel (the last check failed: ") || !strings.Contains(err.Error(), "scripted failure") {
+		t.Errorf("PruneAfterAppDeletion with the API answering 500 = %v, want a timeout naming flightctl, spegel and the 500's message", err)
+	}
+	for _, f := range []string{"flightctl/values.yaml", "flightctl/extra/ca-bundle-hook.yaml", "spegel/values.yaml"} {
+		if !repo.has(f) {
+			t.Errorf("the waiter pruned %s while the API answers 500", f)
+		}
+	}
+}

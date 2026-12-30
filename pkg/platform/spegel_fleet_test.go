@@ -2,12 +2,7 @@ package platform
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jeefy/booty/pkg/gitea"
@@ -19,42 +14,7 @@ import (
 // (#184).
 func TestSpegelFollowsPromoteThroughGitOpsSync(t *testing.T) {
 	const app, values = "argocd-apps/spegel.yaml", "spegel/values.yaml"
-	var mu sync.Mutex
-	files := map[string][]byte{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		const contents = "/api/v1/repos/homelab/homelab/contents"
-		switch {
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, contents+"/"):
-			p := strings.TrimPrefix(r.URL.Path, contents+"/")
-			raw, ok := files[p]
-			if !ok {
-				http.Error(w, "missing", http.StatusNotFound)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"path": p, "sha": "sha-" + p, "content": base64.StdEncoding.EncodeToString(raw),
-			})
-		case r.Method == http.MethodPost && r.URL.Path == contents:
-			var req struct {
-				Files []struct{ Operation, Path, Content string } `json:"files"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			for _, f := range req.Files {
-				if f.Operation == "delete" {
-					delete(files, f.Path)
-					continue
-				}
-				raw, _ := base64.StdEncoding.DecodeString(f.Content)
-				files[f.Path] = raw
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "c"}})
-		default:
-			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
+	repo, giteaURL := newGitOpsRepo(t)
 
 	pm, err := Open(t.TempDir(), ModeSolo, "192.0.2.10")
 	if err != nil {
@@ -69,20 +29,18 @@ func TestSpegelFollowsPromoteThroughGitOpsSync(t *testing.T) {
 	oldFiles := RenderAddonFiles(DefaultGiteaInternalURL+"/homelab/homelab.git", old)
 	oldFiles[values] = []byte("# Spegel values of an older release\n" + string(oldFiles[values]))
 	baseline := map[string]string{}
+	repo.mu.Lock()
 	for _, p := range []string{app, values} {
-		files[p] = oldFiles[p]
+		repo.files[p] = oldFiles[p]
 		baseline[p] = gitea.ContentHash(oldFiles[p])
 	}
+	repo.mu.Unlock()
 	if err := pm.SaveGitOpsBaseline(baseline); err != nil {
 		t.Fatal(err)
 	}
-	cfg := BootstrapConfig{Manager: pm, GiteaExternalURL: srv.URL, BootyURL: "http://192.0.2.10:8080"}
+	cfg := BootstrapConfig{Manager: pm, GiteaExternalURL: giteaURL, BootyURL: "http://192.0.2.10:8080"}
 	present := func() (bool, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		_, a := files[app]
-		_, v := files[values]
-		return a, v
+		return repo.has(app), repo.has(values)
 	}
 
 	if err := SyncConfigToGitOps(context.Background(), cfg, "solo sync"); err != nil {
@@ -101,9 +59,8 @@ func TestSpegelFollowsPromoteThroughGitOpsSync(t *testing.T) {
 	if a, v := present(); !a || !v {
 		t.Fatalf("after promote sync: %s present=%v, %s present=%v, want both", app, a, values, v)
 	}
-	mu.Lock()
-	got, gotValues := string(files[app]), string(files[values])
-	mu.Unlock()
+	got, _ := repo.content(app)
+	gotValues, _ := repo.content(values)
 	if !strings.Contains(got, "resources-finalizer.argocd.argoproj.io") {
 		t.Errorf("promoted spegel Application lost its cascade finalizer:\n%s", got)
 	}

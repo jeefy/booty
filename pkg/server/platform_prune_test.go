@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -194,5 +196,96 @@ func TestPlatformConfigStartsOnePruneWaiter(t *testing.T) {
 	case <-started:
 		t.Error("a second waiter started")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A shutdown cancels the waiter's context. That is not a failed prune, so
+// only a real error is logged as one.
+func TestPruneWaiterLogsOnlyRealFailures(t *testing.T) {
+	api, client, _ := fake.New(t)
+	api.Set("/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/flightctl", []byte(`{"kind":"Application","metadata":{"name":"flightctl","deletionTimestamp":"2026-12-25T10:00:00Z"}}`))
+	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "10.77.0.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.UpdateConfig(func(s *platform.State) error {
+		s.Addons = platform.DefaultAddonsConfig(platform.ModeSolo)
+		s.Addons.Fleet.Enabled = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.SaveGiteaToken("gitea-token"); err != nil {
+		t.Fatal(err)
+	}
+	NewHandler(Options{Platform: pm, Autopilot: &autopilot.Autopilot{Client: client}})
+	t.Cleanup(func() { setAutopilot(nil) })
+	s := cur()
+	const failed = "Pruning the GitOps files of deleted addons failed"
+	for _, tc := range []struct {
+		err    error
+		logged bool
+	}{
+		{context.Canceled, false},
+		{fmt.Errorf("syncing: %w", context.Canceled), false},
+		{errors.New("gitea answered 500"), true},
+	} {
+		logs := captureLogs(t)
+		s.pruneWait = func(context.Context, platform.BootstrapConfig) error { return tc.err }
+		s.pruneAfterAppDeletion(platform.BootstrapConfig{Manager: pm, K8s: client})
+		deadline := time.Now().Add(5 * time.Second)
+		for s.pruneWaiting.Load() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if s.pruneWaiting.Load() {
+			t.Fatalf("the waiter returning %v still runs after 5s", tc.err)
+		}
+		if got := strings.Contains(logs.String(), failed); got != tc.logged {
+			t.Errorf("waiter returning %v: logged %q = %v, want %v; logs:\n%s", tc.err, failed, got, tc.logged, logs)
+		}
+	}
+}
+
+// Promote's GitOps sync prunes the files a disabled addon's delete hook
+// needed once its Application is gone: the sync asks the cluster, so it
+// needs promote's Kubernetes client.
+func TestPromotePrunesHookFilesOnceTheAppIsGone(t *testing.T) {
+	repo, giteaURL := newPruneRepo(t)
+	t.Setenv("BOOTY_GITEA_URL", giteaURL)
+	// No fixture: the flightctl Application answers 404.
+	_, client, _ := fake.New(t)
+	pm, err := platform.Open(t.TempDir(), platform.ModeSolo, "10.77.0.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Initialized, with fleet disabled explicitly, so the fleet-mode
+	// defaults do not enable it after the promote.
+	if _, err := pm.UpdateConfig(func(s *platform.State) error {
+		s.Addons = platform.DefaultAddonsConfig(platform.ModeSolo)
+		s.Addons.Fleet.Enabled = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.SaveGiteaToken("gitea-token"); err != nil {
+		t.Fatal(err)
+	}
+	const values = "flightctl/values.yaml"
+	repo.mu.Lock()
+	repo.files[values] = []byte("# flightctl values a fleet once used\n")
+	repo.mu.Unlock()
+	h := NewHandler(Options{Platform: pm, Autopilot: &autopilot.Autopilot{Client: client}})
+	t.Cleanup(func() { setAutopilot(nil) })
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform/promote", strings.NewReader(`{"confirm":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /platform/promote = %d: %s", rec.Code, rec.Body.String())
+	}
+	if n := repo.commits("chore(booty): promote platform from solo to fleet"); n != 1 {
+		t.Fatalf("%d promote commits, want 1", n)
+	}
+	if repo.has(values) {
+		t.Errorf("%s is still in Git after promote's sync, though the flightctl Application is gone", values)
 	}
 }

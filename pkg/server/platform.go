@@ -1130,7 +1130,8 @@ func (s *Server) pruneAfterAppDeletion(cfg platform.BootstrapConfig) {
 	}
 	go func() {
 		defer s.pruneWaiting.Store(false)
-		if err := wait(s.ctx, cfg); err != nil {
+		// A shutdown cancels s.ctx: that is not a failed prune.
+		if err := wait(s.ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("Pruning the GitOps files of deleted addons failed", "error", err)
 		}
 	}()

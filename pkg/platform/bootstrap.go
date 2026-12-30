@@ -334,6 +334,10 @@ func RunBootstrap(ctx context.Context, cfg BootstrapConfig) error {
 			}
 		}
 
+		// The seed reads and saves the GitOps baseline like
+		// SyncConfigToGitOps, so it syncs one at a time with it.
+		gitopsSyncMu.Lock()
+		defer gitopsSyncMu.Unlock()
 		files, err := RenderGitOpsRepo(TemplateOptions{
 			State:         cfg.Manager.State(),
 			GiteaInternal: cfg.GiteaInternalURL,
@@ -486,7 +490,8 @@ func argoControllerPresent(ctx context.Context, cfg BootstrapConfig) error {
 	return nil
 }
 
-// gitopsSyncMu serializes SyncConfigToGitOps.
+// gitopsSyncMu serializes Booty's GitOps syncs (SyncConfigToGitOps and the
+// bootstrap seed).
 var gitopsSyncMu sync.Mutex
 
 // SyncConfigToGitOps re-renders the platform GitOps manifests after a config
@@ -568,29 +573,48 @@ func SyncConfigToGitOps(ctx context.Context, cfg BootstrapConfig, commitMsg stri
 // Application. Only a 404 counts as gone, so an unreachable cluster keeps
 // the files; nil for a nil client.
 func ArgoAppGone(ctx context.Context, c *k8s.Client) AppGone {
+	return argoAppGone(ctx, c, nil)
+}
+
+// argoAppGone is ArgoAppGone that, when lastErr is not nil, also records
+// in it the last error that is neither nil nor a 404.
+func argoAppGone(ctx context.Context, c *k8s.Client, lastErr *error) AppGone {
 	if c == nil {
 		return nil
 	}
 	return func(app string) bool {
 		var obj struct{}
 		err := c.GetResource(ctx, "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/"+app, &obj)
-		return k8s.IsNotFound(err)
+		if k8s.IsNotFound(err) {
+			return true
+		}
+		if err != nil && lastErr != nil {
+			*lastErr = err
+		}
+		return false
 	}
 }
 
 // PruneAfterAppDeletion waits, polling every interval for up to timeout,
 // until AwaitingAppDeletion is empty, then runs SyncConfigToGitOps once so
-// the files the Applications' delete hooks needed are pruned (F22).
+// the files the Applications' delete hooks needed are pruned (F22). When
+// the last check failed with an API error rather than finding the
+// Application, the timeout error says so.
 func PruneAfterAppDeletion(ctx context.Context, cfg BootstrapConfig, interval, timeout time.Duration) error {
 	if cfg.Manager == nil {
 		return errors.New("platform manager is nil")
 	}
-	gone := ArgoAppGone(ctx, cfg.K8s)
+	var lastErr error
+	gone := argoAppGone(ctx, cfg.K8s, &lastErr)
 	if gone == nil {
 		return errors.New("kubernetes client unavailable")
 	}
 	if err := pollUntil(ctx, timeout, interval, func() error {
+		lastErr = nil
 		if apps := AwaitingAppDeletion(cfg.Manager.State(), gone); len(apps) > 0 {
+			if lastErr != nil {
+				return fmt.Errorf("still waiting for Argo CD to delete %s (the last check failed: %w)", strings.Join(apps, ", "), lastErr)
+			}
 			return fmt.Errorf("still waiting for Argo CD to delete %s", strings.Join(apps, ", "))
 		}
 		return nil

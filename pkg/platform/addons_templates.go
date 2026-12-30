@@ -223,12 +223,15 @@ func afterAppGone(app string, files []string, appGone AppGone) []string {
 
 // AwaitingAppDeletion returns, sorted, the Applications of disabled addons
 // whose deleteHookFiles DisabledAddonDeletePaths keeps because appGone
-// does not report them gone.
+// does not report them gone. An app counts as disabled when any of its
+// hook files is in the delete list DisabledAddonDeletePaths returns with
+// every Application gone.
 func AwaitingAppDeletion(st State, appGone AppGone) []string {
 	all := DisabledAddonDeletePaths(st, func(string) bool { return true })
 	var apps []string
 	for _, app := range slices.Sorted(maps.Keys(deleteHookFiles)) {
-		if slices.Contains(all, deleteHookFiles[app][0]) && (appGone == nil || !appGone(app)) {
+		inAll := slices.ContainsFunc(deleteHookFiles[app], func(f string) bool { return slices.Contains(all, f) })
+		if inAll && (appGone == nil || !appGone(app)) {
 			apps = append(apps, app)
 		}
 	}
