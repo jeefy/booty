@@ -20,31 +20,62 @@ import (
 // TestReconcileSmartctlNotInstalled checks that a host without smartctl is
 // reported as such (Z13): SMARTAvailable False with reason NotInstalled on
 // every disk, and one warning, not a Debug line per disk and reconcile.
+// Within SMARTInterval, the second reconcile reuses the NotInstalled error
+// without running smartctl again, and still reports it.
 func TestReconcileSmartctlNotInstalled(t *testing.T) {
-	a, kube, r := newTestAgent(t)
-	// Through the chroot, env reports the missing command; through
-	// nsenter, nsenter does. Both exit 127.
-	r.Set("smartctl -j -a -n standby /dev/disk/by-id/ata-DISK_A", nil, &zexec.ExitError{Cmd: "smartctl", Code: 127, Stderr: "env: 'smartctl': No such file or directory"})
-	r.Set("smartctl -j -a -n standby /dev/disk/by-id/usb-Bridge_B-0:0", nil, &zexec.ExitError{Cmd: "smartctl", Code: 127, Stderr: "nsenter: failed to execute smartctl: No such file or directory\n"})
-	var logs bytes.Buffer
-	a.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	ctx := context.Background()
-	if err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	a.SMARTInterval = 0
-	if err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for _, byID := range []string{"/dev/disk/by-id/ata-DISK_A", "/dev/disk/by-id/usb-Bridge_B-0:0"} {
-		d := blockDevice(t, kube, byID)
-		c := meta.FindStatusCondition(d.Status.Conditions, CondSMARTAvailable)
-		if c == nil || c.Status != metav1.ConditionFalse || c.Reason != "NotInstalled" || c.Message != "smartctl is not installed on the host" {
-			t.Errorf("%s: SMARTAvailable = %+v, want False/NotInstalled %q", byID, c, "smartctl is not installed on the host")
-		}
-	}
-	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
-		t.Errorf("%d warnings, want 1:\n%s", n, logs.String())
+	const notInstalled = "smartctl is not installed on the host"
+	disks := []string{"/dev/disk/by-id/ata-DISK_A", "/dev/disk/by-id/usb-Bridge_B-0:0"}
+	for _, tc := range []struct {
+		name     string
+		interval time.Duration // SMARTInterval of the second reconcile
+		runs     int           // smartctl runs per disk in the two reconciles
+	}{
+		{"interval passed", 0, 2},
+		{"cached", time.Hour, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, kube, r := newTestAgent(t)
+			// Through the chroot, env reports the missing command; through
+			// nsenter, nsenter does. Both exit 127.
+			r.Set("smartctl -j -a -n standby "+disks[0], nil, &zexec.ExitError{Cmd: "smartctl", Code: 127, Stderr: "env: 'smartctl': No such file or directory"})
+			r.Set("smartctl -j -a -n standby "+disks[1], nil, &zexec.ExitError{Cmd: "smartctl", Code: 127, Stderr: "nsenter: failed to execute smartctl: No such file or directory\n"})
+			var logs bytes.Buffer
+			a.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			ctx := context.Background()
+			if err := a.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			a.SMARTInterval = tc.interval
+			if err := a.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			calls := r.CallsSnapshot()
+			for _, byID := range disks {
+				runs := 0
+				for _, c := range calls {
+					if c == "smartctl -j -a -n standby "+byID {
+						runs++
+					}
+				}
+				if runs != tc.runs {
+					t.Errorf("%s: %d smartctl runs in two reconciles, want %d", byID, runs, tc.runs)
+				}
+				d := blockDevice(t, kube, byID)
+				c := meta.FindStatusCondition(d.Status.Conditions, CondSMARTAvailable)
+				if c == nil || c.Status != metav1.ConditionFalse || c.Reason != "NotInstalled" || c.Message != notInstalled {
+					t.Errorf("%s: SMARTAvailable = %+v, want False/NotInstalled %q", byID, c, notInstalled)
+				}
+			}
+			warns := 0
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, "level=WARN") && strings.Contains(line, notInstalled) {
+					warns++
+				}
+			}
+			if warns != 1 {
+				t.Errorf("%d smartctl not installed warnings, want 1:\n%s", warns, logs.String())
+			}
+		})
 	}
 }
 

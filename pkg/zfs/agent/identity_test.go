@@ -64,6 +64,33 @@ func TestReconcileSerialWithoutSMART(t *testing.T) {
 	}
 }
 
+// TestReconcileSMARTIdentityWinsOverUdev checks that a disk's serial, WWN
+// and model come from SMART when smartctl reads the disk, over udev's
+// database (Z4): sda has both, with different values. sdb has no udev
+// database and only a sysfs device/wwid, which gives no WWN.
+func TestReconcileSMARTIdentityWinsOverUdev(t *testing.T) {
+	// The values of testdata/smartctl_sata_smr.json, sda's smartctl answer.
+	const serial, wwn, model = "FIXTURE0000002", "0x5000cca2dfdc1c35", "WDC WD40EFAX-68JH4N1"
+	a, kube, _ := newTestAgent(t)
+	writeHostFile(t, a.Host, "/sys/devices/pci0/ata1/host0/block/sda/dev", "8:0\n")
+	writeHostFile(t, a.Host, "/run/udev/data/b8:0", "S:disk/by-id/ata-DISK_A\nE:ID_SERIAL_SHORT=U1\nE:ID_WWN=0xudev\nE:ID_MODEL=UM\n")
+	writeHostFile(t, a.Host, "/sys/devices/pci0/usb2/2-1/host1/block/sdb/device/wwid", "naa.5000c500a1b2c3d4\n")
+	if err := a.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sda := blockDevice(t, kube, "/dev/disk/by-id/ata-DISK_A")
+	if sda.Spec.Serial != serial || sda.Spec.WWN != wwn {
+		t.Errorf("ata-DISK_A spec serial %q wwn %q, want SMART's %s %s", sda.Spec.Serial, sda.Spec.WWN, serial, wwn)
+	}
+	if sda.Status.Model != model {
+		t.Errorf("ata-DISK_A status.model %q, want SMART's %q", sda.Status.Model, model)
+	}
+	sdb := blockDevice(t, kube, "/dev/disk/by-id/usb-Bridge_B-0:0")
+	if sdb.Spec.WWN != "" {
+		t.Errorf("usb-Bridge_B-0:0 spec wwn %q, want none from sysfs device/wwid", sdb.Spec.WWN)
+	}
+}
+
 // TestReconcileBackfillsEmptySerial checks that an existing ZFSBlockDevice
 // adopted without a serial or WWN (disk asleep, or no smartctl) gets them
 // later, and that a serial already set is never overwritten (Z4).

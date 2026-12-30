@@ -3,9 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 
 	zfsv1 "github.com/jeefy/booty/pkg/zfs/api/v1alpha1"
 	zexec "github.com/jeefy/booty/pkg/zfs/exec"
+	"github.com/jeefy/booty/pkg/zfs/guard"
 )
 
 // addPartitionB gives fakeHost's USB disk sdb a partition sdb1, with its
@@ -45,6 +49,58 @@ func addPartitionB(t *testing.T, h Host) {
 	wr("/sys/devices/pci0/usb2/2-1/host1/block/sdb/size", "2048\n")
 	wr("/sys/devices/pci0/usb2/2-1/host1/block/sdb/sdb1/partition", "1\n")
 	ln("../../devices/pci0/usb2/2-1/host1/block/sdb/sdb1", "/sys/class/block/sdb1")
+}
+
+// addDisk gives fakeHost another SATA disk: /dev/<kernel>, its by-id link
+// id, and its sysfs entry and size. With part, the disk also has the
+// partition <kernel>1 and the by-id link id-part1, the way a whole-disk
+// vdev of a real pool looks.
+func addDisk(t *testing.T, h Host, kernel, id string, part bool) {
+	t.Helper()
+	ln := func(target, p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(h.Root, filepath.Dir(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(h.Root, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dev := "devices/pci0/ata-" + kernel + "/host0/block/" + kernel
+	writeHostFile(t, h, "/dev/"+kernel, "")
+	ln("../../"+kernel, "/dev/disk/by-id/"+id)
+	writeHostFile(t, h, "/sys/"+dev+"/size", "2048\n")
+	ln("../../"+dev, "/sys/class/block/"+kernel)
+	if part {
+		writeHostFile(t, h, "/dev/"+kernel+"1", "")
+		ln("../../"+kernel+"1", "/dev/disk/by-id/"+id+"-part1")
+		writeHostFile(t, h, "/sys/"+dev+"/"+kernel+"1/partition", "1\n")
+		ln("../../"+dev+"/"+kernel+"1", "/sys/class/block/"+kernel+"1")
+	}
+}
+
+// mergePools returns one zpool status -jp document with the pools of all
+// of docs.
+func mergePools(t *testing.T, docs ...string) []byte {
+	t.Helper()
+	var version json.RawMessage
+	pools := map[string]json.RawMessage{}
+	for _, d := range docs {
+		var doc struct {
+			OutputVersion json.RawMessage            `json:"output_version"`
+			Pools         map[string]json.RawMessage `json:"pools"`
+		}
+		if err := json.Unmarshal([]byte(d), &doc); err != nil {
+			t.Fatal(err)
+		}
+		version = doc.OutputVersion
+		maps.Copy(pools, doc.Pools)
+	}
+	b, err := json.Marshal(map[string]any{"output_version": version, "pools": pools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // reconciled returns the Reconciled condition of a ZFSPool in kube.
@@ -93,6 +149,99 @@ func TestDesiredPoolPartitionLeavesMatchWholeDisks(t *testing.T) {
 	}
 }
 
+// TestDesiredPoolAddsVdevInNoPool checks that matching -part1 leaves to
+// whole disks (Z14) does not hide a new vdev: with mirror A in the pool as
+// -part1 leaves, a spec of mirror A and mirror B, whose disks are in no
+// pool, adds mirror B, and only it.
+func TestDesiredPoolAddsVdevInNoPool(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	addPartitionB(t, a.Host)
+	addDisk(t, a.Host, "sdc", "ata-DISK_C", false)
+	addDisk(t, a.Host, "sdd", "ata-DISK_D", false)
+	st := strings.NewReplacer(
+		"/tmp/opencode/zfx/d1", "/dev/disk/by-id/ata-DISK_A-part1",
+		"/tmp/opencode/zfx/d2", "/dev/disk/by-id/usb-Bridge_B-0:0-part1",
+	).Replace(string(fx(t, "zpool_status.json")))
+	r.Set("zpool status -jp", []byte(st), nil)
+	const add = "zpool add bootyfx mirror /dev/disk/by-id/ata-DISK_C /dev/disk/by-id/ata-DISK_D"
+	r.Set(add, nil, nil)
+	kube.put(KindPool, "mine", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "mine"}, Spec: zfsv1.ZFSPoolSpec{
+		NodeName: "n1", PoolName: "bootyfx",
+		Vdevs: []zfsv1.Vdev{
+			{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_A", "usb-Bridge_B-0:0"}},
+			{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_C", "ata-DISK_D"}},
+		},
+	}})
+	ctx := context.Background()
+	if err := a.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ReconcileDesired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var adds []string
+	for _, c := range r.CallsSnapshot() {
+		if strings.HasPrefix(c, "zpool add") {
+			adds = append(adds, c)
+		}
+	}
+	if !slices.Equal(adds, []string{add}) {
+		t.Errorf("zpool add runs = %q, want only %q", adds, add)
+	}
+	if c := reconciled(t, kube, "mine"); c.Reason != "Updated" || !strings.Contains(c.Message, add) {
+		t.Errorf("Reconciled = %s/%s %q, want Updated by %q", c.Status, c.Reason, c.Message, add)
+	}
+}
+
+// TestDesiredPoolBlocksVdevInAnotherPool checks that matching -part1
+// leaves to whole disks (Z14) counts only this pool's disks: a new vdev
+// that names a disk whose -part1 is in another pool is blocked by the
+// DeviceInPool guardrail, not taken as in the pool or as partly in it.
+func TestDesiredPoolBlocksVdevInAnotherPool(t *testing.T) {
+	a, kube, r := newTestAgent(t)
+	addPartitionB(t, a.Host)
+	addDisk(t, a.Host, "sdc", "ata-DISK_C", true)
+	addDisk(t, a.Host, "sdd", "ata-DISK_D", false)
+	status := string(fx(t, "zpool_status.json"))
+	mine := strings.NewReplacer(
+		"/tmp/opencode/zfx/d1", "/dev/disk/by-id/ata-DISK_A-part1",
+		"/tmp/opencode/zfx/d2", "/dev/disk/by-id/usb-Bridge_B-0:0-part1",
+	).Replace(status)
+	other := strings.NewReplacer(
+		"bootyfx", "other",
+		"/tmp/opencode/zfx/d1", "/dev/disk/by-id/ata-DISK_C-part1",
+	).Replace(status)
+	r.Set("zpool status -jp", mergePools(t, mine, other), nil)
+	kube.put(KindPool, "mine", zfsv1.ZFSPool{ObjectMeta: metav1.ObjectMeta{Name: "mine"}, Spec: zfsv1.ZFSPoolSpec{
+		NodeName: "n1", PoolName: "bootyfx",
+		Vdevs: []zfsv1.Vdev{
+			{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_A", "usb-Bridge_B-0:0"}},
+			{Class: "data", Layout: "mirror", Devices: []string{"ata-DISK_C", "ata-DISK_D"}},
+		},
+	}})
+	ctx := context.Background()
+	if err := a.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ReconcileDesired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.CallsSnapshot() {
+		if strings.HasPrefix(c, "zpool add") {
+			t.Errorf("ran %q with a disk of another pool", c)
+		}
+	}
+	c := reconciled(t, kube, "mine")
+	if c.Status != metav1.ConditionFalse || c.Reason != "Blocked" {
+		t.Fatalf("Reconciled = %s/%s %q, want False/Blocked", c.Status, c.Reason, c.Message)
+	}
+	for _, want := range []string{guard.CodeDeviceInPool, "/dev/disk/by-id/ata-DISK_C already belongs to pool other"} {
+		if !strings.Contains(c.Message, want) {
+			t.Errorf("message %q does not contain %q", c.Message, want)
+		}
+	}
+}
+
 // TestDesiredPoolDoesNotCreateImportablePool checks that a managed pool
 // that is not imported, but that zpool import finds on the disks, is
 // reported Importable and never re-created over its own disks (Z15).
@@ -110,8 +259,11 @@ func TestDesiredPoolDoesNotCreateImportablePool(t *testing.T) {
 	if err := a.ReconcileDesired(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The listing of ByIDDir is the only zpool import allowed: any import
+	// that names a pool, in any form, imports it.
+	listing := "zpool import -d " + ByIDDir
 	for _, c := range r.CallsSnapshot() {
-		if strings.HasPrefix(c, "zpool create") || strings.HasPrefix(c, "zpool import tank") {
+		if strings.HasPrefix(c, "zpool create") || (strings.HasPrefix(c, "zpool import") && c != listing) {
 			t.Errorf("ran %q", c)
 		}
 	}

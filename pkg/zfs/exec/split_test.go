@@ -52,9 +52,31 @@ func TestSplitRunnerRoutesImageCommands(t *testing.T) {
 	}
 	_ = rc.Close()
 
+	// smartctl reaches the image's binary through stdin and streams too.
+	local.Set("/usr/sbin/smartctl -j -i /dev/disk/by-id/ata-DISK_A", nil, nil)
+	local.Set("/usr/sbin/smartctl -j -H /dev/disk/by-id/ata-DISK_A", nil, nil)
+	local.Set("/usr/sbin/smartctl -j -c /dev/disk/by-id/ata-DISK_A", []byte("caps"), nil)
+	if _, err := s.RunInput(ctx, []byte("in"), "smartctl", "-j", "-i", "/dev/disk/by-id/ata-DISK_A"); err != nil || string(local.Inputs[2]) != "in" {
+		t.Errorf("smartctl RunInput: %v, stdin %q", err, local.Inputs[2])
+	}
+	if _, err := s.RunReader(ctx, strings.NewReader("reader"), "smartctl", "-j", "-H", "/dev/disk/by-id/ata-DISK_A"); err != nil || string(local.Inputs[3]) != "reader" {
+		t.Errorf("smartctl RunReader: %v, stdin %q", err, local.Inputs[3])
+	}
+	rc, err = s.Stream(ctx, "smartctl", "-j", "-c", "/dev/disk/by-id/ata-DISK_A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(rc); string(b) != "caps" {
+		t.Errorf("smartctl Stream = %q", b)
+	}
+	_ = rc.Close()
+
 	wantLocal := []string{
 		"/usr/sbin/smartctl -j -a -n standby /dev/disk/by-id/ata-DISK_A",
 		"/usr/sbin/smartctl -t short /dev/disk/by-id/ata-DISK_A",
+		"/usr/sbin/smartctl -j -i /dev/disk/by-id/ata-DISK_A",
+		"/usr/sbin/smartctl -j -H /dev/disk/by-id/ata-DISK_A",
+		"/usr/sbin/smartctl -j -c /dev/disk/by-id/ata-DISK_A",
 	}
 	if got := local.CallsSnapshot(); !reflect.DeepEqual(got, wantLocal) {
 		t.Errorf("image calls = %q, want %q", got, wantLocal)
@@ -71,16 +93,31 @@ type runOnly struct{}
 
 func (runOnly) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
 
+// hostOnly and localOnly are runOnly under names that show in the refusal,
+// so it tells which runner a command was routed to.
+type hostOnly struct{ runOnly }
+type localOnly struct{ runOnly }
+
 func TestSplitRunnerRefusesWhatTheRunnerCannotDo(t *testing.T) {
 	ctx := context.Background()
-	s := SplitRunner{Host: runOnly{}, Local: runOnly{}, Paths: map[string]string{"smartctl": "/usr/sbin/smartctl"}}
-	if _, err := s.RunInput(ctx, []byte("k"), "zfs", "load-key", "tank/secure"); err == nil || !strings.Contains(err.Error(), "stdin") {
-		t.Errorf("RunInput on a Run-only host = %v, want a stdin error", err)
-	}
-	if _, err := s.RunReader(ctx, strings.NewReader("s"), "zfs", "receive", "tank/copy"); err == nil || !strings.Contains(err.Error(), "stdin") {
-		t.Errorf("RunReader on a Run-only host = %v, want a stdin error", err)
-	}
-	if _, err := s.Stream(ctx, "smartctl", "-j", "-c", "/dev/sda"); err == nil || !strings.Contains(err.Error(), "stream") {
-		t.Errorf("Stream on a Run-only image runner = %v, want a stream error", err)
+	s := SplitRunner{Host: hostOnly{}, Local: localOnly{}, Paths: map[string]string{"smartctl": "/usr/sbin/smartctl"}}
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		runner string
+	}{
+		{"smartctl", []string{"-j", "-c", "/dev/sda"}, "exec.localOnly"},
+		{"zpool", []string{"events", "-v", "-f"}, "exec.hostOnly"},
+	} {
+		want := tc.name + ": runner " + tc.runner + " cannot "
+		if _, err := s.RunInput(ctx, []byte("k"), tc.name, tc.args...); err == nil || !strings.Contains(err.Error(), want+"pass stdin") {
+			t.Errorf("%s RunInput = %v, want %q", tc.name, err, want+"pass stdin")
+		}
+		if _, err := s.RunReader(ctx, strings.NewReader("s"), tc.name, tc.args...); err == nil || !strings.Contains(err.Error(), want+"pass stdin") {
+			t.Errorf("%s RunReader = %v, want %q", tc.name, err, want+"pass stdin")
+		}
+		if _, err := s.Stream(ctx, tc.name, tc.args...); err == nil || !strings.Contains(err.Error(), want+"stream") {
+			t.Errorf("%s Stream = %v, want %q", tc.name, err, want+"stream")
+		}
 	}
 }

@@ -236,6 +236,36 @@ func TestSmartctlFatalExitKeepsReason(t *testing.T) {
 	}
 }
 
+// A fatal smartctl exit keeps the plain *ExitError when smartctl wrote to
+// stderr, even with a reason in its JSON messages, or when the JSON has no
+// message: only an empty stderr gives way to the JSON reason.
+func TestSmartctlFatalExitKeepsExitError(t *testing.T) {
+	dev := "/dev/disk/by-id/ata-QEMU_HARDDISK_LABN1D1"
+	for _, tc := range []struct {
+		name string
+		ee   *ExitError
+	}{
+		{"stderr", &ExitError{Cmd: "smartctl", Code: 2, Stdout: fixture(t, "smartctl_open_failed.json"), Stderr: "open failed"}},
+		{"no message", &ExitError{Cmd: "smartctl", Code: 2, Stdout: []byte(`{}`), Stderr: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFakeRunner()
+			f.Set("smartctl -j -a -n standby "+dev, nil, tc.ee)
+			_, err := SmartctlWith(context.Background(), f, dev, "-n", "standby")
+			if err == nil {
+				t.Fatal("no error, want the *ExitError")
+			}
+			var se *smartctlError
+			if errors.As(err, &se) {
+				t.Errorf("err = %q, a smartctlError; want the plain *ExitError", err)
+			}
+			if err.Error() != tc.ee.Error() {
+				t.Errorf("err = %q, want %q", err, tc.ee.Error())
+			}
+		})
+	}
+}
+
 func TestFakeRunnerAndHelpers(t *testing.T) {
 	ctx := context.Background()
 	f := NewFakeRunner()
