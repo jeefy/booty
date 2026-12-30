@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -14,16 +16,14 @@ func valueAt(t *testing.T, values string, path ...string) (any, bool) {
 	if err := yaml.Unmarshal([]byte(values), &doc); err != nil {
 		t.Fatalf("values do not parse: %v\n%s", err, values)
 	}
-	for _, key := range path {
-		m, ok := doc.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if doc, ok = m[key]; !ok {
-			return nil, false
-		}
+	// Escape '~' and '/' for the pointer: label keys such as
+	// velero.io/exclude-from-backup contain a '/'.
+	esc := strings.NewReplacer("~", "~0", "/", "~1")
+	keys := make([]string, len(path))
+	for i, key := range path {
+		keys[i] = esc.Replace(key)
 	}
-	return doc, true
+	return jsonPointerGet(doc, "/"+strings.Join(keys, "/"))
 }
 
 // B5: on k0s the Spegel chart must mount k0s's containerd socket and content
@@ -53,6 +53,50 @@ func TestRenderSpegelValuesK0sPaths(t *testing.T) {
 	}
 }
 
+// TestSpegelChartUsesK0sContainerd renders the pinned Spegel chart with
+// Booty's k0s values (B5): the registry container must reach k0s's
+// containerd socket and content store through its hostPath volumes and its
+// args.
+func TestSpegelChartUsesK0sContainerd(t *testing.T) {
+	const (
+		sock    = "/run/k0s/containerd.sock"
+		content = "/var/lib/k0s/containerd/io.containerd.content.v1.content"
+	)
+	st := DefaultState(ModeFleet, "192.0.2.10")
+	docs := helmTemplate(t, "spegel", "spegel", "oci://ghcr.io/spegel-org/helm-charts/spegel", "", SpegelChartVersion, renderSpegelValues(st, st.Addons.Spegel))
+
+	// The chart also renders a spegel-cleanup DaemonSet.
+	ds := findObject(docs, "DaemonSet", "spegel")
+	if ds == nil {
+		t.Fatal("chart renders no DaemonSet spegel")
+	}
+	spec, _ := ds["spec"].(map[string]any)
+	tmpl, _ := spec["template"].(map[string]any)
+	podSpec, _ := tmpl["spec"].(map[string]any)
+	volumes, _ := podSpec["volumes"].([]any)
+	hostPathTypes := map[string]any{}
+	for _, v := range volumes {
+		vm, _ := v.(map[string]any)
+		if hp, ok := vm["hostPath"].(map[string]any); ok {
+			if p, ok := hp["path"].(string); ok {
+				hostPathTypes[p] = hp["type"]
+			}
+		}
+	}
+	if typ, ok := hostPathTypes[sock]; !ok || typ != "Socket" {
+		t.Errorf("spegel DaemonSet hostPath %s has type %v (present %t), want Socket; hostPaths: %v", sock, typ, ok, hostPathTypes)
+	}
+	if _, ok := hostPathTypes[content]; !ok {
+		t.Errorf("spegel DaemonSet has no hostPath volume %s; hostPaths: %v", content, hostPathTypes)
+	}
+	args := containerArgs(ds, "registry")
+	for _, want := range []string{"--containerd-sock=" + sock, "--containerd-content-path=" + content} {
+		if !slices.Contains(args, want) {
+			t.Errorf("spegel registry container args lack %s: %v", want, args)
+		}
+	}
+}
+
 // B16: the velero node-agent mounts the kubelet's pods and plugins dirs,
 // which k0s keeps under /var/lib/k0s/kubelet, not the chart's
 // /var/lib/kubelet.
@@ -74,12 +118,27 @@ func TestRenderVeleroValuesKubeletDir(t *testing.T) {
 			}
 		})
 	}
+	// The ServiceMonitor CRD comes with kube-prometheus-stack, so Velero's
+	// ServiceMonitor is on only with prometheus monitoring.
+	for _, tc := range []struct {
+		monitoring MonitoringProfile
+		want       bool
+	}{
+		{MonitoringPrometheus, true},
+		{MonitoringLite, false},
+	} {
+		values := renderVeleroValues(State{Monitoring: tc.monitoring}, BackupConfig{})
+		if got, _ := valueAt(t, values, "metrics", "serviceMonitor", "enabled"); got != tc.want {
+			t.Errorf("monitoring %s: metrics.serviceMonitor.enabled = %v, want %t", tc.monitoring, got, tc.want)
+		}
+	}
 }
 
-// B18: k0s runs the scheduler, the controller-manager and etcd inside its
-// controller, with nothing kube-prometheus-stack can scrape, so
-// KubeSchedulerDown and KubeControllerManagerDown fire forever unless their
-// monitoring is off. kubeadm keeps the chart defaults.
+// B18: k0s runs the scheduler, the controller-manager and etcd as host
+// processes that `k0s controller` supervises, not as pods, so the chart's
+// Services select nothing and KubeSchedulerDown and
+// KubeControllerManagerDown fire forever unless their monitoring is off.
+// kubeadm keeps the chart defaults.
 func TestRenderPrometheusValuesK0sControlPlane(t *testing.T) {
 	for _, tc := range []struct {
 		name, distribution string

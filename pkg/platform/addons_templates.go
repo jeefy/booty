@@ -314,12 +314,12 @@ configuration:
 	}
 	// Velero gives every repository-maintenance Job pod the global
 	// podLabels of the chart's velero-repo-maintenance ConfigMap. The
-	// exclude label keeps those short pods, and their emptyDir volumes, out
-	// of the backups: a pod that finishes during a backup fails its
-	// PodVolumeBackups, and the Backup ends PartiallyFailed (B25). Velero
-	// copies the server's azure.workload.identity/use label to those pods
-	// only while podLabels is empty, so any label they need from the server
-	// must go in these podLabels too.
+	// exclude label keeps those short-lived pods, and their emptyDir
+	// volumes, out of the backups: a pod that finishes during a backup
+	// fails its PodVolumeBackups, and the Backup ends PartiallyFailed
+	// (B25). Velero copies the server's azure.workload.identity/use label
+	// to those pods only while podLabels is empty, so any label they need
+	// from the server must go in these podLabels too.
 	//
 	// The node-agent mounts the kubelet's pods and plugins dirs; the
 	// chart's defaults are kubeadm's /var/lib/kubelet.

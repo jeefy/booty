@@ -227,7 +227,10 @@ func TestVeleroChartLabelsMaintenancePods(t *testing.T) {
 		t.Fatal("chart renders no ConfigMap velero-repo-maintenance")
 	}
 	data, _ := cm["data"].(map[string]any)
-	global, _ := data["global"].(string)
+	global, ok := data["global"].(string)
+	if !ok {
+		t.Fatalf("velero-repo-maintenance has no global entry: %v", data)
+	}
 	// The fields of Velero's JobConfigs that this test reads.
 	var cfg struct {
 		KeepLatestMaintenanceJobs *int              `json:"keepLatestMaintenanceJobs"`

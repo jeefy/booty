@@ -1006,10 +1006,11 @@ grafana:
       root_url: https://%s/
 `, st.ServiceHost("grafana"))
 	if st.onK0s() {
-		// k0s runs the scheduler, the controller-manager and etcd inside
-		// its controller process, with no endpoints the chart can scrape,
-		// so their ServiceMonitors find nothing and KubeSchedulerDown and
-		// KubeControllerManagerDown fire forever.
+		// k0s runs the scheduler, the controller-manager and etcd as host
+		// processes that `k0s controller` supervises, not as pods, so the
+		// chart's Services select nothing, their ServiceMonitors find
+		// nothing, and KubeSchedulerDown and KubeControllerManagerDown
+		// fire forever.
 		values += `kubeScheduler:
   enabled: false
 kubeControllerManager:
