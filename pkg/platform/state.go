@@ -880,7 +880,17 @@ func (m *Manager) PromoteWarnings(req PromoteRequest) []string {
 	fleet := st
 	fleet.Mode = ModeFleet
 	if SpegelDeployed(fleet) {
-		warnings = append(warnings, "Spegel deploys with fleet mode: it needs a peer on another node, so until the first node joins, its Argo CD Application stays Progressing and its pod restarts, which raises crash-loop alerts (PodCrashLoopBackOff). A fleet that is back at one node behaves the same.")
+		// Promote applies the request's profile over the state's, so name
+		// the crash-loop alert of the profile in effect afterwards.
+		mon := st.Monitoring
+		if req.Monitoring != "" {
+			mon = req.Monitoring
+		}
+		alert := "PodCrashLoopBackOff"
+		if mon == MonitoringPrometheus {
+			alert = "PodCrashLooping"
+		}
+		warnings = append(warnings, fmt.Sprintf("Spegel deploys with fleet mode: it needs a peer on another node, so until the first node joins, its Argo CD Application stays Progressing and its pod restarts, which raises crash-loop alerts (%s). A fleet that is back at one node behaves the same.", alert))
 	}
 	return warnings
 }

@@ -72,7 +72,8 @@ bootyctl zfs list pools; bootyctl zfs job create pool.scrub --target ZFSPool/tan
 # 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes.
 #    Promote also deploys Spegel, the peer-to-peer image mirror. It needs a peer,
 #    so until the first node joins, its Argo CD app stays Progressing and its pod
-#    restarts (PodCrashLoopBackOff alerts). A fleet back at one node does the same.
+#    restarts (PodCrashLoopBackOff alerts, or PodCrashLooping under
+#    --monitoring prometheus). A fleet back at one node does the same.
 bootyctl fleet promote --endpoint 192.168.50.10 --yes
 bootyctl fleet token
 # On another Linux host:

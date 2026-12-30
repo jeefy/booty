@@ -73,25 +73,60 @@ func TestSpegelFollowsPromoteThroughGitOpsSync(t *testing.T) {
 // Promote deploys Spegel, which stays Progressing until a second node joins,
 // so the promote warnings say so while Spegel is enabled (#184).
 func TestPromoteWarnsSpegelWaitsForAJoin(t *testing.T) {
+	// spegel returns pm's Spegel promote warning for req, or "".
+	spegel := func(pm *Manager, req PromoteRequest) string {
+		for _, w := range pm.PromoteWarnings(req) {
+			if strings.Contains(w, "Spegel") && strings.Contains(w, "until the first node joins") {
+				return w
+			}
+		}
+		return ""
+	}
 	pm, err := Open(t.TempDir(), ModeSolo, "192.0.2.10")
 	if err != nil {
 		t.Fatal(err)
 	}
-	spegel := func() bool {
-		for _, w := range pm.PromoteWarnings(PromoteRequest{}) {
-			if strings.Contains(w, "Spegel") && strings.Contains(w, "until the first node joins") {
-				return true
-			}
-		}
-		return false
-	}
-	if !spegel() {
+	if spegel(pm, PromoteRequest{}) == "" {
 		t.Errorf("PromoteWarnings lacks the Spegel warning: %q", pm.PromoteWarnings(PromoteRequest{}))
 	}
 	if _, err := pm.UpdateConfig(func(s *State) error { s.Addons.Spegel.Enabled = false; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if spegel() {
-		t.Errorf("PromoteWarnings warns about a disabled Spegel: %q", pm.PromoteWarnings(PromoteRequest{}))
+	if w := spegel(pm, PromoteRequest{}); w != "" {
+		t.Errorf("PromoteWarnings warns about a disabled Spegel: %q", w)
+	}
+
+	// The warning names the crash-loop alert of the monitoring profile the
+	// promote leaves in effect: the lite monitor's PodCrashLoopBackOff, or
+	// the prometheus profile's PodCrashLooping. A request's profile wins
+	// over the state's.
+	const lite, prom = "PodCrashLoopBackOff", "PodCrashLooping"
+	for _, tc := range []struct {
+		name       string
+		state      MonitoringProfile
+		req        PromoteRequest
+		alert, not string
+	}{
+		{"lite", MonitoringLite, PromoteRequest{}, lite, prom},
+		{"lite, request prometheus", MonitoringLite, PromoteRequest{Monitoring: MonitoringPrometheus}, prom, lite},
+		{"prometheus", MonitoringPrometheus, PromoteRequest{}, prom, lite},
+		{"prometheus, request lite", MonitoringPrometheus, PromoteRequest{Monitoring: MonitoringLite}, lite, prom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pm, err := Open(t.TempDir(), ModeSolo, "192.0.2.10")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pm.UpdateConfig(func(s *State) error { s.Monitoring = tc.state; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			w := spegel(pm, tc.req)
+			if w == "" {
+				t.Fatalf("PromoteWarnings lacks the Spegel warning: %q", pm.PromoteWarnings(tc.req))
+			}
+			if !strings.Contains(w, "("+tc.alert+")") || strings.Contains(w, tc.not) {
+				t.Errorf("the Spegel warning should name %s, not %s: %q", tc.alert, tc.not, w)
+			}
+		})
 	}
 }
