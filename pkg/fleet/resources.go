@@ -278,6 +278,9 @@ func (c *Client) DenyEnrollmentRequest(ctx context.Context, name, message string
 	if err := dec.Decode(&er); err != nil {
 		return nil, fmt.Errorf("enrollment request %s: %w", name, err)
 	}
+	if er == nil {
+		return nil, fmt.Errorf("enrollment request %s: empty body", name)
+	}
 	st, _ := er["status"].(map[string]any)
 	if st == nil {
 		st = map[string]any{}

@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +47,11 @@ func TestEnrollmentRequestsListApproveDeny(t *testing.T) {
 	if _, err := c.ApproveEnrollmentRequest(ctx, "gone", fleet.Approval{Approved: false}); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := c.GetEnrollmentRequest(ctx, "gone"); e.State() != "Pending" {
+	e, err := c.GetEnrollmentRequest(ctx, "gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.State() != "Pending" {
 		t.Fatalf("approved: false made gone %s; Flight Control 1.4.1 ignores it", e.State())
 	}
 	denied, err := c.DenyEnrollmentRequest(ctx, "gone", "denied by admin via Booty", now)
@@ -55,17 +62,24 @@ func TestEnrollmentRequestsListApproveDeny(t *testing.T) {
 	if len(pending) != 1 || pending[0].Metadata.Name != "new" {
 		t.Fatalf("pending %+v", pending)
 	}
-	e, err := c.GetEnrollmentRequest(ctx, "gone")
+	e, err = c.GetEnrollmentRequest(ctx, "gone")
 	if err != nil || e.State() != "Denied" {
 		t.Fatalf("gone %v %v", e, err)
 	}
-	if cd := e.Status.Conditions[len(e.Status.Conditions)-1]; cd.Reason != "DeniedByBooty" || cd.Message != "denied by admin via Booty" || !cd.LastTransitionTime.Equal(now.Truncate(time.Second)) {
+	cd := e.Status.Conditions[len(e.Status.Conditions)-1]
+	if cd.LastTransitionTime == nil {
+		t.Fatal("Denied condition has no lastTransitionTime")
+	}
+	if cd.Reason != "DeniedByBooty" || cd.Message != "denied by admin via Booty" || !cd.LastTransitionTime.Equal(now.Truncate(time.Second)) {
 		t.Fatalf("Denied condition %+v", cd)
 	}
 	if _, err := c.DenyEnrollmentRequest(ctx, "gone", "again", now); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := c.GetEnrollmentRequest(ctx, "gone"); len(e.Status.Conditions) != 1 || e.Status.Conditions[0].Message != "again" {
+	if e, err = c.GetEnrollmentRequest(ctx, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Status.Conditions) != 1 || e.Status.Conditions[0].Message != "again" {
 		t.Fatalf("a second deny added a condition: %+v", e.Status.Conditions)
 	}
 	if fk.Approvals["old"].Labels["ring"] != "canary" {
@@ -196,5 +210,67 @@ func TestCreateEnrollmentBundle(t *testing.T) {
 	fk.DenyCSR = true
 	if _, err := c.CreateEnrollmentBundle(context.Background(), fleet.BundleOptions{}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("want 403, got %v", err)
+	}
+}
+
+// rawERClient returns a client whose API answers GET enrollmentrequests/x
+// with get and records the PUT .../status body; the issuer is the fake's.
+func rawERClient(t *testing.T, get string) (*fleet.Client, *[]byte) {
+	t.Helper()
+	fk := fleettest.New()
+	t.Cleanup(fk.Close)
+	var put []byte
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/enrollmentrequests/x":
+			_, _ = io.WriteString(w, get)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/enrollmentrequests/x/status":
+			put, _ = io.ReadAll(r.Body)
+			_, _ = w.Write(put)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	cfg := fk.Config()
+	cfg.APIURL, cfg.CAPEM = api.URL, nil
+	c, err := fleet.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, &put
+}
+
+func TestDenyEnrollmentRequestKeepsUnknownFields(t *testing.T) {
+	c, put := rawERClient(t, `{"apiVersion":"v1beta1","kind":"EnrollmentRequest","metadata":{"name":"x"},"spec":{"csr":"c"},"future":{"a":1},"status":{"later":true,"conditions":[{"type":"Approved","status":"False","reason":"","message":"m","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}`)
+	if _, err := c.DenyEnrollmentRequest(context.Background(), "x", "no", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(*put, &got); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := got["status"].(map[string]any)
+	conds, _ := st["conditions"].([]any)
+	if got["future"] == nil || st["later"] != true || len(conds) != 2 {
+		t.Fatalf("PUT body %s", *put)
+	}
+	first, _ := conds[0].(map[string]any)
+	reason, ok := first["reason"]
+	if !ok || reason != "" || first["type"] != "Approved" {
+		t.Fatalf("PUT body changed the existing condition: %s", *put)
+	}
+	if last, _ := conds[1].(map[string]any); last["type"] != "Denied" || last["message"] != "no" {
+		t.Fatalf("PUT body has no Denied condition: %s", *put)
+	}
+}
+
+func TestDenyEnrollmentRequestNullBody(t *testing.T) {
+	c, put := rawERClient(t, `null`)
+	if _, err := c.DenyEnrollmentRequest(context.Background(), "x", "no", time.Now()); err == nil {
+		t.Fatal("a null enrollment request gave no error")
+	}
+	if *put != nil {
+		t.Fatalf("a null enrollment request was PUT: %s", *put)
 	}
 }
