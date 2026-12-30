@@ -48,15 +48,22 @@ func helmTemplate(t *testing.T, release, namespace, chartRef, repo, version, val
 		}
 		t.Fatalf("helm template %s@%s: %v\n%s", chartRef, version, err, msg)
 	}
+	return decodeYAMLDocs(t, "helm output", &stdout)
+}
+
+// decodeYAMLDocs decodes every non-empty document of a multi-document YAML
+// stream; name labels a decode error.
+func decodeYAMLDocs(t *testing.T, name string, r io.Reader) []map[string]any {
+	t.Helper()
 	var docs []map[string]any
-	dec := yaml.NewDecoder(&stdout)
+	dec := yaml.NewDecoder(r)
 	for {
 		var d map[string]any
 		if err := dec.Decode(&d); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			t.Fatalf("decoding helm output: %v", err)
+			t.Fatalf("decoding %s: %v", name, err)
 		}
 		if d != nil {
 			docs = append(docs, d)

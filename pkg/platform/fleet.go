@@ -363,7 +363,8 @@ func renderFleetFiles(repoURL string, st State) map[string][]byte {
 
 var fleetFiles = []string{"argocd-apps/flightctl.yaml", "flightctl/values.yaml", "flightctl/extra/ca-bundle-hook.yaml", "envoy-gateway/routes/flightctl.yaml"}
 
-// Booty's first-sync CA bundle hook (flightctl/extra/ca-bundle-hook.yaml).
+// Booty's CA bundle Sync hook (flightctl/extra/ca-bundle-hook.yaml), which
+// runs on every Argo CD sync.
 const (
 	fleetCABundleHook = "booty-ca-bundle"
 	// fleetCLIImage is the chart's clusterCli image at FleetChartVersion
@@ -460,13 +461,16 @@ spec:
                   break
                 fi
                 if [ "$i" = 120 ]; then
+                  "$K" get secret -n "$NS" flightctl-ca flightctl-client-signer-ca -o name >&2 || true
                   echo "cert-manager has not issued flightctl-ca and flightctl-client-signer-ca" >&2
                   exit 1
                 fi
                 sleep 5
               done
               # The same data as the chart's flightctl-ca-bundle-creator hook.
-              DATA=$(printf "%%s\n%%s" "$(crt flightctl-ca)" "$(crt flightctl-client-signer-ca)" | base64 -w 0)
+              CA=$(crt flightctl-ca)
+              SIGNER=$(crt flightctl-client-signer-ca)
+              DATA=$(printf '%%s\n%%s' "$CA" "$SIGNER" | base64 -w 0)
               "$K" apply -f - <<EOF
               apiVersion: v1
               kind: Secret

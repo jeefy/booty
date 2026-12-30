@@ -2,8 +2,6 @@ package platform
 
 import (
 	"bytes"
-	"errors"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -19,19 +17,7 @@ func fleetExtraDocs(t *testing.T, files map[string][]byte) []map[string]any {
 		if !strings.HasPrefix(p, "flightctl/extra/") {
 			continue
 		}
-		dec := yaml.NewDecoder(bytes.NewReader(b))
-		for {
-			var d map[string]any
-			if err := dec.Decode(&d); err != nil {
-				if errors.Is(err, io.EOF) {
-					break
-				}
-				t.Fatalf("%s: %v", p, err)
-			}
-			if d != nil {
-				docs = append(docs, d)
-			}
-		}
+		docs = append(docs, decodeYAMLDocs(t, p, bytes.NewReader(b))...)
 	}
 	return docs
 }
@@ -191,6 +177,23 @@ func TestFleetFirstArgoSync(t *testing.T) {
 	ps := podTemplateSpec(hook)
 	if b, _ := yaml.Marshal(ps); !strings.Contains(string(b), "name: "+caBundle) || !strings.Contains(string(b), "ca-bundle.crt: ") {
 		t.Errorf("Job %s does not write %s/ca-bundle.crt:\n%s", objName(hook), caBundle, b)
+	}
+	// Under set -e, a CA read inside printf's arguments fails unnoticed and
+	// the bundle lacks that CA; a plain assignment fails the hook.
+	script := strings.Join(containerArgs(hook, "ca-bundle"), "\n")
+	for _, want := range []string{
+		"\nCA=$(crt flightctl-ca)\n",
+		"\nSIGNER=$(crt flightctl-client-signer-ca)\n",
+		`"$K" get secret -n "$NS" flightctl-ca flightctl-client-signer-ca -o name >&2 || true`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("Job %s's script has no %q:\n%s", objName(hook), want, script)
+		}
+	}
+	for l := range strings.SplitSeq(script, "\n") {
+		if strings.Contains(l, "printf") && strings.Contains(l, "$(crt") {
+			t.Errorf("Job %s reads a CA inside printf's arguments, where set -e misses a failed read: %s", objName(hook), strings.TrimSpace(l))
+		}
 	}
 	sa, _ := ps["serviceAccountName"].(string)
 	for _, kind := range []string{"ServiceAccount", "Role", "RoleBinding"} {
