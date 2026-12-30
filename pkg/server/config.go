@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/spf13/viper"
@@ -22,6 +23,12 @@ const redactedValue = "••••"
 // clusterCADir, k0sTokenFile and kubeconfig are paths, not the secrets
 // they point at, and stay visible; the file contents never appear.
 var secretSettings = []string{config.JoinString, config.GithubToken, config.OIDCClientSecret}
+
+// roleListSettings are the settings that map groups and logins
+// (user:<name>) to roles, the mapping /auth/settings shows only to an
+// admin. A login can be the bundled Dex's static user's email, so below
+// admin GET /config redacts each of these lists that is set (A13).
+var roleListSettings = []string{config.AuthAdmins, config.AuthOperators, config.AuthViewers}
 
 type settingEntry struct {
 	Key      string `json:"key"`
@@ -76,22 +83,31 @@ func handleConfigRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var resp configResponse
-	resp.Settings = effectiveSettings()
+	id := auth.FromContext(r.Context())
+	resp.Settings = effectiveSettings(id != nil && id.Role >= auth.RoleAdmin)
 	resp.Templates.Default = defaultTemplateInfo()
 	resp.Templates.Hosts = hostTemplates()
 	resp.ReadOnlyReason = resp.Templates.Default.ReadOnlyReason
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func effectiveSettings() []settingEntry {
+// effectiveSettings lists every setting with its effective value, the
+// secret settings redacted. Unless admin, which every caller is with
+// --auth=none, it also redacts each role list that is set; an unset one
+// stays empty.
+func effectiveSettings(admin bool) []settingEntry {
 	settings := make([]settingEntry, 0, len(config.Keys))
 	for _, key := range config.Keys {
 		entry := settingEntry{Key: key, Value: config.SettingValue(key), Source: config.SettingSource(key)}
-		if slices.Contains(secretSettings, key) {
+		switch {
+		case slices.Contains(secretSettings, key):
 			entry.Redacted = true
 			if entry.Value != "" {
 				entry.Value = redactedValue
 			}
+		case !admin && entry.Value != "" && slices.Contains(roleListSettings, key):
+			entry.Redacted = true
+			entry.Value = redactedValue
 		}
 		settings = append(settings, entry)
 	}
