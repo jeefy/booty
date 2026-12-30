@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/smtp"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -429,6 +430,53 @@ func TestManagerLifecycleValidationRulesAndPrometheusSync(t *testing.T) {
 	for _, p := range reloaded.ListRulePacks() {
 		if p.ID == packs[0].ID && p.Enabled {
 			t.Fatalf("expected rule pack %s to stay disabled across reload", p.ID)
+		}
+	}
+}
+
+// A pack saved in alert-rules.json before the catalog text changed must load
+// the current Name, Description and Path, and keep only its saved Enabled.
+func TestOpenKeepsOnlyEnabledFromSavedRulePack(t *testing.T) {
+	dir := t.TempDir()
+	pm, err := platform.Open(dir, platform.ModeSolo, "192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := []RulePack{{
+		ID:          "workloads",
+		Name:        "Workloads & Certificates",
+		Description: "CrashLooping pods, unavailable deployments, failed CronJobs, and expiring TLS certificates.",
+		Enabled:     false,
+		Path:        "monitoring/rules/workloads.yaml",
+	}}
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, RulePacksFileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := Open(dir, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]RulePack{}
+	for _, def := range DefaultRulePacks() {
+		want[def.ID] = def
+	}
+	workloads := want["workloads"]
+	if workloads.Name != "Workloads" {
+		t.Fatalf("default workloads pack Name = %q, want %q", workloads.Name, "Workloads")
+	}
+	workloads.Enabled = false
+	want["workloads"] = workloads
+	got := mgr.ListRulePacks()
+	if len(got) != len(want) {
+		t.Fatalf("ListRulePacks() = %+v, want %d packs", got, len(want))
+	}
+	for _, p := range got {
+		if p != want[p.ID] {
+			t.Errorf("rule pack %s = %+v, want %+v", p.ID, p, want[p.ID])
 		}
 	}
 }

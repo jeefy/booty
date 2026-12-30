@@ -10,11 +10,12 @@ import (
 	"github.com/jeefy/booty/pkg/platform"
 )
 
-// B15: with no receiver enabled, the AlertmanagerConfig must not carry an
-// empty `routes:`, which decodes to null and which the API server rejects
-// (spec.route.routes must be an array). With a receiver enabled, it must
-// still render `routes:` with one route per receiver.
-func TestRenderAlertmanagerConfigNoReceivers(t *testing.T) {
+// TestRenderAlertmanagerConfigRoutes covers zero receivers and one. B15:
+// with zero receivers, the AlertmanagerConfig must carry no `routes:`; an
+// empty one decodes to null, which the API server rejects
+// (spec.route.routes must be an array). With one receiver enabled, `routes:`
+// must be a list with one route per receiver.
+func TestRenderAlertmanagerConfigRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		receivers []Receiver

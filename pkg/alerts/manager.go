@@ -79,8 +79,9 @@ func Open(dir string, pm *platform.Manager) (*Manager, error) {
 		var list []RulePack
 		if err := json.Unmarshal(raw, &list); err == nil {
 			for _, rp := range list {
-				if _, ok := m.rulePacks[rp.ID]; ok {
-					m.rulePacks[rp.ID] = rp
+				if def, ok := m.rulePacks[rp.ID]; ok {
+					def.Enabled = rp.Enabled
+					m.rulePacks[rp.ID] = def
 				}
 			}
 		}
