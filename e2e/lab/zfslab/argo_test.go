@@ -19,6 +19,8 @@ func TestArgoAppReady(t *testing.T) {
 		{"no status", `{"metadata":{"name":"democratic-csi-zvol"}}`, []string{"democratic-csi-zvol is Unknown/Unknown"}},
 		{"comparison error", `{"metadata":{"name":"democratic-csi-dataset"},"status":{"sync":{"status":"Unknown"},"health":{"status":"Healthy"},"conditions":[{"type":"ComparisonError","message":"Failed to compare desired state to live state: failed to calculate diff: error calculating server side diff: serverSideDiff error: error running server side apply in dryrun mode for resource StorageClass/zfs-dataset: StorageClass.storage.k8s.io \"zfs-dataset\" is invalid: reclaimPolicy: Invalid value: \"Retain\": field is immutable"}],"operationState":{"phase":"Succeeded","message":"successfully synced (no more tasks)"}}}`,
 			[]string{"democratic-csi-dataset is Unknown/Healthy", "condition ComparisonError: Failed to compare desired state to live state", "field is immutable; last operation Succeeded: successfully synced (no more tasks)"}},
+		{"two conditions", `{"metadata":{"name":"democratic-csi-zvol"},"status":{"sync":{"status":"Unknown"},"health":{"status":"Healthy"},"conditions":[{"type":"ComparisonError","message":"a"},{"type":"SharedResourceWarning","message":"b"}],"operationState":{"phase":"Failed","message":"x"}}}`,
+			[]string{"; condition ComparisonError: a; condition SharedResourceWarning: b; last operation Failed: x"}},
 		{"synced healthy with a warning", `{"metadata":{"name":"democratic-csi-zvol"},"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"},"conditions":[{"type":"SharedResourceWarning","message":"StorageClass/zfs-zvol is part of applications a and b"}]}}`, nil},
 	}
 	for _, tc := range cases {

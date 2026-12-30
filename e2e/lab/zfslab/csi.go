@@ -30,7 +30,9 @@ type StorageClass struct {
 	VolumeBindingMode string `json:"volumeBindingMode"`
 }
 
-// IsDefault reports whether the class carries the default-class annotation.
+// IsDefault reports whether the class is a cluster default: its
+// default-class annotation is "true" (Booty's zfs classes carry "true" or
+// "false").
 func (s StorageClass) IsDefault() bool { return s.Annotations[DefaultClassAnnotation] == "true" }
 
 // VolumeSnapshotClass is the part of a snapshot.storage.k8s.io/v1

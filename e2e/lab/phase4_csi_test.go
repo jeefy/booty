@@ -73,8 +73,8 @@ const (
 	p4TFTPPod = "p4-tftp"
 )
 
-// p4CSIApps are the Argo CD Applications of the storage addon, one per
-// StorageClass.
+// p4CSIApps are the storage addon's democratic-csi Applications, one per
+// StorageClass (not its snapshot-controller Application).
 var p4CSIApps = []string{"democratic-csi-dataset", "democratic-csi-zvol"}
 
 // phase4CSI covers the democratic-csi storage addon on node1's tank, with
@@ -314,13 +314,7 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		// Applications have settled. p4ClassState returns as soon as the
 		// classes match, and an automated sync of a stale comparison can
 		// still recreate a class after that.
-		for _, sc := range []*zfslab.StorageClass{&ds, &zv} {
-			now := p4Class(c, sc.Name)
-			if now.UID != sc.UID {
-				c.Logf("StorageClass %s was recreated again before its Application settled (uid %s, was %s)", now.Name, now.UID, sc.UID)
-			}
-			*sc = now
-		}
+		p4Settled(c, &ds, &zv)
 
 		// A sync that changes nothing keeps the classes: the democratic-csi
 		// Applications apply only what is out of sync
@@ -380,6 +374,10 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 			}
 			ds, zv = nds, nzv
 			zfsArgoReady(c, p4AppWait, p4CSIApps...)
+			// The next switch's baseline is the classes as they are once
+			// both Applications have settled, so a stale selfHeal
+			// recreate cannot hide a broken Replace.
+			p4Settled(c, &ds, &zv)
 		}
 	})
 }
@@ -462,6 +460,19 @@ func p4Class(c *labtest.C, class string) zfslab.StorageClass {
 	return sc
 }
 
+// p4Settled re-reads each class in classes once the democratic-csi
+// Applications have settled: call it after zfsArgoReady. It logs a class
+// that was recreated since it was last read.
+func p4Settled(c *labtest.C, classes ...*zfslab.StorageClass) {
+	for _, sc := range classes {
+		now := p4Class(c, sc.Name)
+		if now.UID != sc.UID {
+			c.Logf("StorageClass %s was recreated again before its Application settled (uid %s, was %s)", now.Name, now.UID, sc.UID)
+		}
+		*sc = now
+	}
+}
+
 // p4ClassState waits until both StorageClasses of the storage addon have
 // reclaim policy policy and an explicit default-class annotation, "true"
 // on the class def names and "false" on the other, and returns them. While
@@ -482,7 +493,8 @@ func p4ClassState(c *labtest.C, policy platform.StorageReclaimPolicy, def platfo
 			// annotations the class no longer has.
 			var sc zfslab.StorageClass
 			if err := zfsKubeJSON(ctx, l, &sc, "get", "storageclass", class, "-o", "json"); err != nil {
-				return err
+				diffs = append(diffs, fmt.Sprintf("StorageClass %s: %v", class, err))
+				continue
 			}
 			got[i] = sc
 			if sc.ReclaimPolicy != string(policy) {
