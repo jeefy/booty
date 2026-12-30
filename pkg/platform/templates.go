@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/jeefy/booty/pkg/config"
 )
 
 var (
@@ -49,7 +51,7 @@ const (
 	KubePromStackChartVersion   = "70.4.2"
 	CloudNativePGChartVersion   = "0.23.2"
 	RenovateImage               = "renovate/renovate:39.264.0"
-	DefaultBootyContainerImage  = "ghcr.io/jeefy/booty:latest"
+	DefaultBootyContainerImage  = BootyImageRepo + ":latest"
 	DefaultGiteaInternalURL     = "http://gitea-http.gitea.svc.cluster.local:3000"
 	DefaultGiteaRepo            = "homelab/homelab"
 	DefaultPrometheusServiceURL = "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090"
@@ -109,7 +111,7 @@ func RenderGitOpsRepo(opts TemplateOptions) (map[string][]byte, error) {
 		return nil, err
 	}
 	if err := ValidateImageRef(opts.BootyImage); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("booty image (--booty-image, else $%s, else the release image): %w", config.BootyImageEnv, err)
 	}
 	if err := ValidateHTTPURL(opts.BootyURL); err != nil {
 		return nil, fmt.Errorf("booty URL: %w", err)

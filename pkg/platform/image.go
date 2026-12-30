@@ -35,8 +35,10 @@ var releaseTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
 // DefaultBootyImage is the image Booty renders when none was given:
 // $BOOTY_IMAGE, else this release's image, else
-// DefaultBootyContainerImage. Builds from a branch or past a tag, and
-// dirty builds, have no image of their own.
+// DefaultBootyContainerImage. A build whose version is not a release tag
+// (a branch build such as main, a build past a tag, a dirty build) renders
+// DefaultBootyContainerImage, the last stable release, even where an image
+// of its own exists, such as :main, which floats too.
 func DefaultBootyImage() string {
 	if img := strings.TrimSpace(os.Getenv(config.BootyImageEnv)); img != "" {
 		return img

@@ -696,7 +696,7 @@ func bootstrapPrechecks(cfg BootstrapConfig) error {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 	if err := ValidateImageRef(cfg.BootyImage); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
+		return fmt.Errorf("bootstrap: Booty image (--booty-image, else $%s, else the release image): %w", config.BootyImageEnv, err)
 	}
 	return nil
 }

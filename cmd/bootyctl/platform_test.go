@@ -217,14 +217,21 @@ func TestTimeoutFlag(t *testing.T) {
 }
 
 func TestPrintPlatformStatusBootyImage(t *testing.T) {
-	var st platformStatusAPI
-	st.State.Bootstrap.Phase = "ready"
-	st.State.Bootstrap.BootyImage = "registry.example/booty:abc"
-	st.State.Bootstrap.BootyImageSource = "default"
-	var out strings.Builder
-	printPlatformStatus(&out, &st)
-	if want := "Booty image: registry.example/booty:abc (default)\n"; !strings.Contains(out.String(), want) {
-		t.Errorf("platform status lacks %q:\n%s", want, out.String())
+	for _, tc := range []struct{ source, want string }{
+		{platform.BootyImageDefault, "Booty image: registry.example/booty:abc (default)\n"},
+		// A record without a source predates them: only given images
+		// were recorded.
+		{"", "Booty image: registry.example/booty:abc (given)\n"},
+	} {
+		var st platformStatusAPI
+		st.State.Bootstrap.Phase = "ready"
+		st.State.Bootstrap.BootyImage = "registry.example/booty:abc"
+		st.State.Bootstrap.BootyImageSource = tc.source
+		var out strings.Builder
+		printPlatformStatus(&out, &st)
+		if !strings.Contains(out.String(), tc.want) {
+			t.Errorf("source %q: platform status lacks %q:\n%s", tc.source, tc.want, out.String())
+		}
 	}
 	help := newPlatformBootstrapCmd(&cliOptions{}).Flags().Lookup("booty-image").Usage
 	for _, want := range []string{"Renovate", "ZFS agent", "$BOOTY_IMAGE"} {

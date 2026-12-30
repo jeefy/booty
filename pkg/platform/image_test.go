@@ -121,3 +121,35 @@ func TestRenderGitOpsRepoImageFromEnv(t *testing.T) {
 		t.Errorf("zfs/agent.yaml does not run the ZFS agent image of $%s:\n%s", config.BootyImageEnv, files["zfs/agent.yaml"])
 	}
 }
+
+// TestSyncConfigToGitOpsFollowsDefaultImage: after an upgrade, a config
+// sync derives the default image again, so the jobs run the new release's
+// image and not the one the last bootstrap recorded.
+func TestSyncConfigToGitOpsFollowsDefaultImage(t *testing.T) {
+	t.Setenv(config.BootyImageEnv, "")
+	setBuildVersion(t, "v1.1.0")
+	repo, giteaURL := newGitOpsRepo(t)
+	pm, err := Open(t.TempDir(), ModeSolo, "192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.SaveGiteaToken("pat"); err != nil {
+		t.Fatal(err)
+	}
+	st := pm.State()
+	st.Bootstrap = BootstrapState{BootyImage: BootyImageRepo + ":v1.0.0", BootyImageSource: BootyImageDefault}
+	if err := pm.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncConfigToGitOps(context.Background(), BootstrapConfig{Manager: pm, GiteaExternalURL: giteaURL}, "upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	const cronJob = "renovate/pr-gate-cronjob.yaml"
+	got, ok := repo.content(cronJob)
+	if !ok {
+		t.Fatalf("the sync did not commit %s", cronJob)
+	}
+	if !strings.Contains(got, BootyImageRepo+":v1.1.0") || strings.Contains(got, ":v1.0.0") {
+		t.Errorf("%s does not run %s:v1.1.0 after the upgrade:\n%s", cronJob, BootyImageRepo, got)
+	}
+}

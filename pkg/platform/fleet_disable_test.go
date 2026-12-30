@@ -71,6 +71,14 @@ func (g *gitopsRepo) has(p string) bool {
 	return ok
 }
 
+// content returns the committed content of p, and whether p exists.
+func (g *gitopsRepo) content(p string) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	raw, ok := g.files[p]
+	return string(raw), ok
+}
+
 // argoAppPath is where the fake API serves the Argo CD Application app.
 func argoAppPath(app string) string {
 	return "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/" + app

@@ -13,7 +13,8 @@ import (
 )
 
 // TestMarkBootstrapRunning: the accepted run replaces the previous run's
-// result on disk at once, and keeps the repo and image it was asked for.
+// result on disk at once, and keeps the previous run's repo and image
+// until RunBootstrap records this run's.
 func TestMarkBootstrapRunning(t *testing.T) {
 	dir := t.TempDir()
 	pm, err := Open(dir, ModeSolo, "192.168.50.10")

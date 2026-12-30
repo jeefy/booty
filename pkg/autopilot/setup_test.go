@@ -34,6 +34,10 @@ func TestFromConfigFallbacks(t *testing.T) {
 	if s.Issues != "owner/repo" || s.GitHubToken != "tok" {
 		t.Fatalf("issues/token must be trimmed: %q %q", s.Issues, s.GitHubToken)
 	}
+	t.Setenv(config.BootyImageEnv, " ghcr.io/jeefy/booty:test\n")
+	if got := FromConfig().Image; got != "ghcr.io/jeefy/booty:test" {
+		t.Fatalf("$%s must be trimmed: %q", config.BootyImageEnv, got)
+	}
 	if !s.ManagedCNI || s.Soak != time.Hour {
 		t.Fatalf("managed/soak: %+v", s)
 	}
