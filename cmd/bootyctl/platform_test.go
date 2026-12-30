@@ -16,8 +16,8 @@ import (
 	"github.com/jeefy/booty/pkg/platform"
 )
 
-// stubPlatformServer records the last request body per path and answers
-// /platform/config with the given warnings.
+// stubPlatformServer records the last request body per path, answers
+// /platform/config with the given warnings and /platform/status with status.
 func stubPlatformServer(t *testing.T, warnings []string, status string) (*httptest.Server, map[string]map[string]any) {
 	t.Helper()
 	got := map[string]map[string]any{}
@@ -30,9 +30,6 @@ func stubPlatformServer(t *testing.T, warnings []string, status string) (*httpte
 		switch r.URL.Path {
 		case "/platform/config":
 			_ = json.NewEncoder(w).Encode(map[string]any{"mode": "solo", "warnings": warnings})
-		case "/platform/bootstrap":
-			w.WriteHeader(http.StatusAccepted)
-			_, _ = w.Write([]byte(`{}`))
 		case "/platform/status":
 			_, _ = w.Write([]byte(status))
 		default:

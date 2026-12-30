@@ -80,11 +80,29 @@ func TestWriteK0sFileKeepsAnUnchangedFile(t *testing.T) {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
 
+	if err := os.Chmod(f.Path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := writeK0sFile(&out, f); err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := os.Stat(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.Mode() != 0o644 || out.Len() != 0 {
+		t.Errorf("a drop-in with the wrong mode: mode %v, output %q", fixed.Mode(), out.String())
+	}
+
 	f.Contents += "# changed\n"
 	if err := writeK0sFile(&out, f); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(f.Path); err != nil || string(got) != f.Contents {
 		t.Errorf("a changed drop-in was not rewritten: %q, %v", got, err)
+	}
+	if strings.Contains(out.String(), "Keeping") {
+		t.Errorf("a changed drop-in printed Keeping: %q", out.String())
 	}
 }

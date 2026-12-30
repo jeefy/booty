@@ -301,10 +301,15 @@ func newPlatformConfigCmd(opts *cliOptions) *cobra.Command {
 // it renders only in fleet mode (#184).
 const spegelFleetOnly = "(fleet only: deploys at fleet promote)"
 
+// spegelWaitsForFleet reports an enabled Spegel that Booty does not deploy yet.
+func spegelWaitsForFleet(st platform.State) bool {
+	return st.Addons.Spegel.Enabled && !platform.SpegelDeployed(st)
+}
+
 // spegelState is Spegel's on/off state for `bootyctl status`, marked
 // "(fleet only)" while an enabled Spegel waits for fleet mode.
 func spegelState(st platform.State) string {
-	if st.Addons.Spegel.Enabled && !platform.SpegelDeployed(st) {
+	if spegelWaitsForFleet(st) {
 		return "on (fleet only)"
 	}
 	return onOff(st.Addons.Spegel.Enabled)
@@ -335,7 +340,7 @@ func newPlatformAddonsCmd(opts *cliOptions) *cobra.Command {
 				a.Descheduler.Schedule, a.Descheduler.LowNodePodThreshold, a.Descheduler.TargetPodThreshold))
 			spegel := fmt.Sprintf("ports=%d/%d registries=%d",
 				a.Spegel.HostPort, a.Spegel.NodePort, len(a.Spegel.MirroredRegistries))
-			if a.Spegel.Enabled && !platform.SpegelDeployed(st.State) {
+			if spegelWaitsForFleet(st.State) {
 				spegel += " " + spegelFleetOnly
 			}
 			row("spegel", a.Spegel.Enabled, spegel)
