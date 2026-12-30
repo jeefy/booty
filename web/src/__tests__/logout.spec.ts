@@ -12,14 +12,16 @@ describe('log out', () => {
   const realFetch = window.fetch
   let calls: { url: string; init?: RequestInit }[]
   let me: useAuthModule.AuthMe
+  let logoutStatus: number
 
   beforeEach(() => {
     calls = []
     me = { mode: 'oidc', authenticated: false }
+    logoutStatus = 204
     window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       calls.push({ url, init })
-      if (url === '/auth/logout') return new Response(null, { status: 204 })
+      if (url === '/auth/logout') return new Response(null, { status: logoutStatus })
       if (url === '/auth/me') return jsonResponse(me)
       return jsonResponse({ error: 'authentication required' }, 401)
     }) as typeof fetch
@@ -53,13 +55,33 @@ describe('log out', () => {
       .findAll('.user-menu a, .user-menu button')
       .find((el) => el.text() === 'Log out')
     expect(control, 'no Log out control in the user menu').toBeDefined()
+    const assign = vi.spyOn(useAuthModule.browser, 'assign').mockImplementation(() => {})
     ;(control!.element as HTMLElement).click()
     const post = calls.find((c) => c.url === '/auth/logout')
     expect(post?.init?.method, 'Log out sent no POST /auth/logout').toBe('POST')
     expect(new Headers(post?.init?.headers).get('X-CSRF-Token')).toBe('tok')
-    const assign = vi.spyOn(useAuthModule.browser, 'assign').mockImplementation(() => {})
     await flushPromises()
     expect(assign).toHaveBeenCalledWith(useAuthModule.LOGGED_OUT_URL)
+  })
+
+  it('shows the error and stays when the server refuses Log out', async () => {
+    logoutStatus = 403
+    _resetAuthForTests({
+      mode: 'oidc',
+      authenticated: true,
+      csrfToken: 'tok',
+      identity: { username: 'a', role: 'admin', method: 'session' }
+    })
+    const wrapper = await mountApp()
+    const control = wrapper
+      .findAll('.user-menu a, .user-menu button')
+      .find((el) => el.text() === 'Log out')
+    expect(control, 'no Log out control in the user menu').toBeDefined()
+    const assign = vi.spyOn(useAuthModule.browser, 'assign').mockImplementation(() => {})
+    ;(control!.element as HTMLElement).click()
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toBe('Log out failed (HTTP 403)')
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('keeps Log out outside the role-gated main, so role none can log out', async () => {
@@ -82,6 +104,18 @@ describe('log out', () => {
     window.history.replaceState({}, '', '/ui/')
     await loadAuth()
     expect(assign).toHaveBeenCalledWith('/auth/login?return=%2Fui%2F')
+  })
+
+  it('sends a signed-in user on the logged-out URL to login on a 401', async () => {
+    const assign = vi.spyOn(useAuthModule.browser, 'assign').mockImplementation(() => {})
+    window.history.replaceState({}, '', '/ui/?loggedOut=1#/hosts')
+    _resetAuthForTests({
+      mode: 'oidc',
+      authenticated: true,
+      identity: { username: 'a', role: 'admin', method: 'session' }
+    })
+    await fetch('/hosts')
+    expect(assign).toHaveBeenCalledWith(useAuthModule.loginURL())
   })
 
   it('shows Log in again on the logged-out page', async () => {

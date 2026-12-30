@@ -79,15 +79,33 @@ describe('role-gated actions', () => {
       <main class="booty-role-none">
         <button data-requires="operator">o</button>
         <button data-requires="admin">a</button>
+        <button data-requires="viewer">v</button>
         <input data-requires="operator" type="checkbox">
+        <input data-requires="admin" type="checkbox">
+        <input type="text">
       </main>
       <main class="booty-role-viewer"><button data-requires="operator">v</button></main>`
     try {
       const none = document.querySelector('.booty-role-none')!
-      for (const b of none.querySelectorAll('button')) {
+      for (const b of none.querySelectorAll(
+        'button[data-requires=operator], button[data-requires=admin]'
+      )) {
         expect(getComputedStyle(b).display, b.outerHTML).toBe('none')
       }
-      expect(getComputedStyle(none.querySelector('input')!).pointerEvents).toBe('none')
+      // Inputs stay displayed: those above the role are made inert instead.
+      for (const input of none.querySelectorAll('input')) {
+        expect(getComputedStyle(input).display, input.outerHTML).not.toBe('none')
+      }
+      expect(
+        getComputedStyle(none.querySelector('input[data-requires=operator]')!).pointerEvents
+      ).toBe('none')
+      expect(
+        getComputedStyle(none.querySelector('input[data-requires=admin]')!).pointerEvents
+      ).toBe('none')
+      // A viewer action stays visible to role none.
+      expect(getComputedStyle(none.querySelector('[data-requires=viewer]')!).display).not.toBe(
+        'none'
+      )
       // Control: the viewer rule applies in this DOM too.
       expect(getComputedStyle(document.querySelector('.booty-role-viewer button')!).display).toBe(
         'none'

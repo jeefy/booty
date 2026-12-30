@@ -49,6 +49,7 @@ export const LOGGED_OUT_URL = '/ui/?loggedOut=1'
 /** The login link of the logged-out page; it returns to the UI's home. */
 export const LOGIN_AGAIN_URL = `/auth/login?return=${encodeURIComponent('/ui/')}`
 
+/** Whether this is the page Log out lands on (LOGGED_OUT_URL). */
 export function onLoggedOutPage(): boolean {
   return new URLSearchParams(window.location.search).has('loggedOut')
 }
@@ -61,7 +62,8 @@ export const browser = {
 }
 
 /** Wraps window.fetch: adds X-CSRF-Token to same-origin mutations and
- * sends the browser to the login page on 401. */
+ * sends the browser to the login page on a 401, except on the logged-out
+ * page while signed out. */
 export function installFetchAuth(): void {
   const orig = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -89,7 +91,7 @@ export function installFetchAuth(): void {
       sameOrigin &&
       !url.includes('/auth/') &&
       me.value?.mode === 'oidc' &&
-      !onLoggedOutPage()
+      !(onLoggedOutPage() && !me.value?.authenticated)
     ) {
       browser.assign(loginURL())
     }
