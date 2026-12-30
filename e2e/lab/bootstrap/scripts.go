@@ -20,7 +20,8 @@ func InstallCAScript(pem string) string {
 // BackupsScript runs `bootyctl platform backups --enable` against the lab
 // MinIO. The secret key comes from the script's stdin (one line ending in a
 // newline) and reaches bootyctl as BOOTY_BACKUP_SECRET_KEY
-// (cmd/bootyctl/platform.go:338-344), so it is never on a command line.
+// (cmd/bootyctl/platform.go newPlatformBackupsCmd), so it is never on a
+// command line.
 func BackupsScript(m infra.MinIO) string {
 	cmd := labenv.ShellQuote(labenv.RemoteBootyctl, "--server", labenv.Node1Booty, "platform", "backups", "--enable",
 		"--provider", "s3", "--bucket", m.Bucket, "--region", m.Region, "--endpoint", m.Endpoint, "--access-key", m.AccessKey)

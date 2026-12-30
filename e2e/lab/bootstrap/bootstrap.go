@@ -29,15 +29,17 @@ const (
 	// pins and which MetalLB would not take back.
 	AdGuardSecondaryIP = "10.77.0.202"
 	// LatestImage is the floating image Booty falls back to when no
-	// --booty-image is given (pkg/platform/templates.go:52). It is a literal
-	// so the Z3 probe keeps working if the fix renames the constant.
+	// --booty-image is given (pkg/platform/templates.go
+	// DefaultBootyContainerImage). It is a literal so the Z3 probe keeps
+	// working if the fix renames the constant.
 	LatestImage = "ghcr.io/jeefy/booty:latest"
 	// PlatformCAPath is where phase 1 installs the platform CA on each node.
 	PlatformCAPath = "/etc/pki/ca-trust/source/anchors/booty-platform-ca.crt"
 )
 
 // Status is the body of GET /platform/status, which `bootyctl platform
-// status --json` prints as is (pkg/server/platform.go:37-46).
+// status --json` prints as is (pkg/server/platform.go
+// platformStatusResponse).
 type Status struct {
 	State            platform.State                 `json:"state"`
 	CanPromote       bool                           `json:"canPromote"`
@@ -86,13 +88,14 @@ func BootstrapDone(s Status, prevStartedAt string) error {
 	return fmt.Errorf("bootstrap is %s (%s)", b.Phase, strings.Join(steps, " "))
 }
 
-// CheckGiteaDBRejected judges `bootyctl platform config --gitea-db postgres`
-// against an existing SQLite Gitea. cliErr is the command's error and db is
-// the giteaDB the status reports afterwards. Booty must refuse the change,
-// say that a migration is what is missing, and leave giteaDB on sqlite.
+// CheckGiteaDBRejected judges `bootyctl platform config --gitea-db postgres`,
+// run before bootstrap or after it: Gitea starts on SQLite, and nothing
+// migrates its data. cliErr is the command's error and db is the giteaDB
+// the status reports afterwards. Booty must refuse the change, say that a
+// migration is what is missing, and leave giteaDB on sqlite.
 func CheckGiteaDBRejected(cliErr error, db platform.GiteaDB) error {
 	if db != platform.GiteaDBSQLite {
-		return fmt.Errorf("giteaDB is %q after the request; Gitea's SQLite data is orphaned", db)
+		return fmt.Errorf("giteaDB is %q after the request; Gitea's SQLite data would be orphaned", db)
 	}
 	if cliErr == nil {
 		return errors.New("the server accepted --gitea-db postgres although nothing migrates Gitea's SQLite data")
@@ -135,7 +138,8 @@ type Addon struct {
 }
 
 // ParseAddons parses `bootyctl platform addons` output: a header
-// "ADDON STATE SUMMARY" and one row per addon (cmd/bootyctl/platform.go:281-315).
+// "ADDON STATE SUMMARY" and one row per addon (cmd/bootyctl/platform.go
+// newPlatformAddonsCmd).
 func ParseAddons(out string) (map[string]Addon, error) {
 	rows := map[string]Addon{}
 	header := false
@@ -188,8 +192,8 @@ func AddonProblems(rows map[string]Addon, wants []AddonWant) []string {
 var joinLineRE = regexp.MustCompile(`sudo bootyctl join (\S+) --token (\S+)`)
 
 // ParsePromote returns the Booty URL and enrollment token from `bootyctl
-// fleet promote --yes` output (cmd/bootyctl/fleet.go:96-101). The error
-// never echoes the output, which carries the token.
+// fleet promote --yes` output (cmd/bootyctl/fleet.go newFleetPromoteCmd).
+// The error never echoes the output, which carries the token.
 func ParsePromote(out string) (bootyURL, token string, err error) {
 	m := joinLineRE.FindStringSubmatch(out)
 	if m == nil {
@@ -212,11 +216,12 @@ func FilesWith(files map[string][]byte, needle string) []string {
 
 // RecordedBootyImage is the Booty image a `platform bootstrap` with
 // --booty-image image (empty: none) records for st, which `platform status`
-// shows and the GitOps repo is rendered with (pkg/platform/bootstrap.go:
-// 129-135 and 284-289). It runs platform.RunBootstrap in-process on a
-// scratch platform manager in dir, on st without its bootstrap record, with
-// a Kubernetes client that has no API server, so the run records its inputs
-// and then fails its first step without any network call.
+// shows and the GitOps repo is rendered with (pkg/platform/bootstrap.go,
+// RunBootstrap's resolveBootyImage call and its recorded BootstrapState).
+// It runs platform.RunBootstrap in-process on a scratch platform manager in
+// dir, on st without its bootstrap record, with a Kubernetes client that
+// has no API server, so the run records its inputs and then fails its first
+// step without any network call.
 func RecordedBootyImage(ctx context.Context, dir string, st platform.State, image string) (string, error) {
 	st.Bootstrap = platform.BootstrapState{}
 	m, err := platform.Open(dir, platform.ModeSolo, "")

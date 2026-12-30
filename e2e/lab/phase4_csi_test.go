@@ -36,7 +36,8 @@ const (
 	// pulled it on node1, and it has sh, cat and sleep.
 	p4Image = "ghcr.io/democratic-csi/democratic-csi:" + platform.DemocraticCSIImageTag
 	// p4StorageDone is what `bootyctl platform storage` prints once the
-	// change is saved and committed (cmd/bootyctl/platform.go:431).
+	// change is saved and committed (newPlatformStorageCmd in
+	// cmd/bootyctl/platform.go).
 	p4StorageDone = "Storage (democratic-csi) configuration updated."
 	// p4SyncUser starts the Argo CD sync that p4Resync waits for.
 	p4SyncUser = "booty-lab-phase4"
@@ -411,7 +412,8 @@ func p4Apply(c *labtest.C, manifest string) {
 }
 
 // p4Classes checks the StorageClass and the VolumeSnapshotClass the addon
-// renders for one driver (pkg/platform/storage_templates.go:92-180).
+// renders for one driver (renderDemocraticCSIValues in
+// pkg/platform/storage_templates.go).
 func p4Classes(c *labtest.C, class, driver string, wantDefault bool) {
 	l := c.Lab()
 	var sc zfslab.StorageClass

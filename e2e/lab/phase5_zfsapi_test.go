@@ -317,7 +317,7 @@ sync
 		}
 		var ci gitea.CommitInfo
 		p5Gitea(c, zfslab.GiteaCommitPath(repo, sha), &ci)
-		// Service.Apply's message, pkg/zfs/service/mutate.go:174.
+		// Service.Apply's commit message (pkg/zfs/service/mutate.go).
 		if err := zfslab.CheckCommit(ci, "feat(zfs): add ZFSDataset "+p5GitOpsName, file); err != nil {
 			c.Errorf("%v", err)
 		}
@@ -544,8 +544,8 @@ func p5Jobs(c *labtest.C, action zfsv1.JobAction) []string {
 
 // p5Gitea GETs a Gitea API path on node1, where Gitea's NodePort answers
 // at platform.DefaultGiteaHostURL, as the gitea/gitea-admin user
-// (pkg/platform/bootstrap.go:316-346). The credentials reach curl on
-// stdin, never in an argv.
+// (pkg/platform/bootstrap.go ensureGiteaAdminSecret). The credentials
+// reach curl on stdin, never in an argv.
 func p5Gitea(c *labtest.C, apiPath string, v any) {
 	script := `set -euo pipefail
 s() { ` + zfsK0s + ` -n gitea get secret gitea-admin -o "jsonpath={.data.$1}" | base64 -d; }

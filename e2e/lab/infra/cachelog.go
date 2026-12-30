@@ -8,8 +8,8 @@ import (
 	"github.com/jeefy/booty/e2e/lab/labenv"
 )
 
-// CacheLog returns what the docker.io cache wrote to stdout since t: its
-// access log, one combined-format line per request.
+// CacheLog returns what the docker.io cache wrote to stdout from since on:
+// its access log, one combined-format line per request.
 func CacheLog(ctx context.Context, env labenv.Env, since time.Time) (string, error) {
 	return labenv.Output(env.Command(ctx, "podman", "logs", "--since", since.UTC().Format(time.RFC3339), CacheContainer))
 }

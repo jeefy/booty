@@ -218,8 +218,9 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 			}
 			return zfsCond(pool.Status.Conditions, agent.CondReady, "Online")
 		})
-		// Two reconciles after the create: the desired-state check must
-		// see both disks in the pool (pkg/zfs/agent/desired.go:111-180).
+		// Two reconciles after the create: the desired-state check,
+		// (*Agent).desiredPool in pkg/zfs/agent/desired.go, must see both
+		// disks in the pool.
 		err = labenv.Eventually(c.Ctx(), 3*time.Minute, 10*time.Second, func(ctx context.Context) error {
 			if err := zfsGet(ctx, l, "zfspools", "", "tank", &pool); err != nil {
 				return err

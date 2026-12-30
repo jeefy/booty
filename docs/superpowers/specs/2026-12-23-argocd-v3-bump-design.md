@@ -178,7 +178,7 @@ The rendered `argocd-apps/metallb.yaml` gains exactly 7 lines, at the end:
 ### 3.3 How the change reaches clusters
 
 - **Fresh install.** The gitops-seed step (`bootstrap.go:284-294`) commits the rendered repo. Day-0 installs v3.6.7. `homelab-apps` then creates the metallb Application with the fix already in it.
-- **Existing cluster.** Booty writes the files to Git only when it re-renders: a bootstrap re-run (`pkg/server/platform.go:221`), or `SyncConfigToGitOps` after a promotion (`:102`) or a settings change (`:704`).
+- **Existing cluster.** Booty writes the files to Git only when it re-renders: a bootstrap re-run (`handlePlatformBootstrapRequest` in `pkg/server/platform.go`), or `SyncConfigToGitOps` after a promotion (`handlePlatformPromoteRequest`) or a settings change (`handlePlatformConfigRequest`).
   - The write is three-way (`pkg/gitea/sync.go:75-85`). A file is skipped, and the skip is only logged (`bootstrap.go:523-525`), when it:
     - was edited by Renovate or an operator, or
     - is missing from the baseline.
