@@ -23,6 +23,7 @@ import (
 	"github.com/jeefy/booty/e2e/lab/login"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/cluster/pki"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 )
@@ -735,8 +736,8 @@ func (p *phase2) machineEndpoints(c *labtest.C) {
 }
 
 // registerAnonLimits (A10): without credentials /register creates only
-// workers. A control-plane host, whose node config carries the cluster CA,
-// and an ignitionFile need the operator role; the refused MACs stay
+// workers. A control-plane host, whose node config carries the cluster CA
+// key, and an ignitionFile need the operator role; the refused MACs stay
 // unregistered, so their node config is not served.
 func (p *phase2) registerAnonLimits(c *labtest.C) {
 	p.requireOIDC(c)
@@ -775,7 +776,7 @@ func (p *phase2) registerAnonLimits(c *labtest.C) {
 		}
 	}
 	p2Audit(c, admin, url.Values{"route": {"/register"}, "result": {"denied"}, "since": {since}}, func(e auth.AuditEntry) bool {
-		return e.Target == "mac="+p2AnonCPMAC && e.Status == http.StatusForbidden
+		return e.Target == "mac="+p2AnonCPMAC && e.Status == http.StatusForbidden && e.Auth == "anonymous"
 	})
 
 	worker := map[string]string{"mac": p2AnonWorkerMAC, "hostname": "lab-anon-worker", "os": "bluefin", "role": hardware.RoleWorker}
@@ -799,7 +800,7 @@ func (p *phase2) registerAnonLimits(c *labtest.C) {
 // p2ControllerFiles are files only a k0s controller's node config holds:
 // the cluster CA, etcd CA and service-account keys, and the manifest with
 // the bootstrap tokens.
-var p2ControllerFiles = []string{k0s.PKIDir + "/ca.key", k0s.PKIDir + "/etcd/ca.key", k0s.PKIDir + "/sa.key", k0s.TokensManifest}
+var p2ControllerFiles = []string{k0s.PKIDir + "/" + pki.CAKeyFile, k0s.PKIDir + "/" + pki.EtcdCAKeyFile, k0s.PKIDir + "/" + pki.SAKeyFile, k0s.TokensManifest}
 
 // p2NoControllerConfig GETs mac's Bluefin node config anonymously as a
 // preview, which mints no token and records no boot, and checks its status
