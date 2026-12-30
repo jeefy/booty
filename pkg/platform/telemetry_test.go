@@ -60,6 +60,9 @@ func TestTelemetryCollectorPrometheusExporter(t *testing.T) {
 	if got := prom["translation_strategy"]; got != "UnderscoreEscapingWithSuffixes" {
 		t.Errorf("translation_strategy = %v, want UnderscoreEscapingWithSuffixes (the rules use suffixed metric names)", got)
 	}
+	if got := prom["metric_expiration"]; got != "30m" {
+		t.Errorf("metric_expiration = %v, want 30m (the exporter keeps a series that long after its last sample)", got)
+	}
 }
 
 // gatewayListener is a listener of homelab-gateway.
@@ -68,6 +71,9 @@ type gatewayListener struct {
 	Protocol string `yaml:"protocol"`
 	Port     int    `yaml:"port"`
 	Hostname string `yaml:"hostname"`
+	TLS      struct {
+		Mode string `yaml:"mode"`
+	} `yaml:"tls"`
 }
 
 // gatewayListeners returns the listeners of the Gateway in manifest.
@@ -117,6 +123,9 @@ func TestTelemetryEndpointOnFleetListener(t *testing.T) {
 		if l.Protocol == "TLS" && listenerServes(l.Hostname, host) {
 			ports = append(ports, l.Port)
 			if strconv.Itoa(l.Port) == port {
+				if l.TLS.Mode != "Passthrough" {
+					t.Errorf("listener %s serves %s:%s with TLS mode %q, want Passthrough (the device's mTLS ends at the flightctl telemetry gateway)", l.Name, host, port, l.TLS.Mode)
+				}
 				return
 			}
 		}
@@ -128,7 +137,7 @@ func TestTelemetryEndpointOnFleetListener(t *testing.T) {
 // telemetry gateway that names the forward, and drop it when telemetry is
 // off, so the toggle changes the gateway's pod template (no helm needed).
 func TestTelemetryForwardEnv(t *testing.T) {
-	forwardEnv := func(st State) []any {
+	forwardEnv := func(st State) []string {
 		t.Helper()
 		var v struct {
 			TelemetryGateway struct {
@@ -141,7 +150,7 @@ func TestTelemetryForwardEnv(t *testing.T) {
 		if err := yaml.Unmarshal(RenderAddonFiles("http://git/r.git", st)["flightctl/values.yaml"], &v); err != nil {
 			t.Fatal(err)
 		}
-		var vals []any
+		var vals []string
 		for _, e := range v.TelemetryGateway.ExtraEnvs {
 			if e.Name == TelemetryForwardEnv {
 				vals = append(vals, e.Value)
@@ -152,7 +161,7 @@ func TestTelemetryForwardEnv(t *testing.T) {
 	on := telemetryState(t)
 	off := on
 	off.Addons.Fleet.Telemetry = false
-	if got := forwardEnv(on); !slices.Equal(got, []any{TelemetryCollectorOTLP}) {
+	if got := forwardEnv(on); !slices.Equal(got, []string{TelemetryCollectorOTLP}) {
 		t.Errorf("telemetry on: telemetryGateway.extraEnvs %s = %v, want [%s]", TelemetryForwardEnv, got, TelemetryCollectorOTLP)
 	}
 	if got := forwardEnv(off); len(got) != 0 {

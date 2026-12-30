@@ -229,5 +229,5 @@ telemetryGateway:
       value: %s
   forward:
     endpoint: %s
-`, TelemetryForwardEnv, yamlQuote(TelemetryCollectorOTLP), TelemetryCollectorOTLP)
+`, TelemetryForwardEnv, yamlQuote(TelemetryCollectorOTLP), yamlQuote(TelemetryCollectorOTLP))
 }
