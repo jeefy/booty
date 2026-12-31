@@ -388,7 +388,7 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) {
 // dataHandler serves DataDir read-only over /data/: no directory listings,
 // and every path config.DeniedDataPath denies (hardware map, pin, temp
 // files, and the registry/, cluster/, platform/, auth/, bin/, libexec/ and
-// local-path/ trees) is hidden.
+// local-path/ trees, in any letter case and through symlinks) is hidden.
 type dataHandler struct {
 	root  *os.Root
 	files http.Handler
@@ -405,8 +405,18 @@ func newDataHandler(dir string) http.Handler {
 	return &dataHandler{root: root, files: http.FileServerFS(root.FS())}
 }
 
+// deniedDataPath is config.DeniedDataPath in the data dir as it is now, for
+// callers that open no root of their own: the template editor and the
+// ignitionFile check of /register.
 func deniedDataPath(p string) bool {
-	return config.DeniedDataPath(p)
+	root, err := os.OpenRoot(viper.GetString(config.DataDir))
+	if err != nil {
+		// Only the name can be checked here. A template read checks
+		// again with the root it opens.
+		return config.DeniedDataPath(nil, p)
+	}
+	defer config.CloseQuietly(root, "data root")
+	return config.DeniedDataPath(root, p)
 }
 
 func (h *dataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -414,11 +424,11 @@ func (h *dataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if deniedDataPath(r.URL.Path) {
+	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if config.DeniedDataPath(h.root, rel) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	info, err := h.root.Stat(rel)
 	if err != nil || info.IsDir() {
 		writeError(w, http.StatusNotFound, "not found")

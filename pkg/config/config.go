@@ -394,37 +394,149 @@ const LocalPathDir = "local-path"
 // cluster (CA keys), platform (tokens) and auth (session signing key) trees,
 // the bin and libexec trees `bootyctl up` and `join` install into on hosts
 // with a read-only /usr/local, and the LocalPathDir volumes of homelab
-// hosts.
-func DeniedDataPath(p string) bool {
-	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
+// hosts. It is DeniedDataPathIn with the hardwareMap setting.
+func DeniedDataPath(root *os.Root, p string) bool {
+	return DeniedDataPathIn(root, p, viper.GetString(HardwareMap))
 }
 
-// DeniedDataPathFor is DeniedDataPath with an explicit hardwareMap path, so
-// callers that snapshot config at startup (like the TFTP handler) do not read
-// global viper state during request handling. The map is read from
-// DataPath(hardwareMap), which joins even an absolute value under DataDir,
-// so a leading "/" is dropped here too: "/hw.json" denies <dataDir>/hw.json.
+// deniedDataTrees are the top-level trees DeniedDataPathFor denies. bin and
+// libexec hold the binaries and node-health script of pkg/platform's VarLib
+// install layout under the default data dir; LocalPathDir holds the
+// local-path volumes made before they moved to /var/lib/booty-local-path.
+var deniedDataTrees = []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", LocalPathDir}
+
+// DeniedDataPathFor is the name check of DeniedDataPathIn, with an explicit
+// hardwareMap path, so callers that snapshot config at startup (like the
+// TFTP handler) do not read global viper state during request handling.
+// The map is read from DataPath(hardwareMap), which joins even an absolute
+// value under DataDir, so a leading "/" is dropped here too: "/hw.json"
+// denies <dataDir>/hw.json. Names are compared by nameKey, because on a
+// data dir on a case-insensitive filesystem a name in other letter case
+// opens the same file (A14).
 func DeniedDataPathFor(p, hardwareMap string) bool {
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
 	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
+	key := nameKey(rel)
 	switch {
 	case rel == "" || rel == ".":
 		return true
-	case rel == hwMap || rel == FlatcarPinFile:
+	case key == nameKey(hwMap) || key == nameKey(FlatcarPinFile):
 		return true
-	case strings.HasSuffix(rel, ".tmp"):
+	case strings.HasSuffix(key, ".TMP"):
 		return true
 	}
-	// bin and libexec hold the binaries and node-health script of
-	// pkg/platform's VarLib install layout under the default data dir;
-	// LocalPathDir holds the local-path volumes made before they moved to
-	// /var/lib/booty-local-path.
-	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", LocalPathDir} {
-		if rel == dir || strings.HasPrefix(rel, dir+"/") {
+	top, _, _ := strings.Cut(key, "/")
+	return slices.ContainsFunc(deniedDataTrees, func(dir string) bool { return top == nameKey(dir) })
+}
+
+// nameKey is the key under which DeniedDataPathFor compares names: two
+// names with the same key may open the same file on a case-insensitive
+// filesystem. Upper-casing the lower-cased name maps U+017F (long s) to S
+// and U+212A (Kelvin sign) to K, as Unicode case folding does, and also
+// U+0130 and U+0131 (dotted and dotless i) to I, as the up-case tables of
+// some filesystems do.
+func nameKey(s string) string {
+	return strings.ToUpper(strings.ToLower(s))
+}
+
+// DeniedDataPathIn reports whether p, a DataDir-relative path that the
+// caller opens through root (the data dir), is one DeniedDataPathFor
+// denies, under its own name or under another name that reaches it (A14).
+// p is followed as os.Root follows it, through every symlink in root, and
+// the path it resolves to must pass DeniedDataPathFor too. Then neither
+// that path nor any of its parents may be the same file (os.SameFile) as
+// the hardware map, the pin file or a denied tree, each as it is now: that
+// catches the names a case-insensitive or normalizing filesystem gives
+// them (vfat, exFAT, ZFS casesensitivity or normalization, ext4 or f2fs
+// casefold, a share from macOS), a bind mount, and a hard link of the map
+// or the pin file. A denied entry that root cannot stat (missing, or a
+// link os.Root does not follow) is skipped, and the walk over the parents
+// stops at the first one root cannot stat: a missing path still gets the
+// caller's usual not-found, and a new file in a denied tree is refused. A
+// nil root checks the name only. Not covered: a temp file under a name a
+// filesystem makes by ignoring trailing dots or some code points, or by
+// normalizing names (temp names are random and short-lived); and, because
+// each needs write access to the data dir, a hard link of a temp file or
+// of a file inside a denied tree, a symlink that is absolute or leaves
+// root (os.Root does not follow it, but a write through the plain path,
+// as the template editor makes, does), and a change to the data dir
+// between this check and the open.
+func DeniedDataPathIn(root *os.Root, p, hardwareMap string) bool {
+	if DeniedDataPathFor(p, hardwareMap) {
+		return true
+	}
+	if root == nil {
+		return false
+	}
+	rel := resolveDataPath(root, p)
+	if DeniedDataPathFor(rel, hardwareMap) {
+		return true
+	}
+	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
+	var denied []os.FileInfo
+	for _, name := range append([]string{hwMap, FlatcarPinFile}, deniedDataTrees...) {
+		if info, err := root.Stat(name); err == nil {
+			denied = append(denied, info)
+		}
+	}
+	for end := 1; end <= len(rel); end++ {
+		if end < len(rel) && rel[end] != '/' {
+			continue
+		}
+		info, err := root.Stat(rel[:end])
+		if err != nil {
+			break
+		}
+		if slices.ContainsFunc(denied, func(d os.FileInfo) bool { return os.SameFile(info, d) }) {
 			return true
 		}
 	}
 	return false
+}
+
+// maxDataLinks bounds the symlinks resolveDataPath follows. os.Root follows
+// fewer, so every path it opens resolves whole.
+const maxDataLinks = 40
+
+// resolveDataPath returns the DataDir-relative path that p, opened through
+// root, reaches: it follows each symlink in root as os.Root does, putting a
+// relative target in place of the link and taking ".." as the parent of
+// the path resolved so far. From the first name it cannot resolve (missing,
+// unreadable, a link that is absolute, loops or leaves root), it keeps the
+// rest of p as written.
+func resolveDataPath(root *os.Root, p string) string {
+	var done []string
+	todo := strings.Split(filepath.ToSlash(p), "/")
+	for links := 0; len(todo) > 0; {
+		name := todo[0]
+		todo = todo[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(done) == 0 {
+				return filepath.Join(append([]string{name}, todo...)...)
+			}
+			done = done[:len(done)-1]
+			continue
+		}
+		cur := filepath.Join(filepath.Join(done...), name)
+		info, err := root.Lstat(cur)
+		if err == nil && info.Mode()&os.ModeSymlink == 0 {
+			done = append(done, name)
+			continue
+		}
+		target := ""
+		if err == nil && links < maxDataLinks {
+			target, err = root.Readlink(cur)
+		}
+		if err != nil || target == "" || filepath.IsAbs(target) {
+			return filepath.Join(append([]string{cur}, todo...)...)
+		}
+		links++
+		todo = append(strings.Split(filepath.ToSlash(target), "/"), todo...)
+	}
+	return filepath.Join(done...)
 }
 
 // DefaultIgnitionFile is the Butane template (relative to DataDir) used when

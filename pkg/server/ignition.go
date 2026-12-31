@@ -346,7 +346,7 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ignition file %q: %w", name, err)
 	}
-	if deniedDataPath(rel) {
+	if config.DeniedDataPath(nil, rel) {
 		return nil, fmt.Errorf("ignition file %q: %w", name, errDeniedTemplate)
 	}
 	dataDir := viper.GetString(config.DataDir)
@@ -355,6 +355,9 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 		return nil, err
 	}
 	defer config.CloseQuietly(root, "data root")
+	if config.DeniedDataPath(root, rel) {
+		return nil, fmt.Errorf("ignition file %q: %w", name, errDeniedTemplate)
+	}
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err

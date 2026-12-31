@@ -189,6 +189,9 @@ func (h *handler) open(filename string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("opening data dir: %w", err)
 	}
 	defer config.CloseQuietly(root, "data root")
+	if config.DeniedDataPathIn(root, filename, h.cfg.HardwareMap) {
+		return nil, fmt.Errorf("%s is not served", filename)
+	}
 	f, err := root.Open(filename)
 	if err != nil {
 		return nil, err
