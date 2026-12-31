@@ -244,7 +244,7 @@ The current entries:
 
 | Report id | Defect | Reason |
 |---|---|---|
-| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so `shadow/rollback-v111` meets shadow check 5. |
+| `shadow/rollback-v110-denies` | S3 | v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. The released binary never changes, so this entry is permanent. v1.1.1 (M0b) backports the deny list and is pinned for the shadow run, so a passing `shadow/rollback-v111` meets shadow check 5. |
 
 ### Defects
 

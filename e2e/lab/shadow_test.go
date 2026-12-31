@@ -81,7 +81,7 @@ func TestShadow(t *testing.T) {
 		for _, c := range shadow.AuthViolations(authChanges) {
 			o.Failf("%s with --platform=off", c)
 		}
-		o.Notef("nothing under auth/ with --platform=off but the audit log %s, which records audited requests in every mode", shadow.AuthAuditLog)
+		o.Notef("nothing under auth/ with --platform=off except, if Booty wrote it, the audit log %s or its .1 rotation", shadow.AuthAuditLog)
 	})
 	s.item(t, "renders-identical", base.took+pr.took, func(o *shadow.Outcome) {
 		s.requireRuns(o, base, pr)

@@ -132,9 +132,10 @@ func SplitDir(changes []Change, dir string) (in, out []Change) {
 }
 
 // AuthAuditLog is the one auth/ file the shadow run's #104 (--platform=off,
-// --auth=none) may add or append to (D-S1-audit): Booty records every
-// mutating request there in every mode, an anonymous POST /register
-// included. At 8 MB it is rotated to AuthAuditLog+".1", the same log.
+// --auth=none) may add or append to (S1): Booty records every mutating
+// request on a non-public route there in every mode, an anonymous
+// POST /register included. At 8 MB it is rotated to AuthAuditLog+".1", the
+// same log.
 const AuthAuditLog = "auth/audit.jsonl"
 
 // AuthViolations returns the auth/ changes shadow/no-auth-platform-off
