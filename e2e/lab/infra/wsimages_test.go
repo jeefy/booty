@@ -36,6 +36,15 @@ var wsTestVersions = labenv.Versions{
 	"BIB_IMAGE":               "quay.io/centos-bootc/bootc-image-builder:latest@sha256:cc",
 }
 
+// ws1 and ws2 get the nodes' systemd-coredump cap from their first boot:
+// the image ships it.
+func TestWSImageCapsCoredumps(t *testing.T) {
+	got := readT(t, filepath.Join(wsDirT(t), "files", "etc", "systemd", "coredump.conf.d", "50-lab-cap.conf"))
+	if got != wantCoredumpCap {
+		t.Errorf("the workstation image's coredump drop-in is\n%s\nwant\n%s", got, wantCoredumpCap)
+	}
+}
+
 func TestWSNames(t *testing.T) {
 	if got := WSImage("v3-bad"); got != "10.77.0.1:5000/booty-lab-ws:v3-bad" {
 		t.Errorf("WSImage = %s", got)

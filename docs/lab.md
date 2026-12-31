@@ -148,6 +148,7 @@ It prints the three read commands it is about to run, and runs none of them unti
 - **ProxyDHCP is bound to `virbr-blab`.** The lab Booty runs as the transient unit `booty-lab-booty.service` with `--proxyDHCP=true --proxyDHCPListen=virbr-blab --platform=off --auth=none`. PXE clients on your LAN never see it. It runs as your user, and its only capability is `CAP_NET_BIND_SERVICE`.
 - **Names.** Every libvirt domain, container, nft table and systemd unit the lab creates is named `booty-lab-*`, and the network and the nft table are named `booty-lab`. `down` touches nothing else.
 - **DNS.** Host DNS and `/etc/hosts` are never changed. The lab network's dnsmasq resolves `*.lab.booty.test` to the Envoy VIP 10.77.0.200.
+- **Core dumps.** Every lab VM caps systemd-coredump with `/etc/systemd/coredump.conf.d/50-lab-cap.conf`, which sets `ProcessSizeMax=2G` and `ExternalSizeMax=2G`: a crash processes and keeps at most 2 GiB of its core. Without the cap one crash of FRR's zebra in the MetalLB speaker wrote about 33 GiB to node1's disk. The nodes get the file from `phase0/node1-provision` and `phase0/node2-provision`, before `bootyctl up`, and ws1 and ws2 from their image. Nodes restored from a checkpoint taken before the cap have none until the next `run --fresh`. The cap is lab-only: Booty renders none for its own nodes (#208).
 
 ## Reading the report
 

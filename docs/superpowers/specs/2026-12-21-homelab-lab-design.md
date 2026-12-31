@@ -223,6 +223,7 @@ All three run under rootless podman, as `booty-lab-registry`, `booty-lab-cache` 
   - wait for `booty-sysext-zfs.service`, then check the hostname, sshd, the zfs sysext in `/var/lib/extensions`, `zfs version -j` ≥ 2.3 and `smartctl`
   - turn off zram swap and the systemd-sysupdate timers
   - install the lab CA and containerd `certs.d` (§4.4)
+  - cap systemd-coredump at 2 GiB a core (`ProcessSizeMax` and `ExternalSizeMax` in `/etc/systemd/coredump.conf.d/50-lab-cap.conf`), so a crash cannot fill the disk
   - copy in the #104 `booty` and `bootyctl` binaries to `/usr/local/bin`, which M2 confirmed is writable
   - if firewalld is active, open the ports k0s, Cilium and MetalLB need, plus HTTP, HTTPS and DNS, and trust the pod and service CIDRs
 
@@ -235,6 +236,7 @@ All three run under rootless podman, as `booty-lab-registry`, `booty-lab-cache` 
   - node_exporter on `127.0.0.1:9101` with its default collectors (including hwmon and power_supply) and the textfile collector
   - a timer that writes `booty_bootc_staged_failed` every 5 minutes
   - the lab CA, and root's lab SSH key through an sshd drop-in
+  - the nodes' systemd-coredump cap (§4.5)
   - `uupd` and the Flatpak preinstall turned off, so the image never updates itself
 - Three tags go to the lab registry:
   - `v1`

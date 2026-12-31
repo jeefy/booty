@@ -174,6 +174,27 @@ func containerdFiles() map[string]string {
 	}
 }
 
+// CoredumpDropIn caps systemd-coredump on every lab VM: ProvisionNode
+// writes it on the nodes, and the workstation image ships the same file
+// (hack/lab/ws/files). By default systemd-coredump processes and keeps up
+// to 32 GiB of a core, and in one run a crash of FRR's zebra in the MetalLB
+// speaker, with 512 GiB of address space, wrote about 33 GiB to node1's
+// disk. ProcessSizeMax alone only skips the stack trace of a larger core,
+// which systemd-coredump still stores up to ExternalSizeMax, so the cap
+// sets both. It is lab-only: Booty renders no such cap for its nodes.
+const CoredumpDropIn = "/etc/systemd/coredump.conf.d/50-lab-cap.conf"
+
+// coredumpCap is CoredumpDropIn's contents.
+const coredumpCap = "# booty-lab: process and keep at most 2 GiB of a core (docs/lab.md).\n[Coredump]\nProcessSizeMax=2G\nExternalSizeMax=2G\n"
+
+// nodeFiles are the files ProvisionNode writes on a node, by path:
+// containerdFiles and CoredumpDropIn.
+func nodeFiles() map[string]string {
+	files := containerdFiles()
+	files[CoredumpDropIn] = coredumpCap
+	return files
+}
+
 // StaleContainerdDropIn is the k0s containerd drop-in that ProvisionNode
 // wrote before B5's fix. It set config_path to /etc/containerd/certs.d,
 // as Booty's own drop-in now does (B24). A phase 0 checkpoint taken before
@@ -287,8 +308,9 @@ func writeRemote(ctx context.Context, r labenv.Remote, path, content string) err
 // hostname, sshd, the merged ZFS sysext, `zfs version -j` >= 2.3 or a
 // writable platform.VarLib.BinDir is missing; the failure also shows
 // infoFacts as INFO lines. Then it installs the lab CA, the
-// containerd registry and docker.io mirror config, turns zram swap and
-// systemd-sysupdate off, opens the node ports when firewalld runs, creates
+// containerd registry and docker.io mirror config and the systemd-coredump
+// cap (CoredumpDropIn), turns zram swap and systemd-sysupdate off, opens
+// the node ports when firewalld runs, creates
 // platform.VarLib.BinDir and copies b's booty and bootyctl into it. Every
 // change survives a reboot, and running it again is harmless.
 func ProvisionNode(ctx context.Context, env labenv.Env, m labenv.Machine, b Build, ca CA) error {
@@ -316,7 +338,7 @@ func ProvisionNode(ctx context.Context, env labenv.Env, m labenv.Machine, b Buil
 	if err := r.CopyTo(ctx, ca.CertPath, NodeCAPath, 0o644); err != nil {
 		return err
 	}
-	files := containerdFiles()
+	files := nodeFiles()
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		if err := writeRemote(ctx, r, path, files[path]); err != nil {
 			return err

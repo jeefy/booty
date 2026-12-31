@@ -489,11 +489,17 @@ func TestSettleScript(t *testing.T) {
 	})
 }
 
+// wantCoredumpCap is the systemd-coredump drop-in every lab VM gets at
+// /etc/systemd/coredump.conf.d/50-lab-cap.conf.
+const wantCoredumpCap = "# booty-lab: process and keep at most 2 GiB of a core (docs/lab.md).\n[Coredump]\nProcessSizeMax=2G\nExternalSizeMax=2G\n"
+
 // fakeProvisionSSH stands in for ssh to a node. It logs each script, its
 // newlines flattened, as "ssh <target> <script>" to $FAKE/log and prints
-// $FAKE/facts for the facts script. It fails a script that runs zfs
-// without checking $ZFS_MODULE_DIR first, a facts script that does not
-// probe $BIN_DIR and an `install -d` of any other directory.
+// $FAKE/facts for the facts script. For a writeScript it also logs
+// "wrote <path> <stdin>", with stdin's newlines turned into |. It fails a
+// script that runs zfs without checking $ZFS_MODULE_DIR first, a facts
+// script that does not probe $BIN_DIR and an `install -d` of any other
+// directory.
 const fakeProvisionSSH = `#!/bin/sh
 while [ $# -gt 1 ] && [ "$2" != -- ]; do shift; done
 target=$1
@@ -501,6 +507,9 @@ shift 2 # <target> --, then bash -c <script>
 printf 'ssh %s %s\n' "$target" "$(printf '%s' "$3" | tr '\n' ' ')" >> "$FAKE/log"
 eval "script=$3" # undo labenv.ShellQuote
 fail() { echo "fake ssh: $*" >&2; exit 1; }
+case "$script" in
+"set -e; mkdir -p "*"; cat > "*) printf 'wrote %s %s\n' "${script##* }" "$(tr '\n' '|')" >> "$FAKE/log" ;;
+esac
 case "$script" in
 *"zfs version"*)
   case "$script" in
@@ -561,6 +570,12 @@ func TestProvisionNode(t *testing.T) {
 				t.Errorf("want %s created, then %s copied, then moved into place; got:\n%s", platform.VarLib.BinDir, staged, log)
 			}
 		}
+		// The cap is on the node before `bootyctl up` deploys anything that
+		// can crash (MetalLB's FRR).
+		wrote := "wrote /etc/systemd/coredump.conf.d/50-lab-cap.conf " + strings.ReplaceAll(wantCoredumpCap, "\n", "|")
+		if !slices.Contains(lines, wrote) {
+			t.Errorf("the node gets no systemd-coredump cap; want the line %q in:\n%s", wrote, log)
+		}
 	})
 	t.Run("failing node", func(t *testing.T) {
 		f := strings.Replace(goodFacts, "hostname=node1", "hostname=localhost", 1)
@@ -571,7 +586,7 @@ func TestProvisionNode(t *testing.T) {
 				t.Errorf("err = %v, want one containing %q", err, want)
 			}
 		}
-		if index(lines, "scp ") >= 0 || index(lines, "install -d") >= 0 {
+		if index(lines, "scp ") >= 0 || index(lines, "install -d") >= 0 || index(lines, "wrote ") >= 0 {
 			t.Errorf("a node that fails the checks was changed:\n%s", strings.Join(lines, "\n"))
 		}
 	})
