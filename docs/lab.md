@@ -16,8 +16,9 @@ The host needs:
 - At least 22 GiB `MemAvailable`, and at least 100 GiB free on the volume that holds the state dir (40 GiB for `run --from N`, which restores its checkpoint as reflink copies). A full `run --fresh` uses about 70 GiB. While the suite runs, `run` checks the free space every 30 s. Below 15 GiB it stops the suite and tears the lab down (`down`), keeping the checkpoints and the runs, and the report says FAIL.
 - `10.77.0.0/24` must be free: not routed, and not used by another libvirt network.
 - A cached sudo ticket. Run `sudo -v` in the same shell first. The lab runs its few root-only steps with `sudo -n` and never prompts. Each checkpoint runs `sudo -n` long after sudo's `timestamp_timeout` (5 minutes by default), so keep the ticket alive while `run` runs, as the session below does.
+- Read access, without sudo, to the journal of `booty-lab-booty.service`, which the lab runs under your uid: `phase0/node*-installed` reads Booty's install log from it. With persistent journald storage you can read your own uid's logs; with volatile storage you must be in `wheel`, `adm` or `systemd-journal`. `preflight` does not check this.
 
-`hack/lab/lab preflight` checks all of this and prints `ok` or `FAIL` for each check. It refuses to go on when any check fails. `up`, `run` and `smoke` run it first.
+`hack/lab/lab preflight` checks all of this except the journal access, and prints `ok` or `FAIL` for each check. It refuses to go on when any check fails. `up`, `run` and `smoke` run it first.
 
 The state dir is `$LAB_STATE`, or `/var/tmp/booty-lab` when that is unset. The Bluefin release cache is `~/.cache/booty-lab` (`$XDG_CACHE_HOME/booty-lab`).
 
@@ -253,7 +254,7 @@ The defects the lab tracks, and the items they fail:
 - **Fleet:**
   - F23: a flightctl chart upgrade cannot change the chart's migration Job (unverified; a follow-up). No item.
 - **Shadow:**
-  - S3: v1.1.0 serves any data-dir file. Fixed on #104, and M0b backports the fix to v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
+  - S3: v1.1.0 serves `auth/` and `platform/` over `/data/` and TFTP. Fixed on #104 and in v1.1.1, but the entry is permanent, because the released v1.1.0 never changes. `shadow/rollback-v110-denies`.
 
 F23 fails no item at all. The Notes of the checklist table below name the defects the items are written around (for example B4, B7, Z1, F1 and P9).
 
@@ -338,7 +339,7 @@ Update the table in the same commit as the checklist. Docs-only commits skip CI,
 | `phase1/data-bin-404` | Install-layout acceptance (§5): Booty's `/data/` route answers 404 for the k0s binary it keeps under its default data dir. |
 | `phase1/spegel-solo-off` | B23: Spegel is Ready only with a peer on another node, so Booty renders it only in fleet mode. Before `fleet promote`, node1 has no spegel Application, no DaemonSet in namespace `spegel`, and no Spegel mirror in `/etc/containerd/certs.d/docker.io/hosts.toml`. |
 | `phase1/descheduler-runs` | B20: one run of the descheduler CronJob succeeds and evicts no pod in namespace `velero`. Before the fix every run failed on a DefaultEvictor arg descheduler v0.37.0 does not know. The log is the item's `descheduler.log` artifact. |
-| `phase1/control-plane-alerts` | B18: on k0s, `KubeSchedulerDown` and `KubeControllerManagerDown` stay out of Prometheus and `GET /alerts/active`, pending or firing, because Booty turns off the monitoring of the control-plane components that k0s runs inside its controller. |
+| `phase1/control-plane-alerts` | B18: on k0s, `KubeSchedulerDown` and `KubeControllerManagerDown` stay out of Prometheus and `GET /alerts/active`, pending or firing, because Booty turns off the monitoring of the control-plane components that k0s runs as host processes, not pods. |
 | `phase1/no-kured-uncordon` | B17: Booty renders no kured-uncordon safety-net CronJob, so `kube-system` has none. kured uncordons the nodes it reboots itself. |
 | `phase1/spegel-mirror` | B24: a pull on node1 must reach Spegel's registry through the mirror config Spegel writes to `/etc/containerd/certs.d`, which k0s's containerd reads through Booty's drop-in. Without it containerd 2.3 uses its default `config_path`, a two-directory list its image pulls never read (containerd#14747). Phase 1 still removes the drop-in older lab builds wrote, so the run tests Booty's alone. |
 | `phase1/node-health-failed-units` | Install-layout acceptance (B13, §5): node2's health report, from the node-health script `bootyctl join` installs, lists a failed unit and is empty once the unit is reset. |
