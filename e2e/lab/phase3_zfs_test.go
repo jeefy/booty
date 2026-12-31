@@ -656,7 +656,7 @@ func phase3ZFS(t *testing.T, l *labtest.Lab) {
 		zfsSh(c, l.Node2, fmt.Sprintf("mkdir -p -m 0700 /root/.ssh && { grep -qxF %[1]s /root/.ssh/authorized_keys 2>/dev/null || printf '%%s\\n' %[1]s >> /root/.ssh/authorized_keys; }",
 			labenv.ShellQuote(pub)))
 		ip := zfsNodeIP(c, labenv.Node2.Name)
-		c.Logf("the agent reaches node2 at its InternalIP %s (pkg/zfs/agent/cluster.go:116-133); docs/zfs.md's replication Secret example runs ssh-keyscan against the host name", ip)
+		c.Logf("the agent reaches node2 at its InternalIP %s (KubeClient.NodeAddress in pkg/zfs/agent/cluster.go), the address docs/zfs.md (Replication) scans", ip)
 		line, err := zfslab.HostKeyLine(zfsSh(c, l.Node1, "ssh-keyscan -t ed25519 "+ip+" 2>/dev/null"), ip, "ssh-ed25519")
 		if err != nil {
 			c.Fatalf("%v", err)

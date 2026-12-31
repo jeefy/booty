@@ -51,7 +51,7 @@ registers, so a re-run of `up` patches the Node: it adds the label, or with
 changes no label; use `kubectl label node <name> booty.dev/zfs=true`. A
 netbooted host with the `zfs` extension gets the label from its k0s unit.
 
-## Z1: API and agent
+## API and agent
 
 | Kind | Scope | Purpose |
 |------|-------|---------|
@@ -62,16 +62,27 @@ netbooted host with the `zfs` extension gets the label from its k0s unit.
 | `ZFSSnapshotPolicy` | namespaced | scheduled snapshots with retention |
 | `ZFSReplicationPipeline` | namespaced | scheduled `zfs send` to another host |
 
-Main agent flags: `--node-name`, `--interval` (1m), `--listen` (:9850),
-`--dataset-exclude`, `--max-datasets`, `--no-kube`,
-`--max-download-bytes` (64 MiB), `--ssh-dir` (`/run/booty-zfs-agent/ssh`),
-`--browse-token-file` (`/var/run/booty-zfs-agent/token`), `--host-root`
-(`/`; the DaemonSet passes `/proc/1/root`, where the host tools are found
-and started) and `--nsenter` (true: the host tools run in the host mount
-namespace through `nsenter -t 1 -m --`, the host's own under
-`--host-root`).
+Agent flags (the DaemonSet passes `--host-root=/proc/1/root --listen=:9850`):
 
-## Z2: Discovery, metrics, events
+| Flag | Default | Meaning |
+|---|---|---|
+| `--node-name` | `$NODE_NAME` | Kubernetes node this agent manages (required). |
+| `--interval` | `1m` | Reconcile interval. |
+| `--smart-interval` | `30m` | How often SMART data is refreshed per disk; a managed pool that stays not imported is looked for with `zpool import` at most once per this interval. |
+| `--listen` | `:9850` | Address of `/metrics`, `/healthz`, `/readyz` and the browse endpoints. |
+| `--probe-timeout` | `5s` | Timeout of the host tool probe behind `/readyz`. |
+| `--host-root` | `/` | The host's root as the agent sees it (`/proc/1/root` in the pod). When it is not `/`, the host tools are started chrooted there, through the host's `/usr/bin/env`. The agent reads the host's `/dev`, `/sys` and udev database under it. |
+| `--nsenter` | `true` | Run the host tools in the host mount namespace through `nsenter -t 1 -m --` (needs hostPID and a privileged pod; with `--host-root` it is the host's `nsenter`), so what `zfs` mounts is mounted on the host. |
+| `--dataset-exclude` | empty | Regexp of dataset names not to adopt. |
+| `--max-datasets` | `500` | Cap on datasets adopted per node (0: no cap). |
+| `--kubeconfig` | in-cluster | Kubeconfig to use outside a pod. |
+| `--no-kube` | `false` | Observe and serve `/metrics` only; no Kubernetes writes. |
+| `--max-download-bytes` | 64 MiB | Size cap of snapshot file downloads (413 above it). |
+| `--ssh-dir` | `/run/booty-zfs-agent/ssh` | Host tmpfs directory where replication ssh keys are staged for one transfer. |
+| `--browse-token-file` | `/var/run/booty-zfs-agent/token` | File holding the token Booty must send to browse snapshots; browsing is off while it is missing. |
+| `--debug` | `false` | Debug logging. |
+
+## Discovery, metrics, events
 
 - Existing pools and datasets are adopted, never created implicitly. Disks
   report bus, SMR, temperature, NVMe wear, SMART health and pool membership.
@@ -81,6 +92,14 @@ namespace through `nsenter -t 1 -m --`, the host's own under
   disk asleep at adoption, or an agent without `smartctl`, still gets them.
   An empty `spec.serial` or `spec.wwn` is filled in later; a value once set
   is never changed.
+- SMART data comes from the `smartctl` in the agent image (see the start
+  of this page). A disk without SMART data reports the
+  `SMARTAvailable=False` condition with a reason: `NotInstalled` when the
+  agent runs a digest-pinned, untagged or `:latest` Booty image on a host
+  without `smartctl`, and `NoData` when `smartctl` returns nothing, for
+  example behind a USB bridge or controller that hides SMART. Such a disk
+  has no SMART health, no SMART self-tests and no SMR detection, and
+  `ZFSDiskSMARTFailing` cannot fire for it.
 - `GET /metrics` exposes pool health/capacity/fragmentation, vdev errors,
   scan progress, ARC/L2ARC and disk SMART data. A ServiceMonitor scrapes it.
 - `zed` events become Kubernetes Events on the matching resource.
@@ -116,15 +135,20 @@ take up to 30 minutes longer to fire.
 that was never scrubbed, or whose last scan was a resilver, has no scrub
 time, so the alert cannot fire for it.
 
-## Z3: Jobs and guardrails
+## Jobs and guardrails
 
 Each `ZFSJob` is validated, its CLI is rendered into
-`status.renderedCli`, and with `dryRun` it stops there. Otherwise it runs
-with progress and ETA. Destructive actions need `spec.confirm` set to the
-target name. Guardrails (`pkg/zfs/guard`) cover SMR/USB devices, ashift,
-non-redundant special/dedup vdevs, capacity >80%, dedup RAM and devices
-already in a pool. Running jobs (scrub, replace, trim, raidz expansion,
-SMART tests) are re-attached after an agent restart.
+`status.renderedCli`, and the guardrails run. With `dryRun` it stops there;
+otherwise it runs with progress and ETA. Destructive actions need
+`spec.confirm` set to the target name, on a dry run too: the agent checks it
+before the dry-run stop, so a destructive dry-run ZFSJob created with
+`kubectl` and no or a wrong `spec.confirm` ends `Failed` with
+`ConfirmationRequired`. Booty's API refuses such a dry run before it creates
+the job (see [Booty API, UI and CLI](#booty-api-ui-and-cli)). Guardrails
+(`pkg/zfs/guard`) cover SMR/USB devices, ashift, non-redundant
+special/dedup vdevs, capacity >80%, dedup RAM and devices already in a
+pool. Running jobs (scrub, replace, trim, raidz expansion, SMART tests)
+are re-attached after an agent restart.
 
 Desired state: `ZFSPool` create/expand; `ZFSDataset` create, properties
 and encryption (tpm2, tang-clevis, kubernetes-secret, passphrase,
@@ -133,6 +157,15 @@ needs `keyRef.tangThumbprint` (the Tang signing key thumbprint from
 `tang-show-keys`) to seal a new key (create, rotate); sealing never trusts
 an advertisement on first use. Datasets sealed earlier keep unlocking
 without it.
+
+Booty never loads keys by itself. After a reboot an encrypted dataset stays
+locked (`status.keyStatus: unavailable`, not mounted) until a
+`dataset.unlock` job runs. It loads the key from the dataset's key source
+and mounts the dataset:
+
+```sh
+bootyctl zfs job create dataset.unlock --target ZFSDataset/<object> --confirm <dataset path>
+```
 
 A managed `ZFSPool` that is not imported, but that
 `zpool import -d /dev/disk/by-id` finds on the disks (after a reboot, or
@@ -171,10 +204,10 @@ sudo systemctl enable zfs-import-cache.service zfs-import.target
 
 The agent never imports a pool on its own: a managed pool that is on the
 disks but not imported is reported `Importable` (see
-[Z3: Jobs and guardrails](#z3-jobs-and-guardrails)), and a `pool.import`
+[Jobs and guardrails](#jobs-and-guardrails)), and a `pool.import`
 job imports it.
 
-## Z4: Protection
+## Protection
 
 ### Snapshot policies
 
@@ -246,8 +279,12 @@ The ssh Secret goes in the agent namespace and has two keys:
 ```sh
 kubectl -n booty-zfs create secret generic repl-node2 \
   --from-file=ssh-privatekey=id_ed25519 \
-  --from-file=known_hosts=<(ssh-keyscan -t ed25519 node2)
+  --from-file=known_hosts=<(ssh-keyscan -t ed25519 <node2 InternalIP>)
 ```
+
+Scan the address the agent connects to: `ssh.host`, or with an empty
+`ssh.host` the target node's InternalIP (`kubectl get node node2 -o
+wide`). A `known_hosts` line for another name fails host key checking.
 
 Host keys are pinned: the agent uses `StrictHostKeyChecking=yes` with only
 that `known_hosts`, plus `BatchMode`. The key is staged under `--ssh-dir`
@@ -281,7 +318,8 @@ Status fields: `state` (Idle/Running/Failed/Paused), `lastSyncTime`,
 Files are read through an `os.Root` opened at
 `<mountpoint>/.zfs/snapshot/S`, so neither `..` nor symlinks can escape the
 snapshot. Dataset and snapshot names are validated, and the snapshot must
-exist. Booty will proxy these endpoints in Z6.
+exist. Booty proxies these endpoints (see
+[Booty API, UI and CLI](#booty-api-ui-and-cli)).
 
 The browse endpoints read any snapshot on the node as root, so they need the
 `X-Booty-Agent-Token` header to match `--browse-token-file` (401 otherwise;
@@ -300,7 +338,7 @@ Replication metrics: `booty_zfs_replication_{lag_seconds,rpo_breached,resume_tok
 Their alerts, `ZFSSnapshotPolicyFailing` and `ZFSReplicationRPOBreached`,
 are in the [Alerts](#alerts) table.
 
-## Z5: democratic-csi storage addon
+## democratic-csi storage addon
 
 `addons.storage` (disabled by default) provisions PersistentVolumes as ZFS
 datasets (and optionally zvols) on `booty.dev/zfs=true` nodes with the
@@ -445,7 +483,7 @@ Upgrading a cluster where an older Booty build enabled the addon:
   `argocd-apps/democratic-csi-*.yaml` or `storage/values-*.yaml`, add the
   annotations above to those files by hand.
 
-## Z6: Booty API, UI and CLI
+## Booty API, UI and CLI
 
 Booty serves the ZFS resources under `/api/zfs` through the Kubernetes API
 (`pkg/zfs/service`, routes in `pkg/server/zfs.go`). Reads and previews
@@ -466,7 +504,9 @@ logged-in user (or `anonymous` with `--auth=none`) is recorded as
 
 Mutations re-run the preview on the server: Block findings refuse with 422
 (the body carries the preview), and `confirm` must equal the preview's
-`confirmName` (pool name, dataset path, device path or object name).
+`confirmName`: the pool name for a pool, the dataset path for a dataset,
+for a job on a device the base name of its `/dev/disk/by-id` path, and the
+object name for any other object.
 Destructive jobs also get `spec.confirm`, so the agent checks again.
 Dry-run jobs are created even when blocked (the agent reports the
 findings) and need `confirm` only for destructive actions, whose
@@ -507,6 +547,16 @@ bootyctl zfs snapshots browse tank/data daily /etc
 bootyctl zfs snapshots download tank/data daily /etc/hosts -o hosts
 bootyctl zfs snapshots diff tank/data daily
 ```
+
+`--target <Kind>/<object name>` takes the Kubernetes object name, the NAME
+column of `bootyctl zfs list pools|datasets|devices`. Declared objects keep
+their `metadata.name`. Adopted ones are named `<node>-<name>`, lower-cased,
+with every other character than `a-z`, `0-9`, `-` and `.` replaced by `-`,
+plus a hash suffix when anything had to change: pool `tank` on node1 is
+`node1-tank`, dataset `tank/data` is `node1-tank-data-<hash>`. `--confirm`
+takes the pool name, the dataset path, or for a device the base name of its
+`/dev/disk/by-id` path. Every real job needs `--confirm`; destructive ones
+need it on `--dry-run` too.
 
 ## Testing
 

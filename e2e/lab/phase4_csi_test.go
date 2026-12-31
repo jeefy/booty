@@ -251,8 +251,8 @@ func phase4CSI(t *testing.T, l *labtest.Lab) {
 		}
 
 		// The agent keeps adopted ZFSDatasets of destroyed volumes as
-		// NotFound (pkg/zfs/agent/reconcile.go:639-647). They own nothing,
-		// so deleting them destroys nothing.
+		// NotFound (Agent.reconcileDatasets; docs/zfs.md, storage addon).
+		// They own nothing, so deleting them destroys nothing.
 		var dl zfsv1.ZFSDatasetList
 		if err := zfsKubeJSON(c.Ctx(), l, &dl, "get", "zfsdatasets."+zfsv1.GroupVersion.Group, "-o", "json"); err != nil {
 			c.Fatalf("%v", err)
