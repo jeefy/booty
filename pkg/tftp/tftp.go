@@ -47,7 +47,8 @@ type Config struct {
 	// DataDir confines every other request; empty means --dataDir.
 	DataDir string
 	// HardwareMap is the DataDir-relative hardware map filename denied over
-	// TFTP; empty means --hardwareMap.
+	// TFTP; empty means the hardwareMap setting (config.HardwareMap:
+	// BOOTY_HARDWAREMAP or HARDWARE_MAP).
 	HardwareMap string
 	// ServerHostPort is the host[:port] the booty.ipxe stub chains to; nil
 	// means config.ServerHostPort.
@@ -117,8 +118,11 @@ func (s *Server) Addr() *net.UDPAddr {
 // Shutdown stops accepting requests and waits (bounded) for in-flight
 // transfers. The socket is closed first because pin/tftp's single-port loop
 // blocks in ReadFrom without a deadline and would otherwise never observe
-// the quit signal.
+// the quit signal. A nil Server (--tftp=false) has nothing to stop.
 func (s *Server) Shutdown(timeout time.Duration) {
+	if s == nil {
+		return
+	}
 	config.CloseQuietly(s.conn, "tftp socket")
 	done := make(chan struct{})
 	go func() {
@@ -185,6 +189,9 @@ func (h *handler) open(filename string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("opening data dir: %w", err)
 	}
 	defer config.CloseQuietly(root, "data root")
+	if config.DeniedDataPathIn(root, filename, h.cfg.HardwareMap) {
+		return nil, fmt.Errorf("%s is not served", filename)
+	}
 	f, err := root.Open(filename)
 	if err != nil {
 		return nil, err

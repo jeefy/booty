@@ -1,0 +1,82 @@
+{
+  "enabled": true,
+  "report": {
+    "image": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h",
+    "state": "done",
+    "startedAt": "2026-12-21T19:04:00Z",
+    "checkedAt": "2026-12-21T19:05:31Z",
+    "policy": {
+      "severityThreshold": "CRITICAL",
+      "publicKeys": [
+        "sha256:ca0ffbadd80eead8"
+      ]
+    },
+    "vulnerabilities": {
+      "counts": {
+        "CRITICAL": 3,
+        "HIGH": 2
+      },
+      "total": 5,
+      "top": [
+        {
+          "id": "CVE-2021-36159",
+          "package": "apk-tools",
+          "installedVersion": "2.10.5-r1",
+          "fixedVersion": "2.10.7-r0",
+          "severity": "CRITICAL",
+          "title": "libfetch: an out of boundary read while libfetch uses strtol to parse the relevant numbers into address bytes",
+          "target": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h (alpine 3.12.0)"
+        },
+        {
+          "id": "CVE-2021-3711",
+          "package": "libcrypto1.1",
+          "installedVersion": "1.1.1g-r0",
+          "fixedVersion": "1.1.1l-r0",
+          "severity": "CRITICAL",
+          "title": "openssl: SM2 Decryption Buffer Overflow",
+          "target": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h (alpine 3.12.0)"
+        },
+        {
+          "id": "CVE-2022-37434",
+          "package": "zlib",
+          "installedVersion": "1.2.11-r3",
+          "fixedVersion": "1.2.12-r2",
+          "severity": "CRITICAL",
+          "title": "zlib: heap-based buffer over-read and overflow in inflate() in inflate.c via a large gzip header extra field",
+          "target": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h (alpine 3.12.0)"
+        },
+        {
+          "id": "CVE-2021-23840",
+          "package": "libcrypto1.1",
+          "installedVersion": "1.1.1g-r0",
+          "fixedVersion": "1.1.1j-r0",
+          "severity": "HIGH",
+          "title": "openssl: integer overflow in CipherUpdate",
+          "target": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h (alpine 3.12.0)"
+        },
+        {
+          "id": "CVE-2021-28831",
+          "package": "busybox",
+          "installedVersion": "1.31.1-r16",
+          "fixedVersion": "1.31.1-r20",
+          "severity": "HIGH",
+          "title": "busybox: invalid free or segmentation fault via malformed gzip data",
+          "target": "ttl.sh/booty-lab-0123456789abcdef-vuln:2h (alpine 3.12.0)"
+        }
+      ],
+      "digest": "ttl.sh/booty-lab-0123456789abcdef-vuln@sha256:a15790640a6690aa1730c38cf0a440e2aa44aaca9b0e8931a9f2b0d7cc90fd65"
+    },
+    "signature": {
+      "checked": true,
+      "verified": true,
+      "signer": "key[0]"
+    },
+    "decision": {
+      "blocked": true,
+      "reasons": [
+        "3 vulnerabilities at or above CRITICAL"
+      ]
+    },
+    "pinnedImage": "ttl.sh/booty-lab-0123456789abcdef-vuln@sha256:a15790640a6690aa1730c38cf0a440e2aa44aaca9b0e8931a9f2b0d7cc90fd65"
+  }
+}

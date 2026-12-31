@@ -28,6 +28,7 @@ type API struct {
 	Fixtures  map[string][]byte
 	Requests  []string
 	Patches   map[string][]string
+	Applied   map[string][]string
 	Evictions map[string]int
 	// Refuse answers that many 429s (PodDisruptionBudget style, Retry-After
 	// 1) to a namespace/name before evicting it.
@@ -44,7 +45,7 @@ type API struct {
 // and authenticates with the expected token.
 func New(t *testing.T) (*API, *k8s.Client, *httptest.Server) {
 	t.Helper()
-	api := &API{Fixtures: map[string][]byte{}, Patches: map[string][]string{}, Evictions: map[string]int{}, Refuse: map[string]int{}, Created: map[string][][]byte{}}
+	api := &API{Fixtures: map[string][]byte{}, Patches: map[string][]string{}, Applied: map[string][]string{}, Evictions: map[string]int{}, Refuse: map[string]int{}, Created: map[string][][]byte{}}
 	srv := httptest.NewTLSServer(api)
 	t.Cleanup(srv.Close)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
@@ -144,14 +145,27 @@ func (f *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"major":"1","minor":"34","gitVersion":"v1.34.3"}`))
 			return
 		}
+		if key == "/readyz" {
+			_, _ = w.Write([]byte(`ok`))
+			return
+		}
 		if strings.HasPrefix(key, "/api/v1/pods?") {
 			_, _ = w.Write([]byte(`{"kind":"PodList","items":[]}`))
 			return
 		}
 		status(w, http.StatusNotFound, "NotFound", key+" not found")
+	case r.Method == http.MethodPatch && r.Header.Get("Content-Type") == "application/apply-patch+yaml":
+		f.Applied[r.URL.Path] = append(f.Applied[r.URL.Path], string(body))
+		if json.Valid(body) {
+			f.Fixtures[r.URL.Path] = append([]byte(nil), body...)
+		} else if strings.HasPrefix(r.URL.Path, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/") {
+			f.Fixtures[r.URL.Path] = []byte(`{"kind":"CustomResourceDefinition"}`)
+		}
+		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/nodes/"):
-		if r.Header.Get("Content-Type") != "application/strategic-merge-patch+json" {
-			status(w, http.StatusUnsupportedMediaType, "UnsupportedMediaType", r.Header.Get("Content-Type"))
+		ct := r.Header.Get("Content-Type")
+		if ct != "application/strategic-merge-patch+json" && ct != "application/merge-patch+json" {
+			status(w, http.StatusUnsupportedMediaType, "UnsupportedMediaType", ct)
 			return
 		}
 		f.Patches[r.URL.Path] = append(f.Patches[r.URL.Path], string(body))
@@ -168,14 +182,19 @@ func (f *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.Evictions[key]++
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pods"):
+	case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/pods") || strings.HasSuffix(r.URL.Path, "/events")):
 		ns := strings.Split(r.URL.Path, "/")[4]
 		f.Created[ns] = append(f.Created[ns], body)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodDelete:
 		parts := strings.Split(r.URL.Path, "/")
-		f.Deleted = append(f.Deleted, parts[4]+"/"+parts[6])
+		if len(parts) >= 7 {
+			f.Deleted = append(f.Deleted, parts[4]+"/"+parts[6])
+		} else {
+			f.Deleted = append(f.Deleted, r.URL.Path)
+		}
+		delete(f.Fixtures, r.URL.Path)
 		status(w, http.StatusNotFound, "NotFound", "already gone")
 	default:
 		status(w, http.StatusMethodNotAllowed, "MethodNotAllowed", r.Method)

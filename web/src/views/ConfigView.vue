@@ -298,6 +298,7 @@ onUnmounted(() => {
     <div class="page-header">
       <h2>Config</h2>
       <button
+        data-requires="viewer"
         type="button"
         class="btn btn-sm btn-outline-secondary"
         :disabled="loading || dirty"
@@ -424,6 +425,7 @@ onUnmounted(() => {
           </label>
           <div class="toolbar-actions">
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-sm btn-outline-secondary"
               :disabled="!template || busy !== ''"
@@ -438,6 +440,7 @@ onUnmounted(() => {
               Validate
             </button>
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-sm btn-outline-secondary"
               :disabled="!template || busy !== ''"
@@ -452,6 +455,7 @@ onUnmounted(() => {
               Preview
             </button>
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-sm btn-outline-secondary"
               :disabled="!dirty || busy !== ''"
@@ -461,6 +465,7 @@ onUnmounted(() => {
               Discard
             </button>
             <button
+              data-requires="operator"
               type="button"
               class="btn btn-sm btn-primary"
               :disabled="!canSave"
@@ -549,6 +554,7 @@ onUnmounted(() => {
                   {{ previewMac ? `as ${previewMac}` : 'as dummy host' }}
                 </span>
                 <button
+                  data-requires="viewer"
                   type="button"
                   class="btn btn-sm btn-link ms-auto p-0"
                   data-action="close-preview"

@@ -1,0 +1,22 @@
+# Expected failures of the lab suite, loaded by report.LoadXFail.
+#
+# Each entry is a YAML list item with these keys:
+#   id:     report ID: phase<N>/<item> for a phase item (labtest.Item),
+#           shadow/<check> for a TestShadow check (shadow.Checker)
+#   defect: defect ID (B5, A1, ...): the lab spec's Appendix A, or the
+#           Defects list in docs/lab.md
+#   reason: why the item fails while the defect is open
+#   issue:  optional link
+#
+# A listed item that fails is reported as xfail. A listed item that passes is
+# reported as unexpected-pass and fails the run: delete its entry once the
+# defect is fixed. The entries follow this header, grouped by phase.
+- id: shadow/rollback-v110-denies
+  defect: S3
+  issue: https://github.com/jeefy/booty/issues/140
+  reason: >-
+    v1.1.0 serves every data-dir file over TFTP and /data/, auth/ and
+    platform/ included. The released binary never changes, so this entry
+    is permanent. v1.1.1 (M0b) backports the deny list and is pinned for
+    the shadow run, so a passing shadow/rollback-v111 meets
+    shadow check 5.

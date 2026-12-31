@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -322,10 +323,12 @@ var fsyncDir = func(dir string) error {
 
 // SweepStaleTemp removes regular files under dir (recursively, symlinks not
 // followed) whose name ends in ".tmp" and that were last modified more than
-// olderThan ago: the leftovers of writes interrupted by a crash. It returns
-// how many it removed. Unreadable directories are logged and skipped. Call
-// it at startup on the data directory.
-func SweepStaleTemp(dir string, olderThan time.Duration) (int, error) {
+// olderThan ago: the leftovers of writes interrupted by a crash. It does not
+// enter the directories in skip (paths as filepath.Join(dir, ...) builds
+// them), which hold files Booty does not write. It returns how many it
+// removed. Unreadable directories are logged and skipped. Call it at startup
+// on the data directory.
+func SweepStaleTemp(dir string, olderThan time.Duration, skip ...string) (int, error) {
 	cutoff := time.Now().Add(-olderThan)
 	removed := 0
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -334,6 +337,9 @@ func SweepStaleTemp(dir string, olderThan time.Duration) (int, error) {
 				return nil
 			}
 			slog.Warn("Could not sweep directory for stale temp files", "path", path, "error", err)
+			return fs.SkipDir
+		}
+		if d.IsDir() && slices.Contains(skip, path) {
 			return fs.SkipDir
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(d.Name(), ".tmp") {

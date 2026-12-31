@@ -1,0 +1,3 @@
+NAME            AGE  IMAGE
+booty-lab-p8-2  12s  ttl.sh/booty-lab-0123456789abcdef-signed@sha256:0300d9675433e4acdb04143184f75bc0a51dc8768b98fed5ccfd7fe2235f11f3
+booty-lab-p8-1  2m   ttl.sh/booty-lab-0123456789abcdef-vuln@sha256:a15790640a6690aa1730c38cf0a440e2aa44aaca9b0e8931a9f2b0d7cc90fd65

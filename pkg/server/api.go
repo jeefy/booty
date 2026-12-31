@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jeefy/booty/pkg/auth"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -41,8 +42,8 @@ func validateHost(h *hardware.Host) error {
 			return err
 		}
 	}
-	if h.OS != "" && !hardware.IsValidOS(h.OS) {
-		return fmt.Errorf("invalid os %q: must be one of %s", h.OS, hardware.ValidOSList())
+	if h.OS != "" && h.OS != hardware.OSLinux && !hardware.IsValidOS(h.OS) {
+		return fmt.Errorf("invalid os %q: must be one of %s, %s", h.OS, hardware.ValidOSList(), hardware.OSLinux)
 	}
 	if err := versions.ValidateHostOS(h); err != nil {
 		return err
@@ -67,9 +68,29 @@ func validateHost(h *hardware.Host) error {
 		if err != nil {
 			return fmt.Errorf("invalid ignitionFile: %w", err)
 		}
+		// cachedIgnitionTemplate refuses these paths when it renders, too;
+		// this turns a host that could never boot into a 400 up front.
+		if deniedDataPath(clean) {
+			return fmt.Errorf("invalid ignitionFile: %w", errDeniedTemplate)
+		}
 		h.IgnitionFile = clean
 	}
 	return nil
+}
+
+// selfRegistrationRefusal says why a caller below operator may not
+// register h (already through validateHost), "" when it may: such a
+// caller only adds workers on the default template. Under
+// --controlPlane=managed a control-plane host's Ignition carries the
+// cluster CA key, and ignitionFile picks the template.
+func selfRegistrationRefusal(h *hardware.Host) string {
+	if h.Role != "" && h.Role != hardware.RoleWorker {
+		return fmt.Sprintf("registering a host with role %q requires the operator role; log in as an operator, or register it as a worker", h.Role)
+	}
+	if h.IgnitionFile != "" {
+		return "setting ignitionFile requires the operator role; log in as an operator, or register the host without one"
+	}
+	return ""
 }
 
 func handleRegistrationRequest(w http.ResponseWriter, r *http.Request) {
@@ -85,13 +106,42 @@ func handleRegistrationRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Below operator (no credentials, a viewer, role none) only a new MAC
+	// may be created, and only as a worker on the default template;
+	// changing an existing host needs operator.
+	operator := false
+	if id := auth.FromContext(r.Context()); id != nil {
+		operator = id.Role >= auth.RoleOperator
+	}
+	auth.SetAuditTarget(r, "mac="+h.MAC)
+	if !operator {
+		if msg := selfRegistrationRefusal(&h); msg != "" {
+			slog.Warn("Registration refused: it needs the operator role", "mac", h.MAC, "role", h.Role, "ignitionFile", h.IgnitionFile != "", "ip", remoteIP(r))
+			writeError(w, http.StatusForbidden, msg)
+			return
+		}
+	}
+	var saved *hardware.Host
+	var err error
 	if existing, ok := hardware.Get(h.MAC); ok {
+		if !operator {
+			writeError(w, http.StatusForbidden, "host already registered; updating it requires the operator role")
+			return
+		}
 		h.Autopilot, h.Power = existing.Autopilot, existing.Power
+		saved, err = hardware.Put(h)
 	} else {
 		h.Autopilot, h.Power = nil, nil
+		if operator {
+			saved, err = hardware.Put(h)
+		} else {
+			saved, err = hardware.Create(h)
+		}
 	}
-
-	saved, err := hardware.Put(h)
+	if errors.Is(err, hardware.ErrExists) {
+		writeError(w, http.StatusForbidden, "host already registered; updating it requires the operator role")
+		return
+	}
 	if err != nil {
 		slog.Error("Registering host failed", "mac", h.MAC, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to save host")
@@ -137,10 +187,19 @@ func handleDataRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hardware.Snapshot())
 }
 
-// handleBootedRequest is the install-complete callback POSTed by the
-// installed system (see examples/*.but). It is the only place doInstall is
-// cleared when --doInstallClearOn=booted; a Bluefin host that was
-// installing becomes mode installed.
+// handleBootedRequest is the callback booty-booted.service POSTs once a
+// host is up (see examples/*.but). It stamps booted and the IP and feeds the
+// power tracker and the autopilot. For every OS but Bluefin (Flatcar,
+// CoreOS, and hosts with no or another OS) it clears doInstall; with
+// --doInstallClearOn=booted or next-boot it is the only place that does. It
+// never changes a pending Bluefin install: the live install boot runs
+// booty-booted.service too, so its POST arrives before systemd-sysinstall
+// has written the disk. The install unit's success report
+// (handleBluefinInstalled), bluefinInstallDone and serveBluefinNodeConfig
+// own that transition. A Bluefin host without doInstall only loses a
+// leftover installServedAt (an edit sends the whole record back), so
+// turning doInstall on again starts a new install instead of finding an old
+// stamp.
 func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -157,14 +216,19 @@ func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := remoteIP(r)
+	cleared := false
 	host, err := hardware.Update(mac, func(h *hardware.Host) {
 		h.Booted = time.Now().UTC().Format(time.RFC3339)
 		if ip != "" {
 			h.IP = ip
 		}
-		if h.OS == "bluefin" && h.DoInstall {
-			h.Mode = hardware.ModeInstalled
+		if h.OS == "bluefin" {
+			if !h.DoInstall {
+				h.InstallServedAt = ""
+			}
+			return
 		}
+		cleared = h.DoInstall
 		h.DoInstall = false
 		h.InstallServedAt = ""
 	})
@@ -173,13 +237,17 @@ func (s *Server) handleBootedRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "host not registered")
 		return
 	case err != nil:
-		slog.Error("Recording install completion failed", "mac", mac, "error", err)
+		slog.Error("Recording boot failed", "mac", mac, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to update host")
 		return
 	}
 	s.powerBooted(mac)
 	s.autopilotBooted(mac, strings.TrimSpace(r.URL.Query().Get("running")))
-	slog.Info("Host reported install complete", "mac", mac, "ip", ip)
+	if cleared {
+		slog.Info("Host reported install complete", "mac", mac, "ip", ip)
+	} else {
+		slog.Info("Host reported booted", "mac", mac, "ip", ip)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "host": host})
 }
 

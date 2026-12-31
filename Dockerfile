@@ -34,7 +34,11 @@ COPY --from=build-web /app/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags "-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}" \
-    -o /out/booty ./cmd
+    -o /out/booty ./cmd \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
+    -trimpath \
+    -ldflags "-s -w -X main.version=${BOOTY_VERSION} -X main.timestamp=${BOOTY_TIMESTAMP}" \
+    -o /out/booty-zfs-agent ./cmd/booty-zfs-agent
 
 RUN mkdir -p /out/data
 
@@ -49,6 +53,33 @@ RUN mkdir -p /out/data
 RUN apk add --no-cache libcap \
     && setcap 'cap_net_bind_service,cap_net_raw=+ep' /out/booty
 
+### ZFS agent image (--target zfs-agent)
+# The per-node ZFS agent plus smartmontools. Bluefin Server ships no
+# smartctl, so the agent runs this one, against the host's /dev (the
+# DaemonSet mounts it at /dev); zpool and zfs still run on the host. CI
+# publishes it as <tag>-zfs-agent for every Booty tag
+# (pkg/platform.ZFSAgentImage). Alpine, not distroless: smartctl is a
+# dynamically linked C++ program. Pinned by digest (docker buildx
+# imagetools inspect alpine:3.25); Dependabot bumps it. smartmontools is
+# not version-pinned, because Alpine drops superseded -rN builds from its
+# mirrors; the build fails unless it is smartctl 7.x, whose JSON the agent
+# parses. Root, like the privileged DaemonSet (runAsUser 0). The Booty
+# image below keeps /booty-zfs-agent: the DaemonSet runs it for a :latest,
+# untagged or digest-pinned Booty image, and that agent uses the host's
+# smartctl.
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS zfs-agent
+
+LABEL org.opencontainers.image.source="https://github.com/jeefy/booty" \
+      org.opencontainers.image.licenses="MIT AND GPL-2.0-or-later" \
+      org.opencontainers.image.description="Booty per-node ZFS agent with smartmontools"
+
+RUN apk add --no-cache smartmontools \
+    && smartctl --version | head -n 1 | grep -q '^smartctl 7\.'
+
+COPY --from=build-go /out/booty-zfs-agent /booty-zfs-agent
+
+ENTRYPOINT ["/booty-zfs-agent"]
+
 ### Final stage
 # :nonroot runs as uid 65532 (nonroot, not nobody/65534); combined with
 # the file capabilities above the server needs no root. Pinned by digest
@@ -60,6 +91,10 @@ LABEL org.opencontainers.image.source="https://github.com/jeefy/booty" \
       org.opencontainers.image.description="A simple (i)PXE server for booting Flatcar, CoreOS, and Universal Blue"
 
 COPY --from=build-go /out/booty /booty
+# Per-node ZFS agent (run as a privileged DaemonSet with command
+# /booty-zfs-agent; host tools are executed chrooted into /proc/1/root,
+# through the host's env and nsenter, in the host mount namespace).
+COPY --from=build-go /out/booty-zfs-agent /booty-zfs-agent
 COPY --from=build-go --chown=65532:65532 /out/data /data
 
 EXPOSE 8080/tcp 69/udp

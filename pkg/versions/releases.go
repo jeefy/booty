@@ -415,6 +415,9 @@ func ValidateTargetVersion(host *hardware.Host) error {
 
 // ValidateHostOS refuses a host whose OS Booty does not track.
 func ValidateHostOS(host *hardware.Host) error {
+	if host != nil && host.OS == hardware.OSLinux {
+		return nil
+	}
 	if osName := hostOS(host); !OSTracked(osName) {
 		return errors.New(UntrackedReason(osName))
 	}

@@ -39,6 +39,19 @@ const (
 func newK0sServer(t *testing.T, mode string) (*httptest.Server, *cluster.Manager) {
 	t.Helper()
 	_, dir := newTestServer(t)
+	m := newK0sManager(t, mode)
+	srv := httptest.NewServer(NewHandler(Options{WebDir: dir, BootFiles: testBootFiles, Cluster: m}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { setClusterManager(nil); setJoinMinter(nil) })
+	return srv, m
+}
+
+// newK0sManager sets newK0sServer's k0s flags on the current test
+// configuration and builds the cluster Manager for them.
+// Call it after newTestServer or newAuthEnv: they reset the viper keys it
+// sets.
+func newK0sManager(t *testing.T, mode string) *cluster.Manager {
+	t.Helper()
 	viper.Set(config.ClusterDistribution, "k0s")
 	viper.Set(config.ControlPlane, mode)
 	viper.Set(config.ControlPlaneEndpt, k0sTestEndpt)
@@ -56,10 +69,7 @@ func newK0sServer(t *testing.T, mode string) (*httptest.Server, *cluster.Manager
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(NewHandler(Options{WebDir: dir, BootFiles: testBootFiles, Cluster: m}))
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { setClusterManager(nil); setJoinMinter(nil) })
-	return srv, m
+	return m
 }
 
 func registerK0sHosts(t *testing.T, url string) {

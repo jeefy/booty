@@ -1,0 +1,8 @@
+{
+  "name": "booty-lab-playwright",
+  "private": true,
+  "description": "Browser specs for the Booty lab; e2e/lab/labtest.Playwright runs them in the pinned Playwright container",
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

@@ -3,11 +3,13 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/spf13/viper"
 )
@@ -400,5 +402,154 @@ func TestConfigTemplateReadOnly(t *testing.T) {
 	r = do(t, http.MethodPut, srv.URL+"/config/template", `{"name":"config/other.yaml","content":"variant: fcos\nversion: 1.5.0\n"}`)
 	if r.status != http.StatusConflict {
 		t.Fatalf("PUT of a new file into a read-only directory: %+v", r)
+	}
+}
+
+// TestConfigTemplateSaveRefusesLargeDecodedContent: invalid UTF-8 decodes
+// to U+FFFD (3 bytes), so a body under the 1 MiB limit can carry a template
+// over it. Such a template would fail every load.
+func TestConfigTemplateSaveRefusesLargeDecodedContent(t *testing.T) {
+	srv, dir := newTestServer(t)
+	head, err := json.Marshal(minimalButane + "# ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"name":"config/big.yaml","content":` + string(head[:len(head)-1]) + strings.Repeat("\xff", 400<<10) + `\n"}`
+	if len(raw) > maxBodyBytes {
+		t.Fatalf("body %d bytes", len(raw))
+	}
+	r := do(t, http.MethodPut, srv.URL+"/config/template", raw)
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "larger than 1 MiB") {
+		t.Fatalf("PUT = %d %s, want 400 larger than 1 MiB", r.status, r.body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config", "big.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("the template was written: %v", err)
+	}
+}
+
+// setRoleAndSecretSettings sets --authAdmins to an admin group and the
+// Dex static user's login, --authOperators to a group (a string, as from
+// BOOTY_AUTHOPERATORS) and --authViewers to nothing, and gives joinString
+// and oidcClientSecret a secret and githubToken none. GET /config shows
+// these settings, not the role mapping of the test's authenticator.
+func setRoleAndSecretSettings(t *testing.T) {
+	t.Helper()
+	keys := []string{config.AuthAdmins, config.AuthOperators, config.AuthViewers, config.JoinString, config.GithubToken, config.OIDCClientSecret}
+	t.Cleanup(func() {
+		for _, key := range keys {
+			viper.Set(key, "")
+		}
+	})
+	viper.Set(config.AuthAdmins, []string{"admins", "user:" + dexAdminEmail})
+	viper.Set(config.AuthOperators, "ops")
+	viper.Set(config.AuthViewers, "")
+	viper.Set(config.JoinString, "kubeadm join 10.77.0.10:6443 --token lab-join-secret")
+	viper.Set(config.GithubToken, "")
+	viper.Set(config.OIDCClientSecret, "lab-oidc-secret")
+}
+
+// checkConfigSettings fails unless the GET /config reply (status, body)
+// shows the settings setRoleAndSecretSettings sets as its caller reads
+// them: if masked, as below admin, each set role list as •••• and the
+// unset one as "" (A13), else all three whole; and the secret settings
+// redacted for every caller. It returns the reply's settings.
+func checkConfigSettings(t *testing.T, what string, status int, body string, masked bool) []settingEntry {
+	t.Helper()
+	if status != http.StatusOK {
+		t.Fatalf("%s: GET /config = %d %s", what, status, body)
+	}
+	var cfg configResponse
+	if err := json.Unmarshal([]byte(body), &cfg); err != nil {
+		t.Fatalf("%s: decode /config: %v\n%s", what, err, body)
+	}
+	if masked && strings.Contains(body, dexAdminEmail) {
+		t.Errorf("%s: the reply holds the static user's email", what)
+	}
+	list := func(key, value string) settingEntry {
+		if masked {
+			return settingEntry{Key: key, Value: redactedValue, Redacted: true}
+		}
+		return settingEntry{Key: key, Value: value}
+	}
+	for _, want := range []settingEntry{
+		list(config.AuthAdmins, "admins, user:"+dexAdminEmail),
+		list(config.AuthOperators, "ops"),
+		{Key: config.AuthViewers},
+		{Key: config.JoinString, Value: redactedValue, Redacted: true},
+		{Key: config.GithubToken, Redacted: true},
+		{Key: config.OIDCClientSecret, Value: redactedValue, Redacted: true},
+	} {
+		if s := settingByKey(t, cfg, want.Key); s.Value != want.Value || s.Redacted != want.Redacted {
+			t.Errorf("%s: %s = %q redacted %v, want %q redacted %v", what, want.Key, s.Value, s.Redacted, want.Value, want.Redacted)
+		}
+	}
+	if strings.Contains(body, "lab-join-secret") || strings.Contains(body, "lab-oidc-secret") {
+		t.Errorf("%s: the reply holds a secret setting's value", what)
+	}
+	return cfg.Settings
+}
+
+// TestConfigMasksRoleListsBelowAdmin: GET /config shows --authAdmins,
+// --authOperators and --authViewers, which may name the Dex static user's
+// email and so the admin login, only to an admin, as /auth/settings does.
+// A viewer or an operator reads a set list as •••• and an unset one as ""
+// (A13), and every other setting as an admin does. The secret settings
+// stay redacted for every role.
+func TestConfigMasksRoleListsBelowAdmin(t *testing.T) {
+	e := newAuthEnv(t)
+	setRoleAndSecretSettings(t)
+	read := map[auth.Role][]settingEntry{}
+	// A viewer reads again after the admin, and the admin after that
+	// viewer: no read changes what a later caller reads.
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleAdmin, auth.RoleViewer, auth.RoleAdmin} {
+		st, body := e.do(t, "GET", "/config", e.tokens[role], nil)
+		read[role] = checkConfigSettings(t, role.String()+" GET /config", st, body, role < auth.RoleAdmin)
+	}
+	admin := read[auth.RoleAdmin]
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator} {
+		if len(read[role]) != len(admin) {
+			t.Fatalf("%v GET /config lists %d settings, an admin's %d", role, len(read[role]), len(admin))
+		}
+		for i, s := range read[role] {
+			if s != admin[i] && s.Key != config.AuthAdmins && s.Key != config.AuthOperators {
+				t.Errorf("%v GET /config: %+v, an admin reads %+v", role, s, admin[i])
+			}
+		}
+	}
+}
+
+// TestConfigShowsRoleListsWithoutAuth: with --auth=none every caller is an
+// admin and reads the role lists whole.
+func TestConfigShowsRoleListsWithoutAuth(t *testing.T) {
+	srv, _ := newTestServer(t)
+	setRoleAndSecretSettings(t)
+	r := do(t, http.MethodGet, srv.URL+"/config", "")
+	checkConfigSettings(t, "GET /config without auth", r.status, r.body, false)
+}
+
+// TestConfigRequestMasksRoleListsUnlessAdmin: handleConfigRequest masks
+// the role lists for a request without an identity (fails closed, as
+// stateFor does) and below admin.
+func TestConfigRequestMasksRoleListsUnlessAdmin(t *testing.T) {
+	newTestServer(t)
+	setRoleAndSecretSettings(t)
+	for _, c := range []struct {
+		name   string
+		id     *auth.Identity
+		masked bool
+	}{
+		{"no identity", nil, true},
+		{"viewer", &auth.Identity{Role: auth.RoleViewer}, true},
+		{"operator", &auth.Identity{Role: auth.RoleOperator}, true},
+		{"admin", &auth.Identity{Role: auth.RoleAdmin}, false},
+		{"--auth=none", auth.Anonymous(), false},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/config", nil)
+		if c.id != nil {
+			r = r.WithContext(auth.WithIdentity(r.Context(), c.id))
+		}
+		rec := httptest.NewRecorder()
+		handleConfigRequest(rec, r)
+		checkConfigSettings(t, c.name, rec.Code, rec.Body.String(), c.masked)
 	}
 }

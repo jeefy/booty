@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,20 +11,28 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
 	booty "github.com/jeefy/booty"
+	"github.com/jeefy/booty/pkg/alerts"
+	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/autopilot"
+	"github.com/jeefy/booty/pkg/catalog"
 	"github.com/jeefy/booty/pkg/cluster"
 	"github.com/jeefy/booty/pkg/cluster/k0s"
+	"github.com/jeefy/booty/pkg/cluster/k8s"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/dhcp"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/ignition"
 	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/monitor"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/power"
 	"github.com/jeefy/booty/pkg/profile"
 	"github.com/jeefy/booty/pkg/server"
@@ -53,6 +62,7 @@ func init() {
 	flags.Int(config.HttpPort, 8080, "Port to use for the HTTP server")
 	flags.Int(config.TFTPPort, 69, "UDP port to use for the TFTP server")
 	flags.Int(config.TFTPBlockSize, 1468, "TFTP block size to negotiate with clients")
+	flags.Bool(config.TFTP, true, "Serve the iPXE bootloaders and booty.ipxe over TFTP on --tftpPort; false starts no TFTP server (UEFI HTTP Boot only, or another TFTP server)")
 	flags.Bool(config.Debug, false, "Enable debug logging")
 	flags.String(config.UpdateSchedule, "*/5 * * * *", "Cron schedule for the Flatcar/CoreOS/Bluefin version checks")
 	flags.String(config.DataDir, "/data", "Directory to store stateful data")
@@ -74,8 +84,8 @@ func init() {
 	flags.StringSlice(config.SSHAuthorizedKeys, nil, "SSH public key added to the 'core' user by the sshkeys builtin (repeatable)")
 	flags.Bool(config.OCIGC, true, "No-op kept so an old command line still starts")
 	flags.Bool(config.OCIGCEmpty, false, "No-op kept so an old command line still starts")
-	flags.String(config.DoInstallClearOn, config.ClearOnIgnition, "When to clear a host's pending doInstall: 'ignition' (first Ignition fetch; Bluefin: the bluefin-node.ign carrying the install unit), 'booted' (only on POST /booted from the installed system; Bluefin behaves like 'next-boot') or 'next-boot' (Bluefin: the first netboot UKI fetch at least --installMinDuration after the install boot was served; other OSes behave like 'booted'). A Bluefin host whose doInstall clears becomes mode installed")
-	flags.Duration(config.InstallMinDuration, config.DefaultInstallMinDuration, "Minimum time between a Bluefin install boot and the netboot UKI fetch that counts as 'install finished' for --doInstallClearOn=next-boot/booted; earlier fetches install again")
+	flags.String(config.DoInstallClearOn, config.ClearOnIgnition, "When to clear a host's pending doInstall: 'ignition' (first Ignition fetch; Bluefin: the bluefin-node.ign carrying the install unit), 'booted' (only on POST /booted from the installed system; Bluefin behaves like 'next-boot') or 'next-boot' (Bluefin: the install unit's success report, else the first netboot UKI fetch at least --installMinDuration after the install boot was served; other OSes behave like 'booted'). A Bluefin host whose doInstall clears becomes mode installed")
+	flags.Duration(config.InstallMinDuration, config.DefaultInstallMinDuration, "Minimum time between a Bluefin install boot and the netboot UKI fetch that counts as 'install finished' for --doInstallClearOn=next-boot/booted when the install unit's success report did not arrive; earlier fetches install again")
 	flags.Bool(config.ProxyDHCP, false, "EXPERIMENTAL: answer PXE clients as a ProxyDHCP server (UDP 67 + 4011) so the network's DHCP server needs no next-server/filename")
 	flags.String(config.ProxyDHCPListen, "", "IP or interface name the ProxyDHCP server binds to (default all interfaces)")
 	flags.Bool(config.ProxyDHCPRelay, false, "Answer relayed PXE requests (giaddr set) on the ProxyDHCP server")
@@ -102,7 +112,7 @@ func init() {
 	flags.String(config.K0sTokenFile, "", "File holding a pre-made k0s worker join token for an external k0s control plane; the fallback when --kubeconfig is not set or minting fails")
 	flags.String(config.Kubeconfig, "", "Kubeconfig for talking to an external control plane from outside the cluster: minting join tokens (kubeadm with --kubeadmJoin=auto, k0s worker tokens always) and the autopilot's cluster client")
 	flags.String(config.ControlPlaneDisk, "", "Block device the managed control plane formats once (ext4, label booty-cp, never wiped) and keeps its state on (kubeadm: /etc/kubernetes, /var/lib/etcd, /var/lib/kubelet; k0s: /var/lib/k0s), e.g. /dev/vda; required for a role: control-plane host on PXE-booted Flatcar/CoreOS (Bluefin installs to disk) and must differ from --containerdDisk")
-	flags.String(config.K0sVersion, config.DefaultK0sVersion, "k0s release Flatcar/CoreOS hosts download to /opt/bin/k0s under --clusterDistribution=k0s (sha256-verified; the default is pinned in code and matches Bluefin Server's /usr/bin/k0s, other versions are checked against the release's sha256sums.txt)")
+	flags.String(config.K0sVersion, config.DefaultK0sVersion, "k0s release Flatcar/CoreOS hosts download to /opt/bin/k0s under --clusterDistribution=k0s (sha256-verified; the default is pinned in code and matches Bluefin Server's /usr/bin/k0s, other versions, v1.36 or later, are checked against the release's sha256sums.txt)")
 	flags.String(config.EFIBootloader, config.EFIBootloaderIPXE, "iPXE build ProxyDHCP hands x86-64 UEFI clients: 'ipxe' (ipxe.efi, iPXE's own NIC drivers) or 'snponly' (snponly.efi, the firmware's network stack); HTTP Boot clients get the matching signed shim (ipxe-shimx64.efi / snponly-shimx64.efi)")
 	flags.Bool(config.SecureBoot, false, "Answer UEFI HTTP Boot clients (Secure Boot firmware) over ProxyDHCP with a Microsoft-signed iPXE shim and sync the signed boot artefacts into --dataDir/secureboot/; requires --proxyDHCP. Off: HTTP Boot clients other than Bluefin hosts (always offered their netboot UKI) are ignored and nothing is downloaded")
 	flags.String(config.SecureBootIPXEShim, config.DefaultSecureBootIPXEShim, "ipxe/shim release providing the Microsoft-signed ipxe-shimx64.efi (sha256 pinned in code for the default, the release's asset digest otherwise)")
@@ -127,6 +137,25 @@ func init() {
 	flags.String(config.AutopilotImage, "", "Image of the reboot Pods (must be Booty's own, it runs 'booty node-reboot'); defaults to the BOOTY_IMAGE environment variable, and the API actuator refuses to run without one")
 	flags.Duration(config.AutopilotDrainTO, config.DefaultAutopilotDrainTimeout, "How long the API actuator keeps retrying evictions refused by a PodDisruptionBudget before it gives up on draining a node")
 	flags.String(config.RebootSSHKey, "", "Private key for the SSH actuator (as core with sudo on every OS; host keys pinned on first use in --dataDir/autopilot/known_hosts); reboots go through kured when it runs in the cluster, else this key, else the Kubernetes API; empty disables it")
+	flags.String(config.Platform, config.PlatformOff, "Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; persisted fleet state stays fleet when started with --platform=solo, and saved solo or fleet state stays on when started with --platform=off")
+	flags.String(config.Auth, "", "API authentication: 'oidc' (login through --oidcIssuer; required roles enforced on every API route) or 'none' (anyone who reaches the port may do anything; logs a warning). Empty is 'oidc' when --oidcIssuer is set, else 'none'. See docs/auth.md")
+	flags.String(config.OIDCIssuer, "", "OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)")
+	flags.String(config.OIDCClientID, "", "OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)")
+	flags.String(config.OIDCClientSecret, "", "OIDC client secret of the web UI client (prefer --oidcClientSecretFile)")
+	flags.String(config.OIDCClientSecretFile, "", "File holding the OIDC client secret")
+	flags.String(config.OIDCCAFile, "", "PEM file of CA certificates Booty trusts for --oidcIssuer on top of the system roots (an issuer behind a private CA, such as the bundled Dex)")
+	flags.String(config.OIDCCLIClientID, "", "OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two")
+	flags.StringSlice(config.OIDCScopes, nil, "Scopes requested at login (default openid,profile,email,groups)")
+	flags.String(config.OIDCGroupsClaim, "groups", "ID token claim holding the user's groups")
+	flags.String(config.OIDCUsernameClaim, "", "ID token claim used as the username (default email, then preferred_username, name, sub)")
+	flags.String(config.AuthPublicURL, "", "External base URL of Booty (https://booty.example); sets the OIDC redirect URI and the Secure cookie flag. Empty derives it from each request")
+	flags.Duration(config.AuthSessionTTL, 12*time.Hour, "Lifetime of a web UI login session")
+	flags.StringSlice(config.AuthAdmins, nil, "Groups (or user:<name>, or *) mapped to the admin role")
+	flags.StringSlice(config.AuthOperators, nil, "Groups (or user:<name>, or *) mapped to the operator role")
+	flags.StringSlice(config.AuthViewers, nil, "Groups (or user:<name>, or *) mapped to the viewer role")
+	flags.Duration(config.FleetConsoleIdleTimeout, 15*time.Minute, "Close a fleet device console after this long without input or output")
+	flags.Duration(config.FleetConsoleMaxDuration, 2*time.Hour, "Close a fleet device console after this long regardless of activity")
+	flags.String(config.AuthDefaultRole, "none", "Role of an authenticated user matching no mapping: none, viewer, operator or admin")
 
 	for _, name := range []string{config.OCIGC, config.OCIGCEmpty} {
 		if err := flags.MarkDeprecated(name, "the OCI image cache was removed; the flag does nothing and goes away in the next release"); err != nil {
@@ -148,6 +177,8 @@ func init() {
 	if version != "" {
 		viper.Set(config.Version, version)
 	}
+	// A release build renders its own image by default (Z3).
+	platform.SetBuildVersion(version)
 	viper.SetDefault(config.Timestamp, time.Now().Format("2006-01-02 15:04:05.000000"))
 	if timestamp != "" {
 		viper.Set(config.Timestamp, timestamp)
@@ -197,6 +228,7 @@ type startupSettings struct {
 	builtin   ignition.Features
 	cluster   cluster.Settings
 	autopilot autopilot.Settings
+	platform  platform.Mode
 }
 
 // validateFlags checks every flag that can be checked without touching the
@@ -255,6 +287,10 @@ func validateFlags() (startupSettings, error) {
 	if err := s.autopilot.Validate(); err != nil {
 		return s, err
 	}
+	if err := platform.ValidateMode(viper.GetString(config.Platform)); err != nil {
+		return s, fmt.Errorf("--%s: %w", config.Platform, err)
+	}
+	s.platform = platform.Mode(viper.GetString(config.Platform))
 	return s, nil
 }
 
@@ -297,11 +333,18 @@ func logStartupSettings(s startupSettings) {
 			slog.Warn("--secureBoot without --proxyDHCP: the signed shim is only ever handed out through the ProxyDHCP HTTP Boot OFFER, so no Secure Boot client will reach Booty")
 		}
 	}
+	if viper.GetBool(config.ProxyDHCP) && !viper.GetBool(config.TFTP) {
+		slog.Warn("--proxyDHCP with --tftp=false: ProxyDHCP still tells PXE clients to fetch their iPXE bootloader over TFTP from --serverIP, so only UEFI HTTP Boot clients boot unless another TFTP server answers there", "serverIP", viper.GetString(config.ServerIP))
+	}
 }
 
 // subsystems is everything the servers and background loops share.
 type subsystems struct {
 	cluster   *cluster.Manager
+	platform  *platform.Manager
+	catalog   *catalog.Manager
+	alerts    *alerts.Manager
+	monitor   *monitor.Monitor
 	minter    *kubeadm.Minter
 	pilot     *autopilot.Autopilot
 	tracker   *power.Tracker
@@ -339,6 +382,21 @@ func buildSubsystems(s startupSettings) (*subsystems, error) {
 }
 
 func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
+	platformEndpoint := s.cluster.Endpoint
+	if platformEndpoint == "" {
+		platformEndpoint = viper.GetString(config.ServerIP)
+	}
+	platformManager, err := platform.Open(config.PlatformPath(), s.platform, platformEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("platform state: %w", err)
+	}
+	platformManager.SetClusterDistribution(viper.GetString(config.ClusterDistribution))
+	if platformManager.Mode() != platform.ModeOff {
+		slog.Info("Homelab platform mode active", "mode", platformManager.Mode(), "endpoint", platformManager.State().ControlPlaneEndpoint)
+		if w := platform.GiteaDBStartupWarning(platformManager.State()); w != "" {
+			slog.Warn(w)
+		}
+	}
 	clusterManager, err := cluster.New(s.cluster)
 	if err != nil {
 		return nil, err
@@ -376,7 +434,67 @@ func buildClusterSubsystems(s startupSettings) (*subsystems, error) {
 		return nil, fmt.Errorf("embedded boot files: %w", err)
 	}
 	ensureBootFilesInDataDir(bootFiles)
-	return &subsystems{cluster: clusterManager, minter: minter, pilot: pilot, tracker: tracker, bootFiles: bootFiles}, nil
+	catalogManager, err := catalog.Open(config.PlatformPath(), platformManager)
+	if err != nil {
+		return nil, fmt.Errorf("catalog state: %w", err)
+	}
+	if u := os.Getenv("BOOTY_GITEA_URL"); u != "" {
+		catalogManager.GiteaURL = u
+	} else {
+		catalogManager.GiteaURL = platform.DefaultGiteaHostURL
+	}
+	alertsManager, err := alerts.Open(config.PlatformPath(), platformManager)
+	if err != nil {
+		return nil, fmt.Errorf("alerts state: %w", err)
+	}
+	if u := os.Getenv("BOOTY_GITEA_URL"); u != "" {
+		alertsManager.GiteaURL = u
+	} else {
+		alertsManager.GiteaURL = platform.DefaultGiteaHostURL
+	}
+	if hp := strings.TrimSpace(config.ServerHostPort()); hp != "" && !strings.HasPrefix(hp, ":") {
+		alertsManager.BootyURL = "http://" + hp
+	} else if platformEndpoint != "" {
+		alertsManager.BootyURL = fmt.Sprintf("http://%s:%d", platformEndpoint, viper.GetInt(config.HttpPort))
+	}
+	k8sProvider := func() *k8s.Client {
+		if pilot != nil && pilot.Client != nil {
+			return pilot.Client
+		}
+		if kcPath := viper.GetString(config.Kubeconfig); kcPath != "" {
+			if raw, err := os.ReadFile(kcPath); err == nil {
+				if cfg, err := kubeadm.ParseKubeconfig(raw, filepath.Dir(kcPath)); err == nil {
+					return k8s.FromConfig(cfg)
+				}
+			}
+		}
+		if clusterManager != nil && clusterManager.PKI != nil {
+			ep := platformManager.State().ControlPlaneEndpoint
+			if ep == "" {
+				ep = clusterManager.Settings.Endpoint
+			}
+			if ep != "" {
+				if raw, err := clusterManager.PKI.AdminKubeconfig(ep); err == nil {
+					if cfg, err := kubeadm.ParseKubeconfig(raw, ""); err == nil {
+						return k8s.FromConfig(cfg)
+					}
+				}
+			}
+		}
+		return nil
+	}
+	monitorService := monitor.New(platformManager, alertsManager, k8sProvider)
+	return &subsystems{
+		cluster:   clusterManager,
+		platform:  platformManager,
+		catalog:   catalogManager,
+		alerts:    alertsManager,
+		monitor:   monitorService,
+		minter:    minter,
+		pilot:     pilot,
+		tracker:   tracker,
+		bootFiles: bootFiles,
+	}, nil
 }
 
 // runningServers are the listeners started by startServers; errCh carries
@@ -388,19 +506,40 @@ type runningServers struct {
 	errCh chan error
 }
 
-// startServers starts TFTP, HTTP and (with --proxyDHCP) ProxyDHCP, stopping
-// the ones already running when a later one fails. ctx bounds background
-// work the HTTP handlers start (the version check after a pin change).
+// loadNotifyToken returns the /alerts/notify bearer token, creating
+// <dataDir>/auth/notify.token on first use. Only the platform's in-cluster
+// jobs present it, so with --platform=off (or no platform manager) it
+// returns "" and neither reads nor creates the file (S1): an off start
+// leaves auth/ alone, and a token an earlier start wrote stays as it is.
+func loadNotifyToken(pm *platform.Manager) (string, error) {
+	if pm == nil || pm.Mode() == platform.ModeOff {
+		return "", nil
+	}
+	key, err := auth.LoadOrCreateKey(filepath.Join(viper.GetString(config.DataDir), config.AuthDir, "notify.token"))
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(key), nil
+}
+
+// startServers starts TFTP (unless --tftp=false, which leaves srv.tftp
+// nil), HTTP and (with --proxyDHCP) ProxyDHCP, stopping the ones already
+// running when a later one fails. ctx bounds background work the HTTP
+// handlers start (the version check after a pin change).
 func startServers(ctx context.Context, subs *subsystems) (*runningServers, error) {
 	srv := &runningServers{errCh: make(chan error, 4)}
 	var err error
-	srv.tftp, err = tftp.Start(tftp.Config{
-		Port:      viper.GetInt(config.TFTPPort),
-		BlockSize: viper.GetInt(config.TFTPBlockSize),
-		BootFiles: subs.bootFiles,
-	}, srv.errCh)
-	if err != nil {
-		return nil, err
+	if viper.GetBool(config.TFTP) {
+		srv.tftp, err = tftp.Start(tftp.Config{
+			Port:      viper.GetInt(config.TFTPPort),
+			BlockSize: viper.GetInt(config.TFTPBlockSize),
+			BootFiles: subs.bootFiles,
+		}, srv.errCh)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		slog.Info("TFTP disabled (--tftp=false)")
 	}
 
 	webFS, err := fs.Sub(booty.WebDist, "web/dist")
@@ -408,7 +547,32 @@ func startServers(ctx context.Context, subs *subsystems) (*runningServers, error
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, fmt.Errorf("embedded web ui: %w", err)
 	}
-	srv.http, err = server.Start(server.Options{Context: ctx, WebFS: webFS, WebDir: viper.GetString(config.WebDir), BootFiles: subs.bootFiles, Minter: subs.minter, Cluster: subs.cluster, Autopilot: subs.pilot, Power: subs.tracker}, srv.errCh)
+	authn, err := newAuthenticator()
+	if err != nil {
+		srv.tftp.Shutdown(5 * time.Second)
+		return nil, err
+	}
+	notifyToken, err := loadNotifyToken(subs.platform)
+	if err != nil {
+		srv.tftp.Shutdown(5 * time.Second)
+		return nil, fmt.Errorf("notify token: %w", err)
+	}
+	srv.http, err = server.Start(server.Options{
+		Auth:        authn,
+		NotifyToken: notifyToken,
+		Context:     ctx,
+		WebFS:       webFS,
+		WebDir:      viper.GetString(config.WebDir),
+		BootFiles:   subs.bootFiles,
+		Minter:      subs.minter,
+		Cluster:     subs.cluster,
+		Platform:    subs.platform,
+		Catalog:     subs.catalog,
+		Alerts:      subs.alerts,
+		Monitor:     subs.monitor,
+		Autopilot:   subs.pilot,
+		Power:       subs.tracker,
+	}, srv.errCh)
 	if err != nil {
 		srv.tftp.Shutdown(5 * time.Second)
 		return nil, err
@@ -469,6 +633,9 @@ func startBackground(ctx context.Context, subs *subsystems) *background {
 		bg.goLoop(func() { controller.Run(ctx) })
 	}
 	bg.goLoop(func() { subs.tracker.Run(ctx) })
+	if subs.monitor != nil && subs.platform != nil && subs.platform.Mode() != platform.ModeOff {
+		bg.goLoop(func() { subs.monitor.Run(ctx) })
+	}
 
 	bg.initialChecks.Add(1)
 	go func() {

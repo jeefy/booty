@@ -10,20 +10,27 @@
 // everything else with them), a ClusterConfig with the endpoint and the
 // networks, and the pre-shared bootstrap tokens as a Secret manifest that
 // k0s applies from /var/lib/k0s/manifests. A worker gets the encoded join
-// token at /etc/k0s/token. On a PXE-booted OS Booty ships its own
-// k0scontroller.service/k0sworker.service around /opt/bin/k0s; on Bluefin
-// the k0s sysext brings both units and the image's k0s-first-boot.service
-// starts k0sworker.service when /etc/k0s/token exists and
-// k0scontroller.service otherwise, so Booty only adds the token or
-// /etc/sysconfig/k0s with the controller flags.
+// token at /etc/k0s/token. Every node also gets the containerd registry
+// drop-in (ContainerdRegistryFile) in /etc/k0s/containerd.d and the inotify
+// sysctl drop-in (InotifySysctlFile) in /etc/sysctl.d. On a PXE-booted OS
+// Booty ships its own k0scontroller.service/k0sworker.service around
+// /opt/bin/k0s; on Bluefin the k0s sysext brings both units and the
+// image's k0s-first-boot.service starts k0sworker.service when
+// /etc/k0s/token exists and k0scontroller.service otherwise, so Booty only
+// adds the token or /etc/sysconfig/k0s with the controller flags.
 package k0s
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jeefy/booty/pkg/cluster/pki"
 	"github.com/jeefy/booty/pkg/cluster/token"
@@ -57,6 +64,29 @@ const (
 	TokensManifest  = ManifestsDir + "/tokens.yaml"
 	ContainerdDir   = DataDir + "/containerd"
 
+	// ContainerdSocket and ContainerdContentDir are the socket and the
+	// content store of the containerd k0s runs. Stock containerd's are
+	// /run/containerd/containerd.sock and
+	// /var/lib/containerd/io.containerd.content.v1.content.
+	ContainerdSocket     = "/run/k0s/containerd.sock"
+	ContainerdContentDir = ContainerdDir + "/io.containerd.content.v1.content"
+
+	// ContainerdDropInDir is where k0s's containerd.toml imports extra
+	// containerd config from; k0s restarts containerd on every create,
+	// write, remove or rename there, even a write of the same bytes.
+	// ContainerdRegistryDropIn is Booty's file in it.
+	ContainerdDropInDir      = ConfigDir + "/containerd.d"
+	ContainerdRegistryDropIn = ContainerdDropInDir + "/booty-registry.toml"
+	// RegistryConfigDir is the registry host directory (hosts.toml per
+	// registry) containerd reads on every k0s node, and the one Spegel
+	// writes its mirror config into.
+	RegistryConfigDir = "/etc/containerd/certs.d"
+
+	// SysctlDir is where systemd-sysctl.service reads the local sysctl
+	// drop-ins from; InotifySysctlDropIn is Booty's file in it.
+	SysctlDir           = "/etc/sysctl.d"
+	InotifySysctlDropIn = SysctlDir + "/60-booty-inotify.conf"
+
 	ScriptDir          = "/opt/booty"
 	ClusterReadyScript = ScriptDir + "/cluster-ready.sh"
 
@@ -70,6 +100,8 @@ const (
 	// k0scontroller.service; K0S_CONTROLLER_ARGS replaces its single-node
 	// default.
 	BluefinSysconfig = "/etc/sysconfig/k0s"
+	// BluefinWorkerDropIn adds node labels to the sysext's worker unit.
+	BluefinWorkerDropIn = "/etc/systemd/system/k0sworker.service.d/10-booty-labels.conf"
 )
 
 // Unit names. ControllerUnit and WorkerUnit are also the names of the
@@ -97,20 +129,45 @@ const (
 )
 
 // VersionPattern is what --k0sVersion must look like: a k0s release tag.
-var VersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+\+k0s\.[0-9]+$`)
+var VersionPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.[0-9]+\+k0s\.[0-9]+$`)
 
-// ValidateVersion rejects anything but a k0s release tag.
+// ValidateVersion rejects anything but a k0s release tag of v1.36 or
+// later. Older k0s releases bundle containerd 1.7, which refuses to start
+// with the version 3 config in ContainerdRegistryFile.
 func ValidateVersion(v string) error {
-	if !VersionPattern.MatchString(v) {
+	m := VersionPattern.FindStringSubmatch(v)
+	if m == nil {
 		return fmt.Errorf("invalid --%s %q: must be a k0s release tag such as %s", config.K0sVersion, v, DefaultVersion)
 	}
+	major, errMajor := strconv.Atoi(m[1])
+	minor, errMinor := strconv.Atoi(m[2])
+	if errMajor != nil || errMinor != nil || major < 1 || major == 1 && minor < 36 {
+		return fmt.Errorf("unsupported --%s %q: Booty needs k0s v1.36 or later, the first with containerd 2", config.K0sVersion, v)
+	}
 	return nil
+}
+
+// NormalizeArch maps common architecture aliases to k0s release asset suffixes.
+func NormalizeArch(arch string) string {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "", "amd64", "x86_64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(arch))
+	}
 }
 
 // DownloadURL is the amd64 binary of version on GitHub; the tag's '+' is
 // percent-encoded as the releases API does.
 func DownloadURL(version string) string {
-	return releaseBase(version) + "/k0s-" + escape(version) + "-amd64"
+	return DownloadURLForArch(version, "amd64")
+}
+
+// DownloadURLForArch returns the k0s release binary URL for version and arch.
+func DownloadURLForArch(version, arch string) string {
+	return releaseBase(version) + "/k0s-" + escape(version) + "-" + NormalizeArch(arch)
 }
 
 // ChecksumsURL is the release's sha256sums.txt, used when version is not
@@ -119,10 +176,16 @@ func ChecksumsURL(version string) string {
 	return releaseBase(version) + "/sha256sums.txt"
 }
 
-// PinnedSHA256 is the checksum baked into Booty for version, empty for any
-// other version (the install script then verifies against sha256sums.txt).
+// PinnedSHA256 is the checksum baked into Booty for version on amd64, empty
+// for any other version (the install script then verifies against sha256sums.txt).
 func PinnedSHA256(version string) string {
-	if version == DefaultVersion {
+	return PinnedSHA256ForArch(version, "amd64")
+}
+
+// PinnedSHA256ForArch returns the baked-in checksum for (version, arch), or
+// empty when not pinned.
+func PinnedSHA256ForArch(version, arch string) string {
+	if version == DefaultVersion && NormalizeArch(arch) == "amd64" {
 		return DefaultSHA256
 	}
 	return ""
@@ -191,6 +254,9 @@ type Options struct {
 	PKI         map[string][]byte
 	Secrets     []byte
 	WorkerToken string
+	// Labels are node labels (k=v) the kubelet registers with, passed
+	// as k0s --labels.
+	Labels []string
 }
 
 // PKIFiles are the six files k0s reads from /var/lib/k0s/pki, keyed by
@@ -227,6 +293,11 @@ func Render(o Options) (*Node, error) {
 	if strings.ContainsAny(o.Server+o.Endpoint, " \t\r\n\"'`$\\") {
 		return nil, errors.New("k0s: server and endpoint must not contain whitespace or quotes")
 	}
+	for _, l := range o.Labels {
+		if !labelRe.MatchString(l) {
+			return nil, fmt.Errorf("k0s: invalid node label %q", l)
+		}
+	}
 	n := &Node{Role: o.Role, OS: o.OS}
 	if o.Role == Worker {
 		err = n.worker(o, p)
@@ -236,8 +307,51 @@ func Render(o Options) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	n.Files = append(n.Files, ContainerdRegistryFile(), InotifySysctlFile())
 	sort.Slice(n.Files, func(i, j int) bool { return n.Files[i].Path < n.Files[j].Path })
 	return n, nil
+}
+
+// containerdRegistryDropInContents sets the CRI registry config_path to the
+// single directory RegistryConfigDir. containerd 2.x defaults config_path
+// to "/etc/containerd/certs.d:/etc/docker/certs.d", but the transfer
+// service it pulls images with since 2.1 treats config_path as one
+// directory, so with the default no hosts.toml applies and every pull goes
+// straight to the upstream registry (containerd#14747). version = 3 matches
+// k0s's own containerd.toml; k0s refuses to start with an older-version
+// drop-in.
+const containerdRegistryDropInContents = `version = 3
+
+[plugins."io.containerd.cri.v1.images".registry]
+  config_path = "` + RegistryConfigDir + `"
+`
+
+// ContainerdRegistryFile is the containerd drop-in every k0s node gets,
+// written before k0s starts so that containerd's first pull already reads
+// RegistryConfigDir.
+func ContainerdRegistryFile() File {
+	return File{Path: ContainerdRegistryDropIn, Mode: 0o644, Contents: containerdRegistryDropInContents}
+}
+
+// inotifySysctlDropInContents raises the per-user inotify limits. The
+// kernel allows 128 instances per uid (fs.inotify.max_user_instances) and
+// sizes fs.inotify.max_user_watches from RAM. On a k0s controller with its
+// worker, root alone holds more than 128 instances: k0s, containerd and
+// its shims, the kubelet, the control plane, systemd and the containers
+// that run as root. Past the limit inotify_init1 fails with EMFILE and
+// systemd cannot start root's user manager. The file name's 60 is the
+// start of the range sysctl.d(5) recommends for /etc: it overrides the
+// OS's own drop-ins and yields to an administrator's later file.
+const inotifySysctlDropInContents = `# Written by Booty: a k0s node needs more inotify instances and watches per user than the kernel's defaults.
+fs.inotify.max_user_instances = 8192
+fs.inotify.max_user_watches = 524288
+`
+
+// InotifySysctlFile is the sysctl drop-in every k0s node gets.
+// systemd-sysctl.service applies it at boot, before k0s starts; bootyctl up
+// and join, which run on a booted host, apply it themselves.
+func InotifySysctlFile() File {
+	return File{Path: InotifySysctlDropIn, Mode: 0o644, Contents: inotifySysctlDropInContents}
 }
 
 func (n *Node) worker(o Options, p platform) error {
@@ -249,7 +363,12 @@ func (n *Node) worker(o Options, p platform) error {
 		return fmt.Errorf("k0s worker: token is a %s token", join.Role)
 	}
 	n.Files = append(n.Files, File{Path: TokenPath, Mode: 0o600, Contents: o.WorkerToken + "\n"})
-	n.service(p, WorkerUnit, "k0s worker", WorkerArgs)
+	n.service(p, WorkerUnit, "k0s worker", WorkerArgs+LabelFlag(o.Labels))
+	if !p.pxe && len(o.Labels) > 0 {
+		// The sysext's worker unit takes no extra flags; a drop-in
+		// replaces its ExecStart with the same command plus --labels.
+		n.Files = append(n.Files, File{Path: BluefinWorkerDropIn, Mode: 0o644, Contents: "[Service]\nExecStart=\nExecStart=" + p.binary + " " + WorkerArgs + LabelFlag(o.Labels) + "\n"})
+	}
 	return nil
 }
 
@@ -276,7 +395,7 @@ func (n *Node) controller(o Options, p platform) error {
 		File{Path: TokensManifest, Mode: 0o600, Contents: string(o.Secrets)},
 		File{Path: ClusterReadyScript, Mode: 0o755, Contents: clusterReadyScript(p.binary, o.Server)},
 	)
-	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs)
+	n.service(p, ControllerUnit, "k0s controller (with embedded worker)", ControllerArgs+LabelFlag(o.Labels))
 	n.Units = append(n.Units, Unit{Name: UnitClusterReady, Contents: clusterReadyUnit, WantedBy: "multi-user.target"})
 	if Custom(o.CNI) {
 		install, err := cni.Render(o.CNI, o.CNIRelease, o.PodCIDR, cni.Target{
@@ -301,7 +420,7 @@ func (n *Node) controller(o Options, p platform) error {
 func (n *Node) service(p platform, name, description, args string) {
 	if !p.pxe {
 		if name == ControllerUnit {
-			n.Files = append(n.Files, File{Path: BluefinSysconfig, Mode: 0o644, Contents: "K0S_CONTROLLER_ARGS=" + ControllerFlags + "\n"})
+			n.Files = append(n.Files, File{Path: BluefinSysconfig, Mode: 0o644, Contents: "K0S_CONTROLLER_ARGS=" + strings.TrimPrefix(args, "controller ") + "\n"})
 		}
 		return
 	}
@@ -418,4 +537,60 @@ func ConfigYAML(endpoint, podCIDR, serviceCIDR, cniName string) ([]byte, error) 
 		return nil, fmt.Errorf("k0s config: %w", err)
 	}
 	return out, nil
+}
+
+// ParseChecksum finds the checksum for the release asset of (version, arch)
+// in a sha256sums.txt body ("<hex>  <file>" lines).
+func ParseChecksum(sums []byte, version, arch string) string {
+	want := "k0s-" + version + "-" + NormalizeArch(arch)
+	for _, line := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == want && len(f[0]) == 64 {
+			return strings.ToLower(f[0])
+		}
+	}
+	return ""
+}
+
+// ResolveSHA256 returns the pinned checksum for (version, arch) or, when not
+// pinned, the one published in the release's sha256sums.txt over HTTPS.
+func ResolveSHA256(ctx context.Context, client *http.Client, version, arch string) (string, error) {
+	if sum := PinnedSHA256ForArch(version, arch); sum != "" {
+		return sum, nil
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ChecksumsURL(version), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetching k0s checksums: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetching k0s checksums: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	sum := ParseChecksum(body, version, arch)
+	if sum == "" {
+		return "", fmt.Errorf("no checksum for k0s %s %s in %s", version, NormalizeArch(arch), ChecksumsURL(version))
+	}
+	return sum, nil
+}
+
+var labelRe = regexp.MustCompile(`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?=([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`)
+
+// LabelFlag is the k0s --labels flag for labels ("" without any). It does
+// not check them: Render does, and the other callers pass fixed labels.
+func LabelFlag(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	return " --labels=" + strings.Join(labels, ",")
 }

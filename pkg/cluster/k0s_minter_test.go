@@ -103,7 +103,7 @@ func TestK0sWorkerTokenManagedMints(t *testing.T) {
 	}
 
 	n, err := m.K0sNodeFiles(t.Context(), k0sHosts, worker, "s", true)
-	if err != nil || n == nil || n.Files[0].Contents != tok+"\n" || api.posts.Load() != 1 {
+	if err != nil || n == nil || k0sToken(n) != tok+"\n" || api.posts.Load() != 1 {
 		t.Fatalf("K0sNodeFiles writes the minted token to /etc/k0s/token: %v posts=%d", err, api.posts.Load())
 	}
 	n, err = m.K0sNodeFiles(t.Context(), k0sHosts, k0sHosts["52:54:00:aa:00:44"], "s", true)
@@ -178,7 +178,7 @@ func TestK0sWorkerTokenExternalKubeconfig(t *testing.T) {
 		t.Fatalf("secret data %v", data)
 	}
 	n, err := m.K0sNodeFiles(t.Context(), k0sHosts, worker, "s", true)
-	if err != nil || n == nil || n.Role != k0s.Worker || n.Files[0].Contents != tok+"\n" {
+	if err != nil || n == nil || n.Role != k0s.Worker || k0sToken(n) != tok+"\n" {
 		t.Fatalf("external worker without --k0sTokenFile still gets k0s units when a token was minted: %+v %v", n, err)
 	}
 	if n, err := m.K0sNodeFiles(t.Context(), k0sHosts, k0sHosts["52:54:00:aa:00:40"], "s", true); err != nil || n != nil {

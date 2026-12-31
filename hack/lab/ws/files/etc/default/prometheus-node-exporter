@@ -1,0 +1,5 @@
+# Booty fleet telemetry scrapes node_exporter on 127.0.0.1:9101 (docs/fleet.md,
+# "Workstation telemetry"). hwmon, powersupplyclass and textfile are on by
+# default; the textfile directory holds booty_bootc_staged_failed and the lab's
+# test metrics.
+ARGS='--web.listen-address=127.0.0.1:9101 --collector.textfile.directory=/var/lib/node_exporter/textfile_collector'

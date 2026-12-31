@@ -69,8 +69,8 @@ const autopilotClearPrefix = "/autopilot/"
 // /autopilot/reports/<os>-<version>.md (the rendered, redacted report;
 // .json for its twin), POST /autopilot/{os}/release/{version}/clear, which
 // un-quarantines a release, and POST /autopilot/host/{mac}/clear, which
-// ends a host's episode. Like /register, the writes have no authentication
-// beyond reaching the port.
+// ends a host's episode. Under --auth=none the writes need nothing beyond
+// reaching the port; under OIDC routeRole requires operator.
 func (s *Server) handleAutopilotRequest(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, controller.ReportsPath) {
 		handleAutopilotReport(w, r)

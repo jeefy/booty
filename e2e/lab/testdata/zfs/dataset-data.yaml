@@ -1,0 +1,15 @@
+# Phase 3: tank/data with explicit properties that phase 3 checks with
+# `zfs get` (source local).
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSDataset
+metadata:
+  name: tank-data
+spec:
+  nodeName: node1
+  poolRef: tank
+  path: tank/data
+  type: filesystem
+  properties:
+    compression: zstd
+    recordsize: 1M
+    atime: "off"

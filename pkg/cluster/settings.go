@@ -192,7 +192,7 @@ func readableCADir(dir string) error {
 // CoreOS take both. An empty os is Booty's default (Flatcar).
 func Supports(os string, distribution Distribution) bool {
 	switch os {
-	case "bluefin":
+	case "bluefin", hardware.OSLinux:
 		return distribution == K0s
 	case "", "flatcar", "coreos":
 		return distribution == Kubeadm || distribution == K0s

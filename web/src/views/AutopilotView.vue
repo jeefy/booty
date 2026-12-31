@@ -413,6 +413,7 @@ function reload() {
         >
         <span class="small text-secondary">Refreshes every 30s</span>
         <button
+          data-requires="viewer"
           type="button"
           class="btn btn-sm btn-outline-secondary"
           :disabled="loading"
@@ -596,6 +597,7 @@ function reload() {
                         <span v-if="r.failing" class="badge text-bg-warning">failing</span>
                         <button
                           v-if="canClear(r)"
+                          data-requires="operator"
                           type="button"
                           class="btn btn-sm btn-outline-danger"
                           :disabled="clearing[`${r.os}-${r.version}`]"
@@ -620,6 +622,7 @@ function reload() {
                       <div v-if="goodReleases(os).length || historyCount(os)" class="release-more">
                         <button
                           v-if="goodReleases(os).length"
+                          data-requires="viewer"
                           type="button"
                           class="btn btn-link btn-sm p-0 align-baseline"
                           :aria-expanded="goodExpanded[os] ? 'true' : 'false'"
@@ -716,6 +719,7 @@ function reload() {
                   <template v-if="canClearHost(h)">
                     <button
                       v-if="hostConfirm !== h.mac"
+                      data-requires="operator"
                       type="button"
                       class="btn btn-sm btn-outline-danger"
                       :disabled="hostClearing[h.mac]"
@@ -735,6 +739,7 @@ function reload() {
                         End the episode on {{ hostLabel(h.mac) }}? {{ hostClearHint(h) }}
                       </span>
                       <button
+                        data-requires="viewer"
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
                         data-action="clear-host-cancel"
@@ -743,6 +748,7 @@ function reload() {
                         Keep
                       </button>
                       <button
+                        data-requires="operator"
                         type="button"
                         class="btn btn-sm btn-danger"
                         data-action="clear-host-confirm"
@@ -810,6 +816,7 @@ function reload() {
                     <div class="report-links">
                       <button
                         v-if="r.path"
+                        data-requires="viewer"
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
                         data-action="view-report"
@@ -894,6 +901,7 @@ function reload() {
           />
           <div v-if="moreEvents" class="timeline-more">
             <button
+              data-requires="viewer"
               type="button"
               class="btn btn-sm btn-outline-secondary"
               :disabled="eventsLoading"

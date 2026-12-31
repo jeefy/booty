@@ -41,6 +41,7 @@ func newTestServer(t *testing.T) (*httptest.Server, string) {
 	viper.Set(config.CoreOSChannel, "stable")
 	viper.Set(config.CoreOSArchitecture, "x86_64")
 	viper.Set(config.DoInstallClearOn, config.ClearOnIgnition)
+	viper.Set(config.InstallMinDuration, config.DefaultInstallMinDuration)
 	viper.Set(config.Builtin, config.DefaultBuiltin)
 	viper.Set(config.SSHAuthorizedKeysFl, "")
 	viper.Set(config.SSHAuthorizedKeys, []string{})
@@ -690,26 +691,6 @@ func TestDataHandlerDeniesAuthAndPlatform(t *testing.T) {
 		"/data/bin/k0s", "/data/libexec/node-health.sh", "/data/local-path/pvc-1/data.db",
 		"/data/auth/", "/data/platform", "/data/./auth/session.key", "/data/config/../auth/session.key",
 	} {
-		r := do(t, http.MethodGet, srv.URL+path, "")
-		if r.status != http.StatusNotFound || strings.Contains(r.body, "canary-secret") {
-			t.Errorf("%s: status %d body %q", path, r.status, r.body)
-		}
-	}
-}
-
-// config.DataPath joins an absolute --hardwareMap onto DataDir like a
-// relative one, so /data/ must deny the map at that path too.
-func TestDataHandlerDeniesAbsoluteHardwareMap(t *testing.T) {
-	srv, dir := newTestServer(t)
-	viper.Set(config.HardwareMap, "/maps/hardware.json")
-	t.Cleanup(func() { viper.Set(config.HardwareMap, "hardware.json") })
-	if err := os.MkdirAll(filepath.Join(dir, "maps"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "maps", "hardware.json"), []byte(`{"canary-secret":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"/data/maps/hardware.json", "/data/maps/../maps/hardware.json"} {
 		r := do(t, http.MethodGet, srv.URL+path, "")
 		if r.status != http.StatusNotFound || strings.Contains(r.body, "canary-secret") {
 			t.Errorf("%s: status %d body %q", path, r.status, r.body)

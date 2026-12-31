@@ -52,3 +52,26 @@ binaries and the checked-in `SHA256SUMS` can be re-verified independently.
 Run it only when bumping the iPXE version or changing `boot/embed.ipxe`, then
 commit `boot/` (binaries, `VERSION`, `SHA256SUMS`) and update the commit in
 this file.
+
+## The ZFS agent image
+
+The ZFS agent image (`<tag>-zfs-agent`, the `zfs-agent` target of the
+[`Dockerfile`](Dockerfile)) is the `booty-zfs-agent` binary on Alpine Linux,
+plus Alpine's **smartmontools** package and the libraries it needs
+(`libstdc++`, `libgcc`). The packages are installed unmodified with
+`apk add`. The Booty image does not contain them.
+
+* smartmontools: <https://www.smartmontools.org>, GNU General Public License
+  v2.0 or later. Alpine's package metadata lists `libstdc++` and `libgcc` as
+  GPL-2.0-or-later AND LGPL-2.1-or-later; upstream GCC licenses these
+  runtime libraries as GPL-3.0-or-later WITH GCC-exception-3.1.
+* Every package in the image, the Alpine base included, records its version
+  and license in `/lib/apk/db/installed` (the `V:` and `L:` lines).
+
+### Corresponding source
+
+Alpine builds each package from its APKBUILD in the aports repository
+(<https://gitlab.alpinelinux.org/alpine/aports>), on the branch of the
+image's Alpine release (`3.25-stable` for `alpine:3.25`), for example
+`main/smartmontools`. The upstream tarball and the patches the APKBUILD
+names are the complete corresponding source of the binary package.

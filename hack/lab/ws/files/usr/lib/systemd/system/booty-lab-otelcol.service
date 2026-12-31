@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenTelemetry Collector for Booty fleet telemetry
+Wants=network-online.target
+After=network-online.target
+# Booty's fleet template writes the config; until then there is nothing to run.
+ConditionPathExists=/etc/otelcol/config.yaml
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/otelcol-contrib --config=/etc/otelcol/config.yaml
+# The client certificate in /etc/otelcol/certs can arrive after the config.
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

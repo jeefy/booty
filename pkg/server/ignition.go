@@ -324,10 +324,30 @@ var templateCache = struct {
 	m map[string]templateCacheEntry
 }{m: map[string]templateCacheEntry{}}
 
+// errDeniedTemplate is why an Ignition template path is refused when it names
+// a file that /data/ and TFTP never serve (config.DeniedDataPath). Keep the
+// list in step with config.DeniedDataPathFor and docs/ignition.md.
+var errDeniedTemplate = errors.New("names a file Booty never serves (hardware map, pin, temp file, or the registry, cluster, platform, auth, bin, libexec or local-path tree)")
+
+// maxTemplateBytes caps an Ignition template file. It is the API body limit
+// (maxBodyBytes); the save handler also checks the decoded content, which
+// invalid UTF-8 can make larger than the body, so every template the editor
+// can save still loads.
+const maxTemplateBytes = maxBodyBytes
+
+// errTemplateTooLarge is why a template over maxTemplateBytes is refused.
+var errTemplateTooLarge = fmt.Errorf("is larger than %d MiB", maxTemplateBytes>>20)
+
+// cachedIgnitionTemplate is the one place a template is read from the data
+// directory: the host and global ignitionFile and the template editor all
+// come through here, so the deny list and the size cap hold for each.
 func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	rel, err := config.CleanRelPath(name)
 	if err != nil {
 		return nil, fmt.Errorf("ignition file %q: %w", name, err)
+	}
+	if config.DeniedDataPath(nil, rel) {
+		return nil, fmt.Errorf("ignition file %q: %w", name, errDeniedTemplate)
 	}
 	dataDir := viper.GetString(config.DataDir)
 	root, err := os.OpenRoot(dataDir)
@@ -335,6 +355,9 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 		return nil, err
 	}
 	defer config.CloseQuietly(root, "data root")
+	if config.DeniedDataPath(root, rel) {
+		return nil, fmt.Errorf("ignition file %q: %w", name, errDeniedTemplate)
+	}
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
@@ -344,6 +367,9 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if info.Size() > maxTemplateBytes {
+		return nil, fmt.Errorf("ignition file %q %w (%d bytes)", name, errTemplateTooLarge, info.Size())
+	}
 	key := templateCacheKey(dataDir, rel)
 	templateCache.Lock()
 	e, ok := templateCache.m[key]
@@ -351,9 +377,14 @@ func cachedIgnitionTemplate(name string) (*parsedTemplate, error) {
 	if ok && e.size == info.Size() && e.modTime.Equal(info.ModTime()) && e.inode == fileInode(info) {
 		return e.t, nil
 	}
-	data, err := io.ReadAll(f)
+	// The limit catches a file that grew after the Stat, or one whose size
+	// Stat does not report; neither is cached.
+	data, err := io.ReadAll(io.LimitReader(f, maxTemplateBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxTemplateBytes {
+		return nil, fmt.Errorf("ignition file %q %w", name, errTemplateTooLarge)
 	}
 	t := parseTemplate(name, string(data))
 	templateCache.Lock()
@@ -568,7 +599,7 @@ func (s *Server) handleIgnitionBuiltinRequest(w http.ResponseWriter, r *http.Req
 // pieces followed by the selected --profile. mint is false for previews,
 // which must not create k0s join tokens.
 func (s *Server) builtinFragment(ctx context.Context, host *hardware.Host, features ign.Features, joinString string, mint bool) ignTypes.Config {
-	keys, err := ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), viper.GetStringSlice(config.SSHAuthorizedKeys))
+	keys, err := ign.LoadSSHKeys(viper.GetString(config.SSHAuthorizedKeysFl), config.SSHAuthorizedKeyList())
 	if err != nil {
 		slog.Warn("Could not read SSH authorized keys file", "file", viper.GetString(config.SSHAuthorizedKeysFl), "error", err)
 	}
@@ -650,13 +681,12 @@ func renderIgnition(name, src string, host *hardware.Host, joinString string) ([
 }
 
 func renderParsedIgnition(t *parsedTemplate, host *hardware.Host, joinString string) ([]byte, error) {
-	ignCfg, rendered, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
+	// The rendered text is never logged: it holds the join string and
+	// whatever secrets the template itself carries.
+	ignCfg, entries, err := renderParsedButane(t, templateDataFor(host, joinString))
 	if err != nil {
-		if rendered != "" {
-			slog.Error("Butane template contents", "template", rendered)
-			for _, entry := range entries {
-				slog.Error("Butane report entry", "entry", entry.text)
-			}
+		for _, entry := range entries {
+			slog.Error("Butane report entry", "template", t.name, "entry", entry.text)
 		}
 		return nil, err
 	}
@@ -701,24 +731,22 @@ func reportText(entries []reportEntry) string {
 }
 
 // renderButane executes the Go template in src and translates the result
-// with Butane. rendered is the executed template (empty when the template
-// itself failed to parse or execute); err covers template errors,
-// translation errors and fatal reports, with the entries explaining why.
-func renderButane(name, src string, data templateData) (ignCfg []byte, rendered string, entries []reportEntry, err error) {
+// with Butane. err covers template errors, translation errors and fatal
+// reports, with the entries explaining why.
+func renderButane(name, src string, data templateData) (ignCfg []byte, entries []reportEntry, err error) {
 	return renderParsedButane(parseTemplate(name, src), data)
 }
 
 // renderParsedButane is renderButane for an already parsed template; only
 // the execution and the Butane translation are per host.
-func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, rendered string, entries []reportEntry, err error) {
+func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, entries []reportEntry, err error) {
 	if t.parse != nil {
-		return nil, "", nil, fmt.Errorf("parsing template: %w", t.parse)
+		return nil, nil, fmt.Errorf("parsing template: %w", t.parse)
 	}
 	var tpl bytes.Buffer
 	if err := t.tmpl.Execute(&tpl, data); err != nil {
-		return nil, "", nil, fmt.Errorf("executing template: %w", err)
+		return nil, nil, fmt.Errorf("executing template: %w", err)
 	}
-	rendered = tpl.String()
 
 	ignCfg, report, err := butaneConfig.TranslateBytes(tpl.Bytes(), butaneCommon.TranslateBytesOptions{Pretty: true})
 	for _, e := range report.Entries {
@@ -727,12 +755,12 @@ func renderParsedButane(t *parsedTemplate, data templateData) (ignCfg []byte, re
 		entries = append(entries, reportEntry{Kind: e.Kind.String(), Message: msg, text: text})
 	}
 	if err != nil {
-		return nil, rendered, entries, fmt.Errorf("translating butane: %w", err)
+		return nil, entries, fmt.Errorf("translating butane: %w", err)
 	}
 	if report.IsFatal() {
-		return nil, rendered, entries, fmt.Errorf("butane report is fatal: %s", report.String())
+		return nil, entries, fmt.Errorf("butane report is fatal: %s", report.String())
 	}
-	return ignCfg, rendered, entries, nil
+	return ignCfg, entries, nil
 }
 
 // brigIgnitionConfig is served to unregistered hosts: a single systemd unit

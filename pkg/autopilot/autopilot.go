@@ -85,7 +85,7 @@ func FromConfig() Settings {
 		s.Namespace = config.DefaultAutopilotNamespace
 	}
 	if s.Image == "" {
-		s.Image = os.Getenv(config.BootyImageEnv)
+		s.Image = strings.TrimSpace(os.Getenv(config.BootyImageEnv))
 	}
 	return s
 }

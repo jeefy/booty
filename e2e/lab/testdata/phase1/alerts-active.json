@@ -1,0 +1,34 @@
+{
+  "alerts": [
+    {
+      "fingerprint": "0a1b2c3d4e5f6789",
+      "name": "Watchdog",
+      "severity": "none",
+      "state": "firing",
+      "summary": "An alert that should always be firing to certify that Alertmanager is working properly.",
+      "description": "This is an alert meant to ensure that the entire alerting pipeline is functional.",
+      "source": "prometheus",
+      "labels": {
+        "alertname": "Watchdog",
+        "prometheus": "monitoring/monitoring-kube-prometheus-prometheus",
+        "severity": "none"
+      },
+      "url": "http://monitoring-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=vector%281%29",
+      "startsAt": "2026-12-21T10:21:13.512Z",
+      "silenced": true
+    },
+    {
+      "fingerprint": "9f8e7d6c5b4a3210",
+      "name": "KubeControllerManagerDown",
+      "severity": "critical",
+      "state": "firing",
+      "summary": "Target disappeared from Prometheus target discovery.",
+      "source": "prometheus",
+      "labels": {
+        "alertname": "KubeControllerManagerDown",
+        "severity": "critical"
+      },
+      "startsAt": "2026-12-21T10:25:43.512Z"
+    }
+  ]
+}

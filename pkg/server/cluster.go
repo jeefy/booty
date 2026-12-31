@@ -227,5 +227,16 @@ func (s *Server) clusterAPI(ctx context.Context) (view clusterAPIView, ok bool) 
 		view.connected, view.err = m.Reachable(ctx)
 		return view, true
 	}
+	if kc, err := s.kubeconfigClient(); err == nil && kc != nil && kc.Configured() {
+		api := kc.API()
+		view = clusterAPIView{server: api.APIServer(), ca: api.CACert()}
+		view.connected, view.err = api.Reachable(ctx)
+		if view.connected {
+			if nodes, err := kc.Nodes(ctx); err == nil {
+				view.nodes = len(nodes)
+			}
+		}
+		return view, true
+	}
 	return clusterAPIView{}, false
 }

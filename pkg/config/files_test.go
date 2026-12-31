@@ -240,6 +240,36 @@ func TestSweepStaleTemp(t *testing.T) {
 	}
 }
 
+func TestSweepStaleTempSkipsDirs(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	write := func(rel string) string {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	inVolume := write("local-path/pvc-1_ns_claim/app.tmp")
+	sibling := write("local-pathx/stale.tmp")
+	top := write("version.txt.tmp")
+	n, err := SweepStaleTemp(dir, time.Hour, filepath.Join(dir, "local-path"), filepath.Join(dir, "missing"))
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v, want 2 removed", n, err)
+	}
+	if _, err := os.Stat(inVolume); err != nil {
+		t.Fatalf("%s is in a skipped dir but was removed: %v", inVolume, err)
+	}
+	assertNoFile(t, sibling)
+	assertNoFile(t, top)
+}
+
 func TestWriteHashedAtomicPublishes0644(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "sub", "f")
 	if _, err := WriteHashedAtomic(strings.NewReader("data"), dest, crypto.SHA256, nil); err != nil {

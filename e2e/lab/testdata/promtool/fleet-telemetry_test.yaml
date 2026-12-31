@@ -1,0 +1,140 @@
+# promtool unit tests for the booty-fleet-telemetry PrometheusRule. Phase 7
+# runs them against the rule pulled from the cluster, written as rules.yaml
+# next to this file; rules.yaml in this directory is the copy Booty renders
+# (TestRuleFileMatchesGolden keeps it in sync). These cover the alerts whose
+# for-durations are too long for a live test; WorkstationHot is also tested
+# live in phase 7.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: WorkstationStale fires 72 hours after the last report
+    interval: 1m
+    input_series:
+      - series: 'system_uptime_seconds{device_id="ws-stale"}'
+        values: '0+60x60'
+    promql_expr_test:
+      - expr: booty:workstation_last_report_timestamp
+        eval_time: 10m
+        exp_samples:
+          - labels: 'booty:workstation_last_report_timestamp{device_id="ws-stale"}'
+            value: 600
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: WorkstationStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: WorkstationStale
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-stale
+              severity: warning
+            exp_annotations:
+              summary: Workstation ws-stale has not reported telemetry for over 72 hours
+
+  - name: WorkstationDiskFull watches /, /var and /sysroot for 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'system_filesystem_utilization_ratio{device_id="ws-disk",mountpoint="/sysroot"}'
+        values: '0.9375x40'
+      - series: 'system_filesystem_utilization_ratio{device_id="ws-disk",mountpoint="/boot"}'
+        values: '0.99x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WorkstationDiskFull
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: WorkstationDiskFull
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-disk
+              mountpoint: /sysroot
+              severity: warning
+            exp_annotations:
+              summary: Workstation ws-disk /sysroot is 93.75% full
+
+  - name: WorkstationMemoryPressure fires above 95% used for 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'system_memory_utilization_ratio{device_id="ws-mem",state="used"}'
+        values: '0.96875x40'
+      - series: 'system_memory_utilization_ratio{device_id="ws-mem",state="free"}'
+        values: '0.03125x40'
+      - series: 'system_memory_utilization_ratio{device_id="ws-mem-ok",state="used"}'
+        values: '0.9375x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WorkstationMemoryPressure
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: WorkstationMemoryPressure
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-mem
+              severity: warning
+            exp_annotations:
+              summary: Workstation ws-mem memory is 96.88% used
+
+  - name: WorkstationHot fires after 15 minutes above 90 °C
+    interval: 1m
+    input_series:
+      - series: 'node_hwmon_temp_celsius{device_id="ws-hot",chip="booty_lab",sensor="temp1"}'
+        values: '95x30'
+      - series: 'node_hwmon_temp_celsius{device_id="ws-cool",chip="booty_lab",sensor="temp1"}'
+        values: '90x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkstationHot
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: WorkstationHot
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-hot
+              severity: warning
+            exp_annotations:
+              summary: Workstation ws-hot runs at 95°C
+
+  - name: WorkstationBatteryLow needs a low battery and no AC power
+    interval: 1m
+    input_series:
+      - series: 'node_power_supply_capacity{device_id="ws-bat",power_supply="BAT0"}'
+        values: '5x20'
+      - series: 'node_power_supply_online{device_id="ws-bat",power_supply="AC"}'
+        values: '0x20'
+      - series: 'node_power_supply_capacity{device_id="ws-plugged",power_supply="BAT0"}'
+        values: '5x20'
+      - series: 'node_power_supply_online{device_id="ws-plugged",power_supply="AC"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkstationBatteryLow
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: WorkstationBatteryLow
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-bat
+              severity: info
+            exp_annotations:
+              summary: Workstation ws-bat battery at 5% on battery power
+
+  - name: WorkstationBootcUpdateFailing fires after a failed update for 1 hour
+    interval: 1m
+    input_series:
+      - series: 'booty_bootc_staged_failed{device_id="ws-bootc"}'
+        values: '1x90'
+      - series: 'booty_bootc_staged_failed{device_id="ws-bootc-ok"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: WorkstationBootcUpdateFailing
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: WorkstationBootcUpdateFailing
+        exp_alerts:
+          - exp_labels:
+              device_id: ws-bootc
+              severity: warning
+            exp_annotations:
+              summary: Workstation ws-bootc has a failed bootc update

@@ -6,6 +6,496 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- **`--tftp=false` starts no TFTP server**, for networks that boot over UEFI
+  HTTP Boot only or use another TFTP server (default `true`). With
+  `--proxyDHCP`, PXE clients are still told to fetch their bootloader over
+  TFTP from `--serverIP`, so Booty logs a warning at startup. See
+  [Without TFTP](docs/booting.md#booting-dhcp-and-the-ipxe-bootloaders)
+  (#167).
+
+### Changed
+
+- **`bin/` and `libexec/` in the data directory are no longer served** over
+  `/data/` or TFTP. On hosts where `/usr/local` is read-only, such as Bluefin
+  Server and Flatcar, `bootyctl up` and `bootyctl join` install k0s and the
+  node-health script there, and `bootyctl up` expects the `booty` binary
+  there. Fedora CoreOS and other ostree hosts, whose `/usr/local` links to the
+  writable `/var/usrlocal`, keep the `/usr/local` paths.
+- **`local-path/` in the data directory is no longer served** over `/data/`
+  or TFTP, and the template editor no longer opens files in it. Homelab
+  hosts set up with `bootyctl up` kept their local-path PersistentVolumes
+  in `/var/lib/booty/local-path`, inside the default data directory, so
+  anyone who could reach Booty and knew a volume's path could read its
+  files, and the template editor could overwrite its `.yaml`, `.yml` and
+  `.bu` files (#164).
+- **New homelab hosts keep local-path volumes in
+  `/var/lib/booty-local-path`**, next to the data directory instead of in
+  it. On an existing host, the next `bootyctl up` or
+  `bootyctl platform bootstrap` points the provisioner there, and new
+  claims get their volumes there from then on. Volumes that already exist
+  stay in `/var/lib/booty/local-path` and keep working: the provisioner
+  keeps each volume's own path and deletes it there, and Booty no longer
+  serves that directory. Nothing needs to move. To move a volume anyway,
+  copy its data into a new claim with a pod on the same node, as
+  "Backups of local-path volumes" in the
+  [README](README.md#homelab-platform-solo---fleet) describes; a Velero
+  backup of a volume made as `hostPath` holds none of its data.
+- **The startup temp-file sweep skips `local-path/`.** When Booty starts, it
+  deletes `*.tmp` files older than five minutes from its data directory.
+  It no longer enters `local-path/`, so the `*.tmp` files of applications
+  whose volumes live there are left alone (#165).
+- **The ZFS agent reads SMART data with its own `smartctl`** (#121). The
+  agent DaemonSet runs the `<tag>-zfs-agent` image, which adds smartmontools,
+  and mounts the host's `/dev`, so SMART health, self-tests and the SMR guard
+  work on hosts without smartctl, such as Bluefin Server. `zpool` and `zfs`
+  still run on the host. A registry mirror of the Booty image must carry the
+  `-zfs-agent` tags as well. With the floating `:latest` image, an untagged
+  one, or a Booty image pinned by digest, the agent runs the Booty image and
+  uses the host smartctl. A `--booty-image` that names a self-built tag needs
+  its `-zfs-agent` sibling (`make image-zfs-agent`).
+- **ProxyDHCP binds UDP 67 to `255.255.255.255`** when `--proxyDHCPRelay` is
+  off and `--proxyDHCPListen` is empty or an interface name (still bound to
+  that interface). The socket receives only broadcasts, so a DHCP server on
+  the same host, such as dnsmasq, keeps the unicast renewals its clients send
+  to port 67; before, Booty's socket took them. Relay mode and an IP
+  `--proxyDHCPListen` bind as before. See
+  [Zero-touch DHCP](docs/booting.md#zero-touch-dhcp-proxydhcp) for running
+  Booty next to dnsmasq (#168).
+- **`--k0sVersion` and `bootyctl up --k0s-version` must be v1.36 or later**
+  (#185). Older k0s releases bundle containerd 1.7, which does not start
+  with the drop-in that "k0s nodes read `/etc/containerd/certs.d`" under
+  Fixed describes. Under `--clusterDistribution=k0s` Booty refuses to start
+  with an older `--k0sVersion`, and `bootyctl up` refuses an older
+  `--k0s-version`. Booty does not check the k0s of a pinned
+  `--bluefinVersion`: pin one whose `k0s` sysext is v1.36 or later.
+- **Clusters installed by an earlier build of the platform get changed
+  defaults file by file.** Booty syncs the files it renders into its Gitea
+  repo at `fleet promote` and on every platform settings change, and
+  `bootyctl platform bootstrap` writes them again; upgrading Booty alone
+  changes none of them. Each time, Booty updates a file until that file is
+  edited in Git; from then on it leaves the file alone, and new Booty
+  defaults for it no longer apply. Disabling an addon deletes its files,
+  edited or not. After upgrading, compare any file you edited with what
+  Booty renders now and carry the changes over by hand. The header comment
+  of the rendered Dex, Flight Control, telemetry and Trivy files says so
+  now; it used to claim that edits are overwritten.
+- **Spegel works on k0s** (#113). On k0s clusters Spegel uses k0s's
+  containerd socket (`/run/k0s/containerd.sock`) and content store
+  (`/var/lib/k0s/containerd/io.containerd.content.v1.content`). Its mirrors
+  also need the containerd drop-in that "k0s nodes read
+  `/etc/containerd/certs.d`" under Fixed describes (#185). Existing clusters
+  get the change with `spegel/values.yaml`.
+- **Spegel deploys only in fleet mode** (#184). It needs a peer on another
+  node, so `fleet promote` deploys it. Until the first node joins, its Argo
+  CD app stays Progressing and its pod restarts (`PodCrashLoopBackOff`
+  alerts, or `PodCrashLooping` under `--monitoring prometheus`). An existing
+  solo install keeps the Spegel app until Booty next syncs its Gitea repo,
+  at `fleet promote` or on a config or addon change: run
+  `bootyctl platform spegel --enable` right after the upgrade. The chart's
+  PostDelete cleanup then restores `/etc/containerd/certs.d`. If a node
+  still has `/etc/containerd/certs.d/_backup` once the app is gone, delete
+  the other entries of `certs.d`, move `_backup/*` back into `certs.d` and
+  remove `_backup`. The empty `spegel` namespace may stay behind and can be
+  deleted.
+- **The velero node-agent works on k0s** (#115). Its pod and plugin
+  volume paths are under k0s's kubelet directory (`/var/lib/k0s/kubelet`),
+  so the node-agent stops crash-looping and the velero app becomes
+  Healthy. Existing clusters get the change with `velero/values.yaml`.
+- **Velero backs up local-path volumes** (#174). The `local-path`
+  StorageClass now makes `local` PersistentVolumes, which Velero's
+  file-system backup reads. It made `hostPath` volumes, which Velero skips,
+  so their Backups held none of their data. Upgrading Booty does not change
+  the class of an existing install: run `kubectl annotate storageclass
+  local-path defaultVolumeType=local --overwrite` once, or
+  `bootyctl platform bootstrap`, which applies it too. Only claims made
+  after that get `local` volumes. "Backups of local-path volumes" in the
+  [README](README.md#homelab-platform-solo---fleet) shows how to convert an
+  existing volume and what `local` volumes cost.
+- **Velero's maintenance pods and the image-check pods stay out of
+  backups** (#188). Velero's repository-maintenance Job pods and Booty's
+  image-check scan pods now carry `velero.io/exclude-from-backup=true`. A
+  backup that listed one of them while it ran failed on its emptyDir
+  volumes once the pod had finished, ended `PartiallyFailed`, and kept the
+  `velero` Application Degraded until the backup expired. Existing
+  clusters get the scan-pod label with the new Booty, and the
+  maintenance-pod label when Booty renders `velero/values.yaml` again: at
+  the next `bootyctl platform bootstrap` or platform settings change,
+  unless that file was edited in Git (a merged Renovate bump of its Velero
+  plugin image counts). Velero needs no restart. A backup that already
+  ended `PartiallyFailed` this way stays until it expires, by default
+  after 7 days for `daily-critical` and 14 days for `weekly`. To clear it
+  sooner, list its PodVolumeBackups with their pods:
+
+  ```
+  kubectl -n velero get podvolumebackups -l velero.io/backup-name=<name> -o \
+  custom-columns=NS:.spec.pod.namespace,POD:.spec.pod.name,PHASE:.status.phase
+  ```
+
+  If it has `Failed` rows and each is a `*-maintain-job-*` pod in namespace
+  `velero` or a `booty-imagecheck-*` pod in `trivy`, run
+  `velero backup delete <name> --confirm`, or, without the Velero CLI,
+  `kubectl -n velero exec <pod> -c velero -- /velero backup delete <name>
+  --confirm` in the server pod that `kubectl -n velero get pods -l
+  name=velero` lists (`deploy/velero` can pick a node-agent pod, which has
+  no `velero` container). Otherwise the backup has
+  another problem; do not delete it for this one. The delete also removes
+  the backup's data from object storage. `kubectl delete backup` does not
+  help: Velero's backup sync brings the Backup back within about two
+  minutes.
+- **Control-plane monitoring is off on k0s** (#144). k0s runs the scheduler,
+  the controller manager and etcd as host processes that `k0s controller`
+  supervises, with no endpoint to scrape, so `KubeSchedulerDown` and
+  `KubeControllerManagerDown` fired for good. On k0s the
+  kube-prometheus-stack values now turn off `kubeScheduler`,
+  `kubeControllerManager` and `kubeEtcd`, which drops their Services,
+  ServiceMonitors and rules. kubeadm clusters keep them. Existing clusters
+  get the change with `monitoring/values.yaml`.
+- **The alert routes render no `routes: null`** (#133). On a cluster that
+  committed the old `monitoring/alertmanager-config.yaml`, the monitoring
+  app stays OutOfSync after the upgrade until Booty rewrites that file.
+  Booty does that at `fleet promote`, when an alert receiver changes, and on
+  any platform config change: `bootyctl platform spegel --enable`, for one,
+  rewrites it at once.
+- **kured reboots nodes under Prometheus monitoring** (#171). kured now
+  ignores the alerts `Watchdog`, `InfoInhibitor` and `RebootRequired`;
+  any other firing alert still blocks a reboot. Before, the always-firing
+  `Watchdog` blocked every reboot, so after the upgrade kured reboots the
+  nodes that wait for one in its next reboot window. Existing clusters get
+  the change with `kured/kured.yaml`.
+- **The descheduler runs** (#172). Its policy excluded velero's namespace
+  with a field descheduler v0.37.0 rejects, so every run failed and
+  nothing was evicted. After the upgrade the descheduler CronJob evicts
+  pods by its policy, velero's excepted. Existing clusters get the change
+  with `descheduler/values.yaml`.
+- **`CronJobFailedNoRecovery` also fires for a CronJob that never
+  succeeded** (#173), 15 minutes after its first scheduled run. After the
+  upgrade it can fire for a CronJob that has failed since its first run,
+  and for one whose first run takes longer than 15 minutes, until that run
+  succeeds. Existing clusters get the rule with
+  `monitoring/rules/gitops.yaml`.
+- **The kured uncordon safety net is gone** (#143). Its CronJob's image
+  has no shell, so every run failed, and kured uncordons the nodes it
+  reboots itself. On the next sync Booty deletes
+  `kured/uncordon-safety-net.yaml` from its Gitea repo, edited or not. The
+  `uncordonSafetyNet` field of the platform config API,
+  `bootyctl platform kured --uncordon-safety-net` and the `safety-net=`
+  column of `bootyctl platform addons` are removed. The config API rejects
+  unknown fields, so an older `bootyctl platform kured
+  --uncordon-safety-net` gets HTTP 400.
+- **The first MetalLB pool address is reserved for Envoy** (#153). The pool
+  is now two IPAddressPools, `homelab-ingress` and `homelab-pool`, and an
+  AdGuard IP on the first address is refused. On an existing install the
+  metallb app re-syncs into the two pools, and Envoy may lose its address
+  for a few seconds while that happens. If a Service other than Envoy's
+  already holds the first pool address (`kubectl get svc -A -o wide`),
+  re-pin AdGuard to another pool address with
+  `bootyctl platform dns --adguard-ip`: MetalLB does not take an address
+  back from a Service.
+- **Simple exposure names point at the gateway on new installs** (#154). A
+  new bootstrap uses `<first pool address>.nip.io` as its base domain. An
+  existing simple-exposure install keeps its `<endpoint>.nip.io` names
+  (recorded as `networking.simpleDomain` in `state.json`), so no host
+  name, certificate or Dex issuer changes on upgrade. Changing the MetalLB
+  pool after the first bootstrap does not rename hosts either: public
+  nip.io then resolves the old names to the old address, while in-cluster
+  DNS answers with the new one. Moving the names is not automated: stop
+  Booty, set `networking.simpleDomain` in `state.json` to
+  `<first pool address>.nip.io` (deleting the field is not enough, because
+  Booty then records the endpoint's name again), start Booty and re-run
+  `bootyctl platform bootstrap`.
+- **`--gitea-db postgres` is refused before bootstrap too** (#157), because
+  no SQLite to Postgres migration exists. A pending state already on
+  postgres must be set back with
+  `bootyctl platform config --gitea-db sqlite` before
+  `bootyctl platform bootstrap`; Booty warns about it at startup.
+- **`bootyctl fleet promote --enable-pxe` is removed** (#158). Netboot
+  stays on `--proxyDHCP`.
+- **`bootyctl up` and `bootyctl join` label ZFS nodes** (#112). Both take
+  `--zfs`; without it they label the node `booty.dev/zfs=true`, which the
+  ZFS agent's DaemonSet selects, when `/sys/module/zfs` or `/dev/zfs`
+  exists, and print the decision on a `ZFS:` line. A re-run of `up`
+  patches the Node: it adds the label, or with `--zfs=false` removes it. A
+  re-run of `join` on a registered node changes no label; label it with
+  `kubectl label node <name> booty.dev/zfs=true`.
+- **The in-cluster Booty image follows the release** (#114). The Renovate
+  jobs run `ghcr.io/jeefy/booty:<version>` of the running release, and the
+  ZFS agent its `<version>-zfs-agent` image, unless `--booty-image` or
+  `BOOTY_IMAGE` names one; development builds keep `:latest`. Installs that
+  recorded no image move off `:latest` on the next sync.
+  `bootyctl platform status` prints the image.
+- **Changing the storage addon's `reclaimPolicy` or `defaultClass` recreates
+  its StorageClasses** (#160). The classes carry `Force=true,Replace=true`
+  and an explicit `is-default-class` of `"true"` or `"false"`, so any change
+  to a class recreates it: a `reclaimPolicy` change recreates each class,
+  and a `defaultClass` change each class whose value changed. Both
+  democratic-csi Applications carry `compare-options: ServerSideDiff=false`,
+  because Argo CD 3.6's server-side diff fails on the immutable
+  `reclaimPolicy`: Argo CD diffs these two Applications client-side and
+  still applies them server-side. The first sync after the upgrade recreates
+  each class once; existing PVs keep the policy they were provisioned with.
+  If that first sync is a `reclaimPolicy` change, an Application can show
+  `Unknown` for a few minutes, until Argo CD refreshes it after
+  `homelab-apps` has applied the annotation. See
+  [docs/zfs.md](docs/zfs.md#democratic-csi-storage-addon).
+- **The snapshot-controller runs with `--enable-distributed-snapshotting`**
+  (#125), so VolumeSnapshots of `zfs-dataset` and `zfs-zvol` volumes become
+  ready. Upgrading Booty does not change the flag on an existing cluster:
+  Booty renders `snapshot-controller/values.yaml` again at the next platform
+  settings change, `fleet promote` or `bootyctl platform bootstrap`, unless
+  that file was edited in Git. VolumeSnapshotContents the old controller
+  made need the step in
+  [docs/zfs.md](docs/zfs.md#democratic-csi-storage-addon).
+- **Booty's Flight Control identity is an org-admin** (#131), so it can
+  resume and decommission devices and deny enrollment requests. Dex's
+  client for Booty gets the `flightctl-org-admin` group the next time Booty
+  writes `dex/values.yaml` to Gitea, unless that file was edited in Git:
+  then add the group by hand
+  ([docs/fleet.md](docs/fleet.md#authentication)).
+
+### Fixed
+
+- **`POST /booted` no longer marks a Bluefin host installed.** The live
+  install boot runs `booty-booted.service` too, so its `POST /booted` marked
+  the host `installed` and cleared `doInstall` before `systemd-sysinstall`
+  had written the disk. A failed install then looked installed, and its next
+  netboot got a 404. On Bluefin, `/booted` now leaves a pending install alone:
+  it records `booted` and the IP, and `--doInstallClearOn` alone decides when
+  the install is done. On a host without `doInstall` it also drops a leftover
+  `installServedAt`, so setting `doInstall` again starts a new install instead
+  of marking the host installed. "Host reported install complete" is logged
+  only when the request cleared a pending `doInstall`; every other `/booted`
+  logs "Host reported booted" (#146).
+- **A Bluefin host with `doInstall` but no `installDisk` keeps netbooting.**
+  Every UKI fetch stamped `installServedAt`, so under
+  `--doInstallClearOn=next-boot` or `booted` the netboot
+  `--installMinDuration` later marked the host `installed` and answered 404,
+  although nothing was ever installed. Only a netboot that installs
+  (`doInstall` with `installDisk`) is stamped now. A stamp an older Booty
+  left on a host without `installDisk` is ignored, and the host's next UEFI
+  netboot drops it (#170).
+- **A Bluefin install no longer has to outlast `--installMinDuration`.**
+  Under `--doInstallClearOn=next-boot` and `booted`, an install counted as
+  done only at the first netboot at least `--installMinDuration` (default
+  `3m`) after the install boot, so a host that installed and rebooted
+  sooner was served the install again on every boot. Before #146 the
+  install boot's own `/booted` hid this wherever `--builtin` has `booted`
+  (the default). `booty-install.service` now runs `systemd-sysinstall`
+  with `--reboot=no`, reports success with
+  `POST /bluefin/<mac>/installed?disk=<installDisk>` and then reboots.
+  Under `next-boot` and `booted` that report marks the host `installed`,
+  so the reboot boots its disk. Booty takes the report only while an
+  install of that disk is pending, and records it in the audit log.
+  Without a report, for example while Booty is unreachable, for a report
+  Booty refused or for an install unit an older Booty rendered, the
+  netboot timing still decides. `--doInstallClearOn=ignition` still counts
+  the install at the Ignition fetch; its install unit sends the report
+  too, which changes nothing (#195).
+- **Bluefin hosts with the `zfs` extension import their pools at boot.**
+  Bluefin Server's zfs sysext enables only `zfs-import-scan.service`, which
+  is skipped once `/etc/zfs/zpool.cache` is not empty, and `zpool create`
+  writes that file, so a pool the agent created was gone after a reboot.
+  Booty's Ignition config now links `zfs-import-cache.service` and
+  `zfs-import.target` in, on the netbooted system and on the installed disk.
+  Hosts installed before this release, or not provisioned by Booty, need
+  `sudo systemctl enable zfs-import-cache.service zfs-import.target` once;
+  see [Pools at boot](docs/zfs.md#pools-at-boot) (#123).
+- **`BOOTY_SSHAUTHORIZEDKEYS` keeps each key whole.** The value was split
+  on spaces, so one `ssh-ed25519 AAAA... comment` key became three
+  authorized-keys entries and none of them worked. It is now split on
+  commas and newlines only. The repeated `--sshAuthorizedKeys` flag and
+  `--sshAuthorizedKeysFile` are unchanged (#169).
+- **k0s nodes raise their inotify limits.** Booty set no inotify sysctl,
+  so k0s nodes kept the kernel's limit of 128 inotify instances per user.
+  k0s, containerd, the kubelet, the control plane and the pods that run
+  as root all count against root's, and a controller running the
+  platform holds about 140, so `inotify_init1` failed with "Too many
+  open files" and systemd could not start root's user manager. Every k0s
+  node now gets `/etc/sysctl.d/60-booty-inotify.conf`, which sets
+  `fs.inotify.max_user_instances` to 8192 and
+  `fs.inotify.max_user_watches` to 524288: PXE-booted Flatcar and Fedora
+  CoreOS nodes and Bluefin hosts with the `k0s` extension from their
+  Ignition config, and the hosts of `bootyctl up` and `bootyctl join`,
+  which apply it before they start k0s. The kernel sizes
+  `max_user_watches` from memory, so on hosts with more than about
+  64 GiB the file lowers it; [Managed k0s](docs/cluster.md#managed-k0s)
+  shows how to keep the higher value and how to add the file to nodes
+  set up earlier (#197).
+- **k0s nodes read `/etc/containerd/certs.d`** (#185). The containerd that
+  k0s v1.36 bundles pulls images through its transfer service, which took
+  the default `config_path` list as one directory, so k0s nodes applied no
+  `hosts.toml`: no registry mirror, no registry CA and no Spegel. Every k0s
+  node now gets `/etc/k0s/containerd.d/booty-registry.toml`, a containerd
+  drop-in that sets `config_path` to `/etc/containerd/certs.d`. PXE-booted
+  Flatcar and Fedora CoreOS nodes and diskless Bluefin nodes get it from
+  their Ignition at their next boot, and `bootyctl up` and `bootyctl join`
+  write it on the hosts they set up. Hosts that an earlier Booty set up
+  with `bootyctl up` or `bootyctl join`, and Bluefin hosts it installed to
+  disk, lack it until you add it: save the block in
+  [Managed k0s](docs/cluster.md#managed-k0s) as `booty-registry.toml` and
+  run `sudo install -D -m 0644 booty-registry.toml
+  /etc/k0s/containerd.d/booty-registry.toml` there. k0s restarts containerd
+  a few seconds later; running containers keep running.
+
+### Security
+
+- **Without a login, `/register` creates only workers** (#191). With
+  `--oidcIssuer`, a request without credentials, or from a viewer or a
+  user with no role, could register a new MAC as `role: control-plane`.
+  Under `--controlPlane=managed` the boot endpoints then served that
+  control-plane host's Ignition, with the cluster CA key and the bootstrap
+  tokens (with k0s also the etcd CA and service-account keys, under
+  kubeadm the certificate key), to anyone who knew the MAC. Such a request
+  could also set a new host's `ignitionFile`, which picks the template the
+  host boots with. Both now need the operator role. `--auth=none` and
+  v1.1.x, which has no login, are unchanged: there every caller can
+  register any host. If a build from before this fix ran with
+  `--oidcIssuer` and a managed control plane, look for control-plane hosts
+  you did not register. If the Ignition of one may have been fetched,
+  treat every key and token listed above as disclosed. Booty cannot
+  rotate the cluster CA, so plan a rebuild with a new one.
+- **Only admins see the values in the Dex connector's `config`** (#215).
+  With `--oidcIssuer`, `GET /platform/status`, which needs only the viewer
+  role and which the web UI loads, returned the whole platform state, so
+  every viewer and operator could read the `config` of the bundled Dex's
+  upstream connector, secret settings such as an LDAP connector's `bindPW`
+  included. The replies of `/platform/config`, `/platform/bootstrap` and
+  `/platform/promote` carried it to operators too. Below the admin role
+  all four now keep the connector's type, id and name and the keys, lists
+  and objects of its `config`, and show every other value in it as `••••`.
+  Admins, and every caller under `--auth=none`, still see the values. The
+  connector's `clientSecret` lives only in Secret `dex/dex-connector` and
+  was never in the state. v1.1.x has no platform. If a build from before
+  this fix had a secret in the connector's `config` while anyone held the
+  viewer or operator role, treat that secret as disclosed: change it at
+  its source, for example the LDAP bind account's password, and then send
+  the whole connector again as an admin. An operator can still deploy any
+  chart through the app catalog, so give the operator role only to users
+  you trust with the cluster and its secrets.
+- **Only admins see the bundled Dex's admin password hash** (#215). With
+  `--oidcIssuer`, the same four routes also returned the email
+  (`addons.dex.adminEmail`) and the bcrypt password hash
+  (`addons.dex.adminPasswordHash`) of the bundled Dex's static user to
+  callers below the admin role, who now see each as `••••` when it is set.
+  Admins, and every caller under `--auth=none`, still see both. Whoever
+  read the hash can test password guesses against it offline, so if a
+  build from before this fix had a static user while anyone held the
+  viewer or operator role, give that user a new password: as an admin, run
+  `bootyctl platform dex --admin-password-hash` with the new password's
+  bcrypt hash. As above, give the operator role only to users you trust
+  with the cluster and its secrets.
+- **Only admins see the role lists in `GET /config`** (#217). With
+  `--oidcIssuer`, `GET /config`, which needs only the viewer role and
+  which the web UI's Config page loads, listed the values of `authAdmins`,
+  `authOperators` and `authViewers` to every viewer and operator, although
+  `/auth/settings`, which serves the same mapping, needs the admin role.
+  The lists can name users as well as groups, the admin logins included:
+  the [Bundled Dex](docs/auth.md#bundled-dex) setup puts the static user's
+  email in `--authAdmins`. Below the admin role `GET /config` now shows
+  each list as `••••` when it is set. Admins, and every caller under
+  `--auth=none`, still see them. v1.1.x has no login. The lists hold no
+  credential, so nothing needs to be rotated, but if a build from before
+  this fix ran with OIDC, treat the names in them as known to everyone who
+  held the viewer or operator role.
+- **The deny list now compares names in any letter case** (#218).
+  Case-insensitive filesystems, and those that normalize names, give a
+  file more than one name: for example vfat, exFAT, ZFS with
+  `casesensitivity=insensitive`, ext4 with casefolding, or a folder shared
+  from macOS or Windows. On a data directory there, the deny list that
+  keeps `/data/`, TFTP, the template editor and Ignition template paths
+  away from the hardware map, the pin file, temp files and the
+  `registry/`, `cluster/`, `platform/`, `auth/`, `bin/`, `libexec/` and
+  `local-path/` trees compared names byte for byte, so a name that
+  differed only in letter case or form reached the denied file, and
+  `/data/` and TFTP served it to anyone on the network. On any filesystem,
+  so did a path through a symbolic link in the data directory that leads
+  to a denied file; making one takes write access to the data directory.
+  The deny list now also refuses a path that reaches the hardware map, the
+  pin file or a denied tree under a name that differs in letter case or
+  form, or through a relative symbolic link that stays inside the data
+  directory. A name that differs from a denied one only in letter case,
+  such as a `BIN/` directory or a file ending in `.TMP`, is now refused on
+  every filesystem, even where it is a different file. v1.0.0 to v1.1.1
+  have the same gap in `/data/` and the template editor, and v1.1.1 in
+  TFTP: keep their data directory on a case-sensitive filesystem that does
+  not normalize names, with no link to those files. If a release or a
+  build from before this fix had its data directory on any other
+  filesystem, or had such a link, treat those files as disclosed. Delete
+  `auth/session.key` and `auth/notify.token` and restart Booty, which
+  makes new ones as it needs them ([docs/auth.md](docs/auth.md)). Whoever
+  read the notify token could send alerts through `/alerts/notify`, and
+  with `--oidcIssuer` whoever read the session key could sign in as an
+  admin. [v1.1.1](docs/releases/v1.1.1.md#rotating-credentials) says how
+  to replace the cluster CA and the bootstrap tokens. Change the Dex
+  secrets in `platform/` as the entries above say, and the other tokens
+  there at their source. Booty makes the secret in each alert receiver's
+  `/alerts/webhook/` URL itself: to replace it, delete the receiver and
+  add it again.
+- **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
+  every file in the data directory to anyone on the boot network:
+  `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
+  bootstrap tokens, when Booty manages the control plane), `hardware.json` and
+  `flatcar_pin.txt` included. Only `/data/` denied those. Both now use one
+  deny list, which also covers `auth/` (the session signing key, the notify
+  token and the audit log) and `platform/` (the platform state and its
+  tokens). v1.1.1 has the same fix.
+- **An absolute `BOOTY_HARDWAREMAP` no longer exposes the hardware map.**
+  The map path is always joined under the data directory, so
+  `BOOTY_HARDWAREMAP=/hw.json` loads `<dataDir>/hw.json`, but the `/data/`
+  and TFTP deny list compared the path with its leading `/` and served the
+  file. The leading `/` is now dropped before the comparison. v1.1.0's
+  `/data/` has the same gap; v1.1.1 fixes it too (#166).
+- **An `ignitionFile` can no longer name a file Booty never serves.**
+  `POST /register`, a hand-edited `hardware.json` and `--ignitionFile`
+  could point a host's template at any file in the data directory,
+  `hardware.json`, the pin file and the `cluster/`, `auth/` and
+  `platform/` trees included. Without a login (`--auth=none`, and v1.1.x)
+  every caller can set a host's `ignitionFile`, and the boot endpoints
+  render it for anyone who knows the MAC. When Butane rejected the file,
+  Booty logged all of it at ERROR (`msg="Butane template contents"`), and
+  it read a template of any size into memory. `/register` now refuses
+  such an `ignitionFile` with a 400, for operators and admins too, and a
+  host or `--ignitionFile` that still names one gets a 500 instead of its
+  Ignition. So does a template larger than 1 MiB. A failed render no
+  longer logs the rendered template, which held the join string too.
+  Before you upgrade, list the templates in use: run
+  `jq -r '.[].ignitionFile // empty' hardware.json` in the data directory
+  (on your `BOOTY_HARDWAREMAP` file, if you set one), and check
+  `--ignitionFile`. Move a template of your own that `/data/` does not
+  serve, for example to `config/`, and update the `ignitionFile`. Clear
+  an `ignitionFile` that names anything else, such as a key, a token or
+  `hardware.json`: leave that file where it is and treat it as disclosed.
+  Keep each template at 1 MiB or less. Treat whatever an older log shows
+  in a `msg="Butane template contents"` line as disclosed. v1.1.0 and
+  v1.1.1 have the same gap (#192).
+- **Roll back to v1.1.1 or later, never to v1.1.0** (#138, #140). Over both
+  TFTP and `/data/`, v1.1.0 serves the `auth/` and `platform/` trees this
+  release writes and, where the data directory is `/var/lib/booty`, the data
+  of the local-path volumes in its `local-path/`. Over TFTP it serves the rest
+  of the data directory too, `cluster/` included. Deleting `auth/` and
+  `platform/` before such a rollback is not enough, because v1.1.0 also serves
+  the local-path volumes, and over TFTP `cluster/` and `hardware.json`. With
+  the platform off (`--platform=off` and no saved solo or fleet mode) Booty no
+  longer creates `auth/notify.token` (#138) or writes the
+  `renovate/booty-notify-token` Secret (#139). A token an earlier start
+  created is left in place. `auth/audit.jsonl` is still written in every mode
+  ([docs/auth.md](docs/auth.md)). v1.1.1 brings the TFTP fix and the shared
+  deny list, `local-path/` included, to the 1.1 line: roll back to v1.1.1
+  instead (see
+  [v1.1.1](docs/releases/v1.1.1.md#rolling-back-from-a-later-release)).
+  v1.1.1's deny list still compares names byte for byte (#218): keep its data
+  directory on a case-sensitive filesystem that does not normalize names, with
+  no link to the denied files.
+
+### Build
+
+- **A ZFS agent image is published next to every Booty tag**, as
+  `<tag>-zfs-agent` (for example `ghcr.io/jeefy/booty:v1.2.0-zfs-agent`). It
+  is the Dockerfile's `zfs-agent` target: the agent on Alpine 3.25 with
+  smartmontools 7.x. CI signs it and attests its SLSA provenance, as for the
+  Booty image. `make image-zfs-agent` builds it locally.
+
 ## [1.1.1] - 2026-12-26
 
 A security patch release for 1.1.x. TFTP in v1.1.0 and earlier served every

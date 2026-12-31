@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/viper"
 )
@@ -14,7 +15,7 @@ import (
 var Keys = []string{
 	FlatcarChannel, FlatcarVersion, CoreOSChannel, IgnitionFile, HardwareMap,
 	CoreOSArchitecture, FlatcarArchitecture, Debug, UpdateSchedule, HttpPort,
-	TFTPPort, TFTPBlockSize, WebDir, DataDir, FlatcarURL, CoreOSURL, ServerIP,
+	TFTPPort, TFTPBlockSize, TFTP, WebDir, DataDir, FlatcarURL, CoreOSURL, ServerIP,
 	ServerHttpPort, JoinString, JoinStringFile, KubeadmJoin, JoinTokenTTL,
 	Profile, K8sVersion, CNIVersion, CrictlVersion, ContainerdDisk,
 	KubeletUnitsURL, DoInstallClearOn, Builtin,
@@ -26,7 +27,11 @@ var Keys = []string{
 	ClusterCADir, CNI, CNIRelease, PodCIDR, ServiceCIDR, K0sTokenFile,
 	Kubeconfig, ControlPlaneDisk, K0sVersion, EFIBootloader, SecureBoot,
 	SecureBootIPXEShim, SecureBootIPXE, FedoraShimVersion, FedoraGrubVersion,
-	SecureBootTrusted,
+	SecureBootTrusted, Platform,
+	Auth, OIDCIssuer, OIDCClientID, OIDCClientSecret, OIDCClientSecretFile,
+	OIDCCAFile, OIDCCLIClientID, OIDCScopes, OIDCGroupsClaim, OIDCUsernameClaim,
+	AuthPublicURL, AuthSessionTTL, AuthAdmins, AuthOperators, AuthViewers,
+	AuthDefaultRole, FleetConsoleIdleTimeout, FleetConsoleMaxDuration,
 }
 
 // Where a setting's effective value comes from, mirroring viper's
@@ -95,4 +100,35 @@ func SettingValue(key string) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// StringList reads a list setting such as --authAdmins. A string (a
+// BOOTY_* environment variable) is split on commas and whitespace; a list
+// (a flag, which pflag splits on commas, or a default) keeps its elements.
+// Entries are trimmed and empty ones dropped. Not for values that contain
+// spaces; SSH keys use SSHAuthorizedKeyList.
+func StringList(key string) []string {
+	return splitList(key, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+// splitList reads the list setting key: a string is split where sep
+// returns true, a list keeps its elements. Entries are trimmed and empty
+// ones dropped; an unset key gives nil.
+func splitList(key string, sep func(rune) bool) []string {
+	var parts []string
+	switch v := viper.Get(key).(type) {
+	case nil:
+		return nil
+	case string:
+		parts = strings.FieldsFunc(v, sep)
+	default:
+		parts = viper.GetStringSlice(key)
+	}
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

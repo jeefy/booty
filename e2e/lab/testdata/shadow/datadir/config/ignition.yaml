@@ -1,0 +1,8 @@
+variant: flatcar
+version: 1.1.0
+storage:
+  files:
+    - path: /etc/shadow-fixture
+      mode: 0644
+      contents:
+        inline: fixture

@@ -33,6 +33,7 @@ const (
 	HttpPort            = "httpPort"
 	TFTPPort            = "tftpPort"
 	TFTPBlockSize       = "tftpBlockSize"
+	TFTP                = "tftp"
 	WebDir              = "webDir"
 	DataDir             = "dataDir"
 	FlatcarURL          = "flatcarURL"
@@ -100,9 +101,45 @@ const (
 	AutopilotSoak       = "autopilotSoak"
 	AutopilotCooldown   = "autopilotCooldown"
 	RebootSSHKey        = "rebootSSHKey"
+	Platform            = "platform"
+
+	Auth                 = "auth"
+	OIDCIssuer           = "oidcIssuer"
+	OIDCClientID         = "oidcClientID"
+	OIDCClientSecret     = "oidcClientSecret"
+	OIDCClientSecretFile = "oidcClientSecretFile"
+	OIDCCAFile           = "oidcCAFile"
+	OIDCCLIClientID      = "oidcCLIClientID"
+	OIDCScopes           = "oidcScopes"
+	OIDCGroupsClaim      = "oidcGroupsClaim"
+	OIDCUsernameClaim    = "oidcUsernameClaim"
+	AuthPublicURL        = "authPublicURL"
+	AuthSessionTTL       = "authSessionTTL"
+	AuthAdmins           = "authAdmins"
+	AuthOperators        = "authOperators"
+	AuthViewers          = "authViewers"
+	AuthDefaultRole      = "authDefaultRole"
+
+	FleetConsoleIdleTimeout = "fleetConsoleIdleTimeout"
+	FleetConsoleMaxDuration = "fleetConsoleMaxDuration"
 
 	AutopilotIssueTitlePrefix = "autopilotIssueTitlePrefix"
 )
+
+// Platform modes: off (classic PXE-only server), solo (single-node homelab),
+// and fleet (multi-node cluster). Solo -> fleet is a one-way ratchet.
+const (
+	PlatformOff   = "off"
+	PlatformSolo  = "solo"
+	PlatformFleet = "fleet"
+
+	PlatformDir = "platform"
+)
+
+// PlatformPath joins elem onto DataDir/platform.
+func PlatformPath(elem ...string) string {
+	return DataPath(append([]string{PlatformDir}, elem...)...)
+}
 
 // Autopilot modes: off (nothing, the default), guard (health gate, retry,
 // downgrade and hold for every OS) and full (guard plus the Bluefin
@@ -316,7 +353,8 @@ func WithDefaultPort(endpoint string, port int) string {
 // Bluefin Server defaults: the GitHub repository whose v<version> releases
 // carry the netboot UKI, the OS DDI and the sysexts, and how long after
 // serving an install boot a new netboot UKI fetch counts as "the install
-// finished" for --doInstallClearOn=next-boot.
+// finished" for --doInstallClearOn=next-boot when the install unit's
+// success report did not arrive.
 const (
 	DefaultBluefinRepo        = "projectbluefin/server"
 	DefaultInstallMinDuration = 3 * time.Minute
@@ -340,47 +378,165 @@ func IsBootFile(name string) bool {
 // version pin set via the Web UI.
 const FlatcarPinFile = "flatcar_pin.txt"
 
-// AuthDir and PlatformDir (relative to DataDir) hold the homelab platform
-// release's secrets: the session signing key, notify token and audit log,
-// and the platform state and tokens. 1.1.x never writes them, but it can be
-// rolled back onto a data dir that release used.
-const (
-	AuthDir     = "auth"
-	PlatformDir = "platform"
-)
+// AuthDir holds the session signing key, the notify token and the audit log
+// (relative to DataDir).
+const AuthDir = "auth"
+
+// LocalPathDir is the DataDir-relative tree that holds the
+// local-path-provisioner PersistentVolumes of homelab hosts bootstrapped with
+// /var/lib/booty/local-path as their storage dir. The volumes belong to the
+// cluster's workloads, so Booty never serves, edits or sweeps them.
+const LocalPathDir = "local-path"
 
 // DeniedDataPath reports whether a DataDir-relative path must never be served
-// over the unauthenticated /data/ HTTP route or TFTP: the hardware map, pins,
-// temp files and the registry, cluster (CA keys), platform (tokens) and auth
-// (session signing key) trees, plus the bin, libexec and local-path trees the
-// homelab platform release can keep under its data dir (k0s, the booty
-// binary, the node-health script and local-path PersistentVolumes).
-func DeniedDataPath(p string) bool {
-	return DeniedDataPathFor(p, viper.GetString(HardwareMap))
+// over the unauthenticated /data/ HTTP route or TFTP, or opened by the
+// template editor: the hardware map, pins, temp files and the registry,
+// cluster (CA keys), platform (tokens) and auth (session signing key) trees,
+// the bin and libexec trees `bootyctl up` and `join` install into on hosts
+// with a read-only /usr/local, and the LocalPathDir volumes of homelab
+// hosts. It is DeniedDataPathIn with the hardwareMap setting.
+func DeniedDataPath(root *os.Root, p string) bool {
+	return DeniedDataPathIn(root, p, viper.GetString(HardwareMap))
 }
 
-// DeniedDataPathFor is DeniedDataPath with an explicit hardwareMap path, so
-// callers that snapshot config at startup (like the TFTP handler) do not read
-// global viper state during request handling.
+// deniedDataTrees are the top-level trees DeniedDataPathFor denies. bin and
+// libexec hold the binaries and node-health script of pkg/platform's VarLib
+// install layout under the default data dir; LocalPathDir holds the
+// local-path volumes made before they moved to /var/lib/booty-local-path.
+var deniedDataTrees = []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", LocalPathDir}
+
+// DeniedDataPathFor is the name check of DeniedDataPathIn, with an explicit
+// hardwareMap path, so callers that snapshot config at startup (like the
+// TFTP handler) do not read global viper state during request handling.
+// The map is read from DataPath(hardwareMap), which joins even an absolute
+// value under DataDir, so a leading "/" is dropped here too: "/hw.json"
+// denies <dataDir>/hw.json. Names are compared by nameKey, because on a
+// data dir on a case-insensitive filesystem a name in other letter case
+// opens the same file (A14).
 func DeniedDataPathFor(p, hardwareMap string) bool {
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+p)), "/")
-	// DataPath joins an absolute --hardwareMap onto DataDir like a relative
-	// one, so compare the map without its leading slash.
 	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
+	key := nameKey(rel)
 	switch {
 	case rel == "" || rel == ".":
 		return true
-	case rel == hwMap || rel == FlatcarPinFile:
+	case key == nameKey(hwMap) || key == nameKey(FlatcarPinFile):
 		return true
-	case strings.HasSuffix(rel, ".tmp"):
+	case strings.HasSuffix(key, ".TMP"):
 		return true
 	}
-	for _, dir := range []string{"registry", ClusterDir, PlatformDir, AuthDir, "bin", "libexec", "local-path"} {
-		if rel == dir || strings.HasPrefix(rel, dir+"/") {
+	top, _, _ := strings.Cut(key, "/")
+	return slices.ContainsFunc(deniedDataTrees, func(dir string) bool { return top == nameKey(dir) })
+}
+
+// nameKey is the key under which DeniedDataPathFor compares names: two
+// names with the same key may open the same file on a case-insensitive
+// filesystem. Upper-casing the lower-cased name maps U+017F (long s) to S
+// and U+212A (Kelvin sign) to K, as Unicode case folding does, and also
+// U+0130 and U+0131 (dotted and dotless i) to I, as the up-case tables of
+// some filesystems do.
+func nameKey(s string) string {
+	return strings.ToUpper(strings.ToLower(s))
+}
+
+// DeniedDataPathIn reports whether p, a DataDir-relative path that the
+// caller opens through root (the data dir), is one DeniedDataPathFor
+// denies, under its own name or under another name that reaches it (A14).
+// p is followed as os.Root follows it, through every symlink in root, and
+// the path it resolves to must pass DeniedDataPathFor too. Then neither
+// that path nor any of its parents may be the same file (os.SameFile) as
+// the hardware map, the pin file or a denied tree, each as it is now: that
+// catches the names a case-insensitive or normalizing filesystem gives
+// them (vfat, exFAT, ZFS casesensitivity or normalization, ext4 or f2fs
+// casefold, a share from macOS), a bind mount, and a hard link of the map
+// or the pin file. A denied entry that root cannot stat (missing, or a
+// link os.Root does not follow) is skipped, and the walk over the parents
+// stops at the first one root cannot stat: a missing path still gets the
+// caller's usual not-found, and a new file in a denied tree is refused. A
+// nil root checks the name only. Not covered: a temp file under a name a
+// filesystem makes by ignoring trailing dots or some code points, or by
+// normalizing names (temp names are random and short-lived); and, because
+// each needs write access to the data dir, a hard link of a temp file or
+// of a file inside a denied tree, a symlink that is absolute or leaves
+// root (os.Root does not follow it, but a write through the plain path,
+// as the template editor makes, does), and a change to the data dir
+// between this check and the open.
+func DeniedDataPathIn(root *os.Root, p, hardwareMap string) bool {
+	if DeniedDataPathFor(p, hardwareMap) {
+		return true
+	}
+	if root == nil {
+		return false
+	}
+	rel := resolveDataPath(root, p)
+	if DeniedDataPathFor(rel, hardwareMap) {
+		return true
+	}
+	hwMap := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(hardwareMap)), "/")
+	var denied []os.FileInfo
+	for _, name := range append([]string{hwMap, FlatcarPinFile}, deniedDataTrees...) {
+		if info, err := root.Stat(name); err == nil {
+			denied = append(denied, info)
+		}
+	}
+	for end := 1; end <= len(rel); end++ {
+		if end < len(rel) && rel[end] != '/' {
+			continue
+		}
+		info, err := root.Stat(rel[:end])
+		if err != nil {
+			break
+		}
+		if slices.ContainsFunc(denied, func(d os.FileInfo) bool { return os.SameFile(info, d) }) {
 			return true
 		}
 	}
 	return false
+}
+
+// maxDataLinks bounds the symlinks resolveDataPath follows. os.Root follows
+// fewer, so every path it opens resolves whole.
+const maxDataLinks = 40
+
+// resolveDataPath returns the DataDir-relative path that p, opened through
+// root, reaches: it follows each symlink in root as os.Root does, putting a
+// relative target in place of the link and taking ".." as the parent of
+// the path resolved so far. From the first name it cannot resolve (missing,
+// unreadable, a link that is absolute, loops or leaves root), it keeps the
+// rest of p as written.
+func resolveDataPath(root *os.Root, p string) string {
+	var done []string
+	todo := strings.Split(filepath.ToSlash(p), "/")
+	for links := 0; len(todo) > 0; {
+		name := todo[0]
+		todo = todo[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(done) == 0 {
+				return filepath.Join(append([]string{name}, todo...)...)
+			}
+			done = done[:len(done)-1]
+			continue
+		}
+		cur := filepath.Join(filepath.Join(done...), name)
+		info, err := root.Lstat(cur)
+		if err == nil && info.Mode()&os.ModeSymlink == 0 {
+			done = append(done, name)
+			continue
+		}
+		target := ""
+		if err == nil && links < maxDataLinks {
+			target, err = root.Readlink(cur)
+		}
+		if err != nil || target == "" || filepath.IsAbs(target) {
+			return filepath.Join(append([]string{cur}, todo...)...)
+		}
+		links++
+		todo = append(strings.Split(filepath.ToSlash(target), "/"), todo...)
+	}
+	return filepath.Join(done...)
 }
 
 // DefaultIgnitionFile is the Butane template (relative to DataDir) used when
@@ -394,8 +550,8 @@ const DefaultBuiltin = "hostname,update,booted,sshkeys,health,wol"
 
 // Values for DoInstallClearOn: clear a host's pending doInstall when it
 // fetches its Ignition config, only once it POSTs /booted, or (Bluefin) on
-// the first /booty.ipxe fetch at least InstallMinDuration after the install
-// stanza was served.
+// the install unit's success report, else the first netboot UKI fetch at
+// least InstallMinDuration after the install boot was served.
 const (
 	ClearOnIgnition = "ignition"
 	ClearOnBooted   = "booted"
@@ -503,6 +659,7 @@ func LoadConfig() {
 	viper.SetDefault(HardwareMap, "hardware.json")
 	viper.SetDefault(TFTPPort, 69)
 	viper.SetDefault(TFTPBlockSize, 1468)
+	viper.SetDefault(TFTP, true)
 	viper.SetDefault(WebDir, "./web/dist")
 	viper.SetDefault(DoInstallClearOn, ClearOnIgnition)
 	viper.SetDefault(Builtin, DefaultBuiltin)
@@ -555,6 +712,12 @@ func LoadConfig() {
 	viper.SetDefault(AutopilotIssues, "")
 	viper.SetDefault(AutopilotIssueTitlePrefix, "")
 	viper.SetDefault(RebootSSHKey, "")
+	viper.SetDefault(Platform, PlatformOff)
+	viper.SetDefault(Auth, "")
+	viper.SetDefault(OIDCGroupsClaim, "groups")
+	viper.SetDefault(AuthSessionTTL, 12*time.Hour)
+	viper.SetDefault(FleetConsoleIdleTimeout, 15*time.Minute)
+	viper.SetDefault(FleetConsoleMaxDuration, 2*time.Hour)
 }
 
 func bindEnv(key, env string) {

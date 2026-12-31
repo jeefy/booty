@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "report": {
+    "image": "ttl.sh/booty-lab-0123456789abcdef-signed:2h",
+    "state": "done",
+    "startedAt": "2026-12-21T19:00:00Z",
+    "checkedAt": "2026-12-21T19:01:12Z",
+    "policy": {
+      "severityThreshold": "CRITICAL",
+      "publicKeys": [
+        "sha256:ca0ffbadd80eead8"
+      ]
+    },
+    "vulnerabilities": {
+      "counts": {},
+      "total": 0,
+      "digest": "ttl.sh/booty-lab-0123456789abcdef-signed@sha256:0300d9675433e4acdb04143184f75bc0a51dc8768b98fed5ccfd7fe2235f11f3"
+    },
+    "signature": {
+      "checked": true,
+      "verified": true,
+      "signer": "key[0]"
+    },
+    "decision": {
+      "blocked": false
+    },
+    "pinnedImage": "ttl.sh/booty-lab-0123456789abcdef-signed@sha256:0300d9675433e4acdb04143184f75bc0a51dc8768b98fed5ccfd7fe2235f11f3"
+  }
+}

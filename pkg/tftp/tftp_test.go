@@ -577,3 +577,26 @@ func TestOpenRequestDeniesPrivateTrees(t *testing.T) {
 		readAll(t, r)
 	}
 }
+
+// TestOpenRequestDeniesLocalPathVolumes checks that TFTP does not serve the
+// local-path PersistentVolumes homelab hosts keep in <dataDir>/local-path
+// (S7).
+func TestOpenRequestDeniesLocalPathVolumes(t *testing.T) {
+	dir := setupDataDir(t)
+	p := filepath.Join(dir, "local-path", "pvc-1_gitea_gitea-data", "gitea.db")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(Config{})
+	for _, name := range []string{"local-path/pvc-1_gitea_gitea-data/gitea.db", "sub/../local-path/pvc-1_gitea_gitea-data/gitea.db", "./local-path/pvc-1_gitea_gitea-data/gitea.db"} {
+		if r, err := h.open(name); err == nil {
+			readAll(t, r)
+			t.Errorf("%s must not be served over TFTP", name)
+		} else if !strings.Contains(err.Error(), "is not served") {
+			t.Errorf("%s: error %q, want the deny list's \"is not served\"", name, err)
+		}
+	}
+}

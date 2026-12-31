@@ -11,13 +11,22 @@ Usage:
   booty [command]
 
 Available Commands:
-  completion  Generate the autocompletion script for the specified shell
-  help        Help about any command
-  init        Create a data directory with a starter Butane template and an empty hardware map
-  node-reboot Reboot (or, with --poweroff, power off) the host this runs on: sync, then SIGRTMIN+5 (or +4) to PID 1
+  completion      Generate the autocompletion script for the specified shell
+  deploy-watchdog Auto-revert recent Renovate commits that leave an Argo CD application degraded
+  help            Help about any command
+  init            Create a data directory with a starter Butane template and an empty hardware map
+  node-reboot     Reboot (or, with --poweroff, power off) the host this runs on: sync, then SIGRTMIN+5 (or +4) to PID 1
+  pr-gate         Evaluate open Renovate PRs for soak periods, hold labels, and stalled automerge
 
 Flags:
       --allowUnverifiedFedoraRPMs          Install unpinned Fedora RPMs even when their repository metadata cannot verify them
+      --auth string                        API authentication: 'oidc' (login through --oidcIssuer; required roles enforced on every API route) or 'none' (anyone who reaches the port may do anything; logs a warning). Empty is 'oidc' when --oidcIssuer is set, else 'none'. See docs/auth.md
+      --authAdmins strings                 Groups (or user:<name>, or *) mapped to the admin role
+      --authDefaultRole string             Role of an authenticated user matching no mapping: none, viewer, operator or admin (default "none")
+      --authOperators strings              Groups (or user:<name>, or *) mapped to the operator role
+      --authPublicURL string               External base URL of Booty (https://booty.example); sets the OIDC redirect URI and the Secure cookie flag. Empty derives it from each request
+      --authSessionTTL duration            Lifetime of a web UI login session (default 12h0m0s)
+      --authViewers strings                Groups (or user:<name>, or *) mapped to the viewer role
       --autoRegister string                Register unknown MACs on their first /booty.ipxe or /ignition.json fetch (bluefin: their first UEFI HTTP Boot netboot UKI fetch, which ProxyDHCP then offers every unknown x86-64 HTTP Boot client) as this OS (flatcar, coreos or bluefin) instead of sending them to the brig; empty disables
       --autopilot string                   Self-healing upgrades: 'off', 'guard' (health gate, retry, downgrade to lastGood and fleet hold for every OS; rollout order unchanged) or 'full' (guard plus the Bluefin canary-serial rollout, timeout/retry, quarantine and skip-to-next). Reboots go through kured when it runs in the cluster, else --rebootSSHKey, else the Kubernetes API (default "off")
       --autopilotCooldown duration         Minimum time between the starts of two waves of the same OS (the non-canary hosts move together into the newest soaked release). 0 disables the cooldown
@@ -49,7 +58,7 @@ Flags:
       --crictlVersion string               cri-tools release installed by the kubeadm-worker profile; defaults to the --k8sVersion minor with patch 0 (cri-tools tags once per minor, e.g. v1.34.0)
       --dataDir string                     Directory to store stateful data (default "/data")
       --debug                              Enable debug logging
-      --doInstallClearOn string            When to clear a host's pending doInstall: 'ignition' (first Ignition fetch; Bluefin: the bluefin-node.ign carrying the install unit), 'booted' (only on POST /booted from the installed system; Bluefin behaves like 'next-boot') or 'next-boot' (Bluefin: the first netboot UKI fetch at least --installMinDuration after the install boot was served; other OSes behave like 'booted'). A Bluefin host whose doInstall clears becomes mode installed (default "ignition")
+      --doInstallClearOn string            When to clear a host's pending doInstall: 'ignition' (first Ignition fetch; Bluefin: the bluefin-node.ign carrying the install unit), 'booted' (only on POST /booted from the installed system; Bluefin behaves like 'next-boot') or 'next-boot' (Bluefin: the install unit's success report, else the first netboot UKI fetch at least --installMinDuration after the install boot was served; other OSes behave like 'booted'). A Bluefin host whose doInstall clears becomes mode installed (default "ignition")
       --efiBootloader string               iPXE build ProxyDHCP hands x86-64 UEFI clients: 'ipxe' (ipxe.efi, iPXE's own NIC drivers) or 'snponly' (snponly.efi, the firmware's network stack); HTTP Boot clients get the matching signed shim (ipxe-shimx64.efi / snponly-shimx64.efi) (default "ipxe")
       --fedoraGrubVersion string           Fedora grub2-efi-x64 package version (e.g. 2.12-64.fc44) whose grubx64.efi is served next to the Fedora shim; sha256 pinned in code for the default (default "2.12-64.fc44")
       --fedoraMirrorURL string             Fedora mirror root (…/pub/fedora/linux) for shim/GRUB RPMs (default "https://dl.fedoraproject.org/pub/fedora/linux")
@@ -58,24 +67,36 @@ Flags:
       --flatcarArchitecture string         Architecture to use for the Flatcar downloads (default "amd64")
       --flatcarChannel string              Flatcar channel to look for updates, or 'none' to neither track nor download Flatcar (its hosts are refused) (default "stable")
       --flatcarVersion string              Pin a specific Flatcar version (e.g. 3815.2.0). When empty, tracks the latest version on the configured channel
+      --fleetConsoleIdleTimeout duration   Close a fleet device console after this long without input or output (default 15m0s)
+      --fleetConsoleMaxDuration duration   Close a fleet device console after this long regardless of activity (default 2h0m0s)
       --githubAPIURL string                GitHub REST API base URL (GitHub Enterprise: https://host/api/v3) (default "https://api.github.com")
       --githubDownloadURL string           Base URL GitHub release assets are downloaded from (default "https://github.com")
       --githubToken string                 GitHub token sent as a bearer token to the releases API (raises the unauthenticated 60 requests/hour limit; no scopes needed) and, with --autopilotIssues, used to file autopilot reports as issues (needs issues:write on that repository)
   -h, --help                               help for booty
       --hostnameTemplate string            Go template for auto-registered hostnames; fields: .MAC, .MACSuffix (last 3 bytes hex), .MACFlat (12 hex), .IP (default "node-{{ .MACSuffix }}")
       --httpPort int                       Port to use for the HTTP server (default 8080)
-      --installMinDuration duration        Minimum time between a Bluefin install boot and the netboot UKI fetch that counts as 'install finished' for --doInstallClearOn=next-boot/booted; earlier fetches install again (default 3m0s)
+      --installMinDuration duration        Minimum time between a Bluefin install boot and the netboot UKI fetch that counts as 'install finished' for --doInstallClearOn=next-boot/booted when the install unit's success report did not arrive; earlier fetches install again (default 3m0s)
       --joinString string                  The kubeadm join string to use to auto-join to a K8s cluster (kubeadm join 192.168.1.10:6443 --token TOKEN --discovery-token-ca-cert-hash sha256:SHA_HASH)
       --joinStringFile string              File holding the kubeadm join string (e.g. a mounted Secret); re-read on every render and wins over --joinString
       --joinTokenTTL duration              Lifetime of bootstrap tokens minted through the Kubernetes API (--kubeadmJoin=auto, k0s worker tokens); expired ones are deleted on the --updateSchedule tick (default 1h0m0s)
       --k0sTokenFile string                File holding a pre-made k0s worker join token for an external k0s control plane; the fallback when --kubeconfig is not set or minting fails
-      --k0sVersion string                  k0s release Flatcar/CoreOS hosts download to /opt/bin/k0s under --clusterDistribution=k0s (sha256-verified; the default is pinned in code and matches Bluefin Server's /usr/bin/k0s, other versions are checked against the release's sha256sums.txt) (default "v1.36.4+k0s.0")
+      --k0sVersion string                  k0s release Flatcar/CoreOS hosts download to /opt/bin/k0s under --clusterDistribution=k0s (sha256-verified; the default is pinned in code and matches Bluefin Server's /usr/bin/k0s, other versions, v1.36 or later, are checked against the release's sha256sums.txt) (default "v1.36.4+k0s.0")
       --k8sVersion string                  Kubernetes release installed by the kubeadm-worker profile (default "v1.34.3")
       --kubeadmJoin string                 Where the kubeadm join string comes from: 'static' (--joinString/--joinStringFile) or 'auto' (mint a short-lived bootstrap token through the Kubernetes API on every boot: in-cluster, via --kubeconfig, or with Booty's own CA when --controlPlane=managed) (default "static")
       --kubeconfig string                  Kubeconfig for talking to an external control plane from outside the cluster: minting join tokens (kubeadm with --kubeadmJoin=auto, k0s worker tokens always) and the autopilot's cluster client
       --kubeletUnitsURL string             Base URL the kubeadm-worker profile fetches kubelet/kubelet.service and kubeadm/10-kubeadm.conf from (pin or mirror it) (default "https://raw.githubusercontent.com/kubernetes/release/master/cmd/krel/templates/latest")
       --ociGC                              No-op kept so an old command line still starts (default true) (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
       --ociGCEmpty                         No-op kept so an old command line still starts (DEPRECATED: the OCI image cache was removed; the flag does nothing and goes away in the next release)
+      --oidcCAFile string                  PEM file of CA certificates Booty trusts for --oidcIssuer on top of the system roots (an issuer behind a private CA, such as the bundled Dex)
+      --oidcCLIClientID string             OIDC public client bootyctl uses for the device flow (default --oidcClientID); bearer ID tokens must be issued to one of the two
+      --oidcClientID string                OIDC client ID of the web UI (redirect URI <authPublicURL>/auth/callback)
+      --oidcClientSecret string            OIDC client secret of the web UI client (prefer --oidcClientSecretFile)
+      --oidcClientSecretFile string        File holding the OIDC client secret
+      --oidcGroupsClaim string             ID token claim holding the user's groups (default "groups")
+      --oidcIssuer string                  OIDC issuer URL (Dex, Authentik, Keycloak, Google, ...)
+      --oidcScopes strings                 Scopes requested at login (default openid,profile,email,groups)
+      --oidcUsernameClaim string           ID token claim used as the username (default email, then preferred_username, name, sub)
+      --platform string                    Homelab platform mode: 'off' (classic PXE server), 'solo' (single-node homelab), or 'fleet' (multi-node cluster). Solo -> fleet is one-way; persisted fleet state stays fleet when started with --platform=solo, and saved solo or fleet state stays on when started with --platform=off (default "off")
       --podCIDR string                     Pod network CIDR of the cluster (default "10.244.0.0/16")
       --profile string                     Node profile appended to the builtin Ignition fragment for flatcar/coreos hosts: '' or 'kubeadm-worker' (CNI plugins, kubeadm/kubelet/kubectl/crictl, kubelet units, kubeadm join on every boot); bluefin workers get the same join through the kubeadm sysext in their node Ignition
       --proxyDHCP                          EXPERIMENTAL: answer PXE clients as a ProxyDHCP server (UDP 67 + 4011) so the network's DHCP server needs no next-server/filename
@@ -91,6 +112,7 @@ Flags:
       --serviceCIDR string                 Service network CIDR of the cluster (default "10.96.0.0/12")
       --sshAuthorizedKeys strings          SSH public key added to the 'core' user by the sshkeys builtin (repeatable)
       --sshAuthorizedKeysFile string       File with SSH public keys (one per line) added to the 'core' user by the sshkeys builtin
+      --tftp                               Serve the iPXE bootloaders and booty.ipxe over TFTP on --tftpPort; false starts no TFTP server (UEFI HTTP Boot only, or another TFTP server) (default true)
       --tftpBlockSize int                  TFTP block size to negotiate with clients (default 1468)
       --tftpPort int                       UDP port to use for the TFTP server (default 69)
       --updateSchedule string              Cron schedule for the Flatcar/CoreOS/Bluefin version checks (default "*/5 * * * *")
@@ -99,7 +121,7 @@ Flags:
 Use "booty [command] --help" for more information about a command.
 ```
 
-Every flag can also be set through the environment as `BOOTY_<FLAGNAME>` (upper-cased, e.g. `BOOTY_SERVERIP=192.168.1.10`, `BOOTY_JOINSTRING=...`, `BOOTY_PROFILE=kubeadm-worker`). The older `IGNITION_FILE`, `HARDWARE_MAP` and `FLATCAR_VERSION_PIN` names still work.
+Every flag can also be set through the environment as `BOOTY_<FLAGNAME>` (upper-cased, e.g. `BOOTY_SERVERIP=192.168.1.10`, `BOOTY_JOINSTRING=...`, `BOOTY_PROFILE=kubeadm-worker`). The older `IGNITION_FILE`, `HARDWARE_MAP` and `FLATCAR_VERSION_PIN` names still work. The list flags `--authAdmins`, `--authOperators`, `--authViewers` and `--oidcScopes` take comma- or space-separated values through the environment (`BOOTY_AUTHADMINS=user:me@home.lan,homelab-admins`). `BOOTY_SSHAUTHORIZEDKEYS` holds one or more whole keys separated by commas or newlines, for example `BOOTY_SSHAUTHORIZEDKEYS=ssh-ed25519 AAAA... admin@ws1,ssh-ed25519 AAAA... admin@ws2`; the spaces inside a key are kept.
 
 `--serverIP` is the address booting machines use to reach Booty. When left empty it is autodetected at startup from the default route (logged as `serverIP autodetected`). Set it explicitly whenever that address is not what clients should use -- behind a MetalLB/keepalived VIP, a NAT or a hostPort mapping the node IP is the wrong answer. `--serverHttpPort` only matters when clients reach Booty on a different port than it listens on (port mapping); it defaults to `--httpPort`, and `:80` is omitted from generated URLs.
 
@@ -123,7 +145,7 @@ Release downloads retry three times with exponential backoff and resume partial 
               "hosts":[{"mac":"aa:bb:cc:dd:ee:01","hostname":"n1","name":"config/n1.yaml"}]}}
 ```
 
-* `settings` lists every flag, sorted by key, with its effective value rendered as a string and its `source`: `flag` when it was passed on the command line, `env` when `BOOTY_<FLAG>` (or one of the legacy `IGNITION_FILE`/`HARDWARE_MAP`/`FLATCAR_VERSION_PIN` names) is set, otherwise `default`. Values Booty computes itself -- the autodetected `serverIP`, the derived `serverHttpPort`, the build stamp -- count as `default`. `joinString` and `githubToken` are always `redacted:true` and shown as `••••` when non-empty (empty stays empty); `joinStringFile` is a path, not the secret, and is shown as-is.
+* `settings` lists every flag, sorted by key, with its effective value rendered as a string and its `source`: `flag` when it was passed on the command line, `env` when `BOOTY_<FLAG>` (or one of the legacy `IGNITION_FILE`/`HARDWARE_MAP`/`FLATCAR_VERSION_PIN` names) is set, otherwise `default`. Values Booty computes itself -- the autodetected `serverIP`, the derived `serverHttpPort`, the build stamp -- count as `default`. `joinString`, `githubToken` and `oidcClientSecret` are always `redacted:true` and shown as `••••` when non-empty (empty stays empty); `joinStringFile` is a path, not the secret, and is shown as-is. With `--oidcIssuer`, a viewer or an operator also gets each of `authAdmins`, `authOperators` and `authViewers` as `••••` with `redacted:true` when it is set; an empty one stays empty, with `redacted:false`. Admins, and every caller under `--auth=none`, get the lists ([auth.md](auth.md#roles)).
 * `templates.default` is `--ignitionFile`; `source` is `embedded` while the file does not exist and Booty renders its built-in minimal template, `file` otherwise. `templates.hosts` lists registered hosts with their own `ignitionFile`.
 * `writable` says whether saving the template from the UI would work. Booty probes the file (opened for writing and closed, never modified) or, for a missing file, its directory. When the probe fails the response carries `readOnlyReason`, e.g. `"/data/config/ignition.yaml is read-only (read-only file system)"`.
 
@@ -131,10 +153,10 @@ The template editor behind it:
 
 | Endpoint | Does |
 |---|---|
-| `GET /config/template?name=config/ignition.yaml` | Returns `{name, source, writable, readOnlyReason?, content}`. `name` defaults to `--ignitionFile`; it must be a relative path inside `--dataDir` ending in `.yaml`, `.yml` or `.bu`, and may not name `hardware.json`, the pin file or temp files (400). A missing file is a 404, except for the default template, which returns the embedded Butane with `source:"embedded"`. |
+| `GET /config/template?name=config/ignition.yaml` | Returns `{name, source, writable, readOnlyReason?, content}`. `name` defaults to `--ignitionFile`; it must be a relative path inside `--dataDir` ending in `.yaml`, `.yml` or `.bu`, and may not name a file `/data/` never serves: `hardware.json`, the pin file, temp files, or anything under `registry/`, `cluster/`, `auth/`, `platform/`, `bin/`, `libexec/` or `local-path/` (400). A missing file is a 404, except for the default template, which returns the embedded Butane with `source:"embedded"`. A template larger than 1 MiB is a 500. |
 | `POST /config/template/validate` | Body `{"name","content","mac"?}`. Renders the template exactly like a boot would and translates it with Butane; answers `{"ok","ignition","entries":[{"kind":"warning|error","message"}]}` with HTTP 200 even when the template is broken (`ok:false`). With `mac` the registered host's hostname/image are used (404 if unknown); without it a dummy host (`example`, `00:00:00:00:00:00`) stands in. `{{ .JoinString }}` is the static join string; with `--kubeadmJoin=auto` it is the placeholder `kubeadm join <auto>` -- validation never mints a token. |
 | `PUT /config/template` | Body `{"name","content"}`. Validates with the dummy host first (`400 {"error":"template does not validate","entries":[...]}`), refuses read-only targets (`409 {"error":"template is read-only","reason":"..."}`), then writes the file atomically inside `--dataDir`, logs `Ignition template saved via API` with name and size, and answers like the GET. Never writes outside `--dataDir`. |
 
 **GitOps and ConfigMap mounts.** If `/data/config/` is a Kubernetes ConfigMap (as in [examples/k8s.yaml](../examples/k8s.yaml)) or otherwise mounted read-only, the view still works but shows `writable:false` with the reason, the UI disables saving, and a `PUT` is answered with 409 -- edit the source of truth (Git, the ConfigMap) instead. Validation is always available.
 
-**Trust model.** The editor has no authentication, like the rest of Booty (see [Trust model](trust-model.md#trust-model)): anyone who can reach the HTTP port can read the effective configuration (secrets redacted) and, on a writable data directory, replace the Butane template every host boots with. Keep the port on the boot VLAN or mount the template read-only if that is not acceptable.
+**Trust model.** Without `--oidcIssuer` the editor has no authentication, like the rest of Booty (see [Trust model](trust-model.md#trust-model)): anyone who can reach the HTTP port can read the effective configuration (secrets redacted) and, on a writable data directory, replace the Butane template every host boots with. Keep the port on the boot VLAN or mount the template read-only if that is not acceptable. With `--oidcIssuer`, reading the effective configuration and the templates (`GET /config` and `GET /config/template`) needs the viewer role, and so does `POST /config/template/validate`, which changes nothing; replacing the template (`PUT /config/template`) needs the operator role ([Roles](auth.md#roles)).

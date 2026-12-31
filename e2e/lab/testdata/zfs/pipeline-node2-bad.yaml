@@ -1,0 +1,17 @@
+# Phase 3: the same transfer, but lab-repl-ssh-bad pins a host key node2
+# does not have. The agent must refuse to connect.
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSReplicationPipeline
+metadata:
+  name: lab-node2-bad
+  namespace: booty-zfs
+spec:
+  source:
+    nodeName: node1
+    dataset: tank/data
+  target:
+    nodeName: node2
+    dataset: backup/tank-data-bad
+    ssh:
+      secretName: lab-repl-ssh-bad
+  schedule: "* * * * *"

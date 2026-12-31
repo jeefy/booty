@@ -1,0 +1,11 @@
+# Phase 4: the parent of democratic-csi's detached snapshots
+# (--snapshot-parent-dataset tank/k8s-snapshots).
+apiVersion: storage.bluefin.io/v1alpha1
+kind: ZFSDataset
+metadata:
+  name: tank-k8s-snapshots
+spec:
+  nodeName: node1
+  poolRef: tank
+  path: tank/k8s-snapshots
+  type: filesystem

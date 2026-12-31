@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jeefy/booty/pkg/auth"
+	"github.com/jeefy/booty/pkg/fleet"
+	"github.com/jeefy/booty/pkg/imagecheck"
+	"github.com/jeefy/booty/pkg/zfs/service"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -15,13 +19,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/jeefy/booty/pkg/alerts"
 	"github.com/jeefy/booty/pkg/autopilot"
+	"github.com/jeefy/booty/pkg/catalog"
 	"github.com/jeefy/booty/pkg/cluster"
 	"github.com/jeefy/booty/pkg/config"
 	"github.com/jeefy/booty/pkg/hardware"
 	"github.com/jeefy/booty/pkg/kubeadm"
+	"github.com/jeefy/booty/pkg/monitor"
+	"github.com/jeefy/booty/pkg/platform"
 	"github.com/jeefy/booty/pkg/power"
 	"github.com/jeefy/booty/pkg/tftp"
 	"github.com/spf13/viper"
@@ -84,7 +94,9 @@ func remoteIP(r *http.Request) string {
 type Options struct {
 	// Context is the app lifetime: it bounds background work a handler
 	// starts that outlives its request (the Flatcar check after a pin
-	// change). nil means context.Background().
+	// change) and the loop that keeps the renovate/booty-notify-token Secret
+	// current (reconcileNotifyToken). nil means context.Background() for the
+	// Flatcar check and starts no Secret loop.
 	Context   context.Context
 	WebFS     fs.FS
 	WebDir    string
@@ -100,6 +112,26 @@ type Options struct {
 	// Power answers GET /power and the power actions; nil serves the
 	// recorded states read-only and refuses actions.
 	Power *power.Tracker
+	// Platform manages the off/solo/fleet mode state machine and fleet
+	// enrollment tokens; nil reads as platform mode off.
+	Platform *platform.Manager
+	// Catalog manages curated presets, Artifact Hub search, custom Helm repos,
+	// and GitOps-backed installed apps.
+	Catalog *catalog.Manager
+	// Alerts manages alert receivers, rule packs, AlertmanagerConfig sync, and
+	// the unified notification bus.
+	Alerts *alerts.Manager
+	// Monitor runs the lightweight built-in cluster health evaluator and 60m
+	// Argo CD application health ring buffer in lite monitoring mode.
+	Monitor *monitor.Monitor
+	// Auth authenticates API requests; nil is --auth=none.
+	Auth *auth.Authenticator
+	// NotifyToken is the bearer token /alerts/notify requires and
+	// /monitor/apps/<app>/history accepts (the pr-gate and deploy-watchdog
+	// jobs read it from the renovate/booty-notify-token Secret). "" refuses
+	// every notify. With a Context and a Platform that is not off, NewHandler
+	// also keeps a non-empty token in the Secret (reconcileNotifyToken).
+	NotifyToken string
 }
 
 func uiFileSystem(o Options) http.FileSystem {
@@ -118,13 +150,75 @@ func uiFileSystem(o Options) http.FileSystem {
 // globals. NewHandler returns one as its http.Handler.
 type Server struct {
 	// ctx is Options.Context, for work that outlives a request.
-	ctx            context.Context
-	pilot          *autopilot.Autopilot
-	powerTracker   *power.Tracker
-	clusterManager *cluster.Manager
-	joinMinter     *kubeadm.Minter
-	nowFunc        func() time.Time
-	handler        http.Handler
+	ctx context.Context
+	// bootstrapRunning single-flights POST /platform/bootstrap.
+	bootstrapRunning atomic.Bool
+	// pruneWaiting single-flights the background PruneAfterAppDeletion.
+	pruneWaiting atomic.Bool
+	// pruneWait overrides how that waiter waits and prunes (tests only).
+	pruneWait func(context.Context, platform.BootstrapConfig) error
+	// amDo overrides the Alertmanager transport (tests only).
+	amDo amDoer
+	// promDo overrides the Prometheus transport (tests only).
+	promDo          promDoer
+	pilot           *autopilot.Autopilot
+	powerTracker    *power.Tracker
+	clusterManager  *cluster.Manager
+	platformManager *platform.Manager
+	catalogManager  *catalog.Manager
+	alertsManager   *alerts.Manager
+	monitorService  *monitor.Monitor
+	joinMinter      *kubeadm.Minter
+	// zfsSvc overrides the ZFS service (tests only).
+	zfsSvc *service.Service
+	// fleetOverride replaces the flightctl client (tests only).
+	fleetOverride *fleet.Client
+	// consoleIdle/consoleMax override the console timeouts (tests).
+	consoleIdle, consoleMax time.Duration
+	fleetCache              fleetClientCache
+	// imageChecks runs Trivy/Cosign checks for fleet rollouts (lazy).
+	imageChecks     *imagecheck.Service
+	imageChecksOnce sync.Once
+	// imageCheckPolicy overrides the platform's policy (tests only).
+	imageCheckPolicyOverride *imagecheck.Policy
+	bundles                  bundleStore
+	auth                     *auth.Authenticator
+	notifyToken              string
+	nowFunc                  func() time.Time
+	handler                  http.Handler
+	// consoles and streams cap concurrent console WebSockets and SSE
+	// streams so a reconnect loop cannot exhaust file descriptors.
+	consoles, streams slots
+}
+
+// Caps on long-lived connections (per Booty process).
+const (
+	maxConsoleSessions = 16
+	maxStreams         = 64
+)
+
+// slots is a non-blocking counting semaphore.
+type slots struct{ n atomic.Int32 }
+
+func (l *slots) acquire(limit int32) bool {
+	if l.n.Add(1) > limit {
+		l.n.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (l *slots) release() { l.n.Add(-1) }
+
+// withSlot runs fn holding one of limit slots, or answers 429.
+func withSlot(w http.ResponseWriter, l *slots, limit int32, what string, fn func()) {
+	if !l.acquire(limit) {
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many concurrent %s (max %d)", what, limit))
+		return
+	}
+	defer l.release()
+	fn()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -143,9 +237,30 @@ func NewHandler(o Options) http.Handler {
 	serverCreated(s)
 	s.setJoinMinter(o.Minter)
 	s.setClusterManager(o.Cluster)
+	s.setPlatformManager(o.Platform)
+	s.catalogManager = o.Catalog
+	s.alertsManager = o.Alerts
+	s.monitorService = o.Monitor
 	s.setAutopilot(o.Autopilot)
 	s.setPowerTracker(o.Power)
+	s.auth = o.Auth
+	s.notifyToken = o.NotifyToken
+	// The notify token Secret is platform state: with the platform off (or no
+	// platform manager) Booty must not write that Secret to the cluster (S2).
+	if o.Context != nil && s.notifyToken != "" && o.Platform != nil && o.Platform.Mode() != platform.ModeOff {
+		go s.reconcileNotifyToken(5 * time.Minute)
+	}
+	if s.auth == nil {
+		s.auth, _ = auth.New(auth.Config{Mode: auth.ModeNone}, nil)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/auth/login", s.auth.HandleLogin)
+	mux.HandleFunc("/auth/callback", s.auth.HandleCallback)
+	mux.HandleFunc("/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("/auth/me", s.handleAuthMe)
+	mux.HandleFunc("/auth/config", s.handleAuthConfig)
+	mux.HandleFunc("/auth/settings", s.handleAuthSettings)
+	mux.HandleFunc("/auth/audit", s.handleAuthAudit)
 	mux.HandleFunc("/", handleRoot)
 	mux.HandleFunc("/healthz", handleHealthz)
 	mux.HandleFunc("/ignition.json", s.handleIgnitionRequest)
@@ -168,11 +283,31 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("/config/template/validate", handleConfigTemplateValidateRequest)
 	mux.HandleFunc("/cluster", s.handleClusterRequest)
 	mux.HandleFunc("/cluster/ready", handleClusterReadyRequest)
+	mux.HandleFunc("/cluster/kubeconfig", s.handleClusterKubeconfigRequest)
+	mux.HandleFunc("/cluster/taint-control-plane", s.handleClusterTaintControlPlaneRequest)
+	mux.HandleFunc("/platform/status", s.handlePlatformStatusRequest)
+	mux.HandleFunc("/platform/promote", s.handlePlatformPromoteRequest)
+	mux.HandleFunc("/platform/mode", s.handlePlatformModeRequest)
+	mux.HandleFunc("/platform/bootstrap", s.handlePlatformBootstrapRequest)
+	mux.HandleFunc("/platform/config", s.handlePlatformConfigRequest)
+	mux.HandleFunc("/apps", s.handleAppsRequest)
+	mux.HandleFunc("/apps/", s.handleAppsSubrouteRequest)
+	mux.HandleFunc("/alerts/", s.handleAlertsRequest)
+	mux.HandleFunc("/monitor/", s.handleMonitorRequest)
+	mux.HandleFunc("/fleet/token", s.handleFleetTokenRequest)
+	mux.HandleFunc("/fleet/enroll", s.handleFleetEnrollRequest)
+	mux.HandleFunc("/fleet/k0s", s.handleFleetK0sRequest)
+	mux.HandleFunc("/fleet/join.sh", s.handleFleetJoinScriptRequest)
 	mux.HandleFunc("/autopilot", s.handleAutopilotRequest)
 	mux.HandleFunc("/autopilot/", s.handleAutopilotRequest)
 	mux.HandleFunc("/power", s.handlePowerRequest)
 	mux.HandleFunc("/power/", s.handlePowerRequest)
 	mux.HandleFunc("/storage", handleStorageRequest)
+	mux.HandleFunc("/api/fleet/status", s.handleFleetStatus)
+	mux.HandleFunc("/api/fleet/", s.handleFleetAPI)
+	mux.HandleFunc("/fleet/bundle/", s.handleFleetBundleDownload)
+	mux.HandleFunc("/api/zfs", s.handleZFS)
+	mux.HandleFunc("/api/zfs/", s.handleZFS)
 	mux.Handle("/data/", http.StripPrefix("/data/", newDataHandler(viper.GetString(config.DataDir))))
 	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(uiFileSystem(o))))
 
@@ -181,7 +316,7 @@ func NewHandler(o Options) http.Handler {
 	// unclean paths such as /boot/sb//ipxe.efi with a 301. Both handlers
 	// clean the path themselves.
 	boot := bootHandler{files: o.BootFiles, secureBootDir: config.SecureBootPath()}
-	s.handler = logRequest(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.handler = logRequest(s.auth.Middleware(s.routeRole, auditTarget, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, bootPathPrefix) {
 			boot.ServeHTTP(w, r)
 			return
@@ -191,7 +326,7 @@ func NewHandler(o Options) http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	return s
 }
 
@@ -251,8 +386,9 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // dataHandler serves DataDir read-only over /data/: no directory listings,
-// and Booty's own state files (hardware map, pin, temp files, a leftover
-// registry/ blob cache, the cluster CA and tokens) are hidden.
+// and every path config.DeniedDataPath denies (hardware map, pin, temp
+// files, and the registry/, cluster/, platform/, auth/, bin/, libexec/ and
+// local-path/ trees, in any letter case and through symlinks) is hidden.
 type dataHandler struct {
 	root  *os.Root
 	files http.Handler
@@ -269,8 +405,18 @@ func newDataHandler(dir string) http.Handler {
 	return &dataHandler{root: root, files: http.FileServerFS(root.FS())}
 }
 
+// deniedDataPath is config.DeniedDataPath in the data dir as it is now, for
+// callers that open no root of their own: the template editor and the
+// ignitionFile check of /register.
 func deniedDataPath(p string) bool {
-	return config.DeniedDataPath(p)
+	root, err := os.OpenRoot(viper.GetString(config.DataDir))
+	if err != nil {
+		// Only the name can be checked here. A template read checks
+		// again with the root it opens.
+		return config.DeniedDataPath(nil, p)
+	}
+	defer config.CloseQuietly(root, "data root")
+	return config.DeniedDataPath(root, p)
 }
 
 func (h *dataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -278,11 +424,11 @@ func (h *dataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if deniedDataPath(r.URL.Path) {
+	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if config.DeniedDataPath(h.root, rel) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	info, err := h.root.Stat(rel)
 	if err != nil || info.IsDir() {
 		writeError(w, http.StatusNotFound, "not found")

@@ -93,3 +93,28 @@ export function fleetSummary(data: BootyData, info: Info): FleetSummary {
     fromServer: true
   }
 }
+
+export const TELEMETRY_CONFIG_NAME = 'booty-telemetry'
+
+type TemplateSpec = { config?: Array<Record<string, unknown>> } & Record<string, unknown>
+
+/** Whether a fleet template carries Booty's telemetry config provider. */
+export function hasTelemetry(f: { spec?: { template?: { spec?: unknown } } }): boolean {
+  const spec = f.spec?.template?.spec as TemplateSpec | undefined
+  return (spec?.config ?? []).some((c) => c.name === TELEMETRY_CONFIG_NAME)
+}
+
+/** Adds (provider set) or removes Booty's telemetry provider in place. */
+export function setTelemetry(
+  f: { spec?: { template?: { spec?: unknown } } },
+  provider: Record<string, unknown> | null
+): void {
+  f.spec = f.spec ?? {}
+  f.spec.template = f.spec.template ?? {}
+  const spec = (f.spec.template.spec ?? {}) as TemplateSpec
+  const rest = (spec.config ?? []).filter((c) => c.name !== TELEMETRY_CONFIG_NAME)
+  if (provider) rest.push(provider)
+  if (rest.length) spec.config = rest
+  else delete spec.config
+  f.spec.template.spec = spec
+}
