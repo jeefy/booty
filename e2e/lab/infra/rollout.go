@@ -70,6 +70,14 @@ func staleImages(imgs []string, image string) []string {
 	return stale
 }
 
+// wantImages names image and, when it differs, its ZFS agent image.
+func wantImages(image string) string {
+	if a := platform.ZFSAgentImage(image); a != image {
+		return image + " or " + a
+	}
+	return image
+}
+
 type rolloutContainer struct {
 	Image string `json:"image"`
 }
@@ -326,7 +334,7 @@ func inClusterRollout(list []byte, image string, gone []string) (rollout, error)
 		var del []rolloutPod
 		switch stale := staleImages(imgs, image); {
 		case len(stale) > 0:
-			w.why = []string{"runs " + strings.Join(stale, " and ") + ", want " + image}
+			w.why = []string{"runs " + strings.Join(stale, " and ") + ", want " + wantImages(image)}
 		case o.Kind == "CronJob":
 			// No rollout: the next Job starts from the template.
 		case len(w.off) > 0:
@@ -387,9 +395,9 @@ func daemonSetPods(ds rolloutObject, w rolloutWorkload, pods []rolloutObject, re
 		}
 		switch {
 		case len(current) == 0 && !stale:
-			why = append(why, fmt.Sprintf("has no pod on %s running %s", node, image))
+			why = append(why, fmt.Sprintf("has no pod on %s running %s", node, wantImages(image)))
 		case len(current) > 1:
-			why = append(why, fmt.Sprintf("has %d pods on %s running %s", len(current), node, image))
+			why = append(why, fmt.Sprintf("has %d pods on %s running %s", len(current), node, wantImages(image)))
 		}
 	}
 	return why, del

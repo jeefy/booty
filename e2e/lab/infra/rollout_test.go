@@ -246,9 +246,9 @@ func TestInClusterRollout(t *testing.T) {
 			items:         []testWorkload{zfsAgent(rolloutOld, nil), renovate(rolloutOld), prGate(rolloutOld)},
 			wantWorkloads: []string{"cronjob renovate/renovate", "cronjob renovate/renovate-pr-gate", "daemonset booty-zfs/booty-zfs-agent"},
 			wantLagging: []string{
-				"cronjob renovate/renovate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
-				"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
-				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
+				"cronjob renovate/renovate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
+				"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
+				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
 			},
 		},
 		"new image rolled out": {
@@ -328,14 +328,14 @@ func TestInClusterRollout(t *testing.T) {
 		"init container on the old image": {
 			items:         []testWorkload{renovate(rolloutOld)},
 			wantWorkloads: []string{"cronjob renovate/renovate"},
-			wantLagging:   []string{"cronjob renovate/renovate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new"},
+			wantLagging:   []string{"cronjob renovate/renovate runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent"},
 		},
 		"init container and container on two old images": {
 			items: []testWorkload{{kind: "Deployment", ns: "tools", name: "two", generation: 1, replicas: intp(1),
 				initImages: []string{"10.77.0.1:5000/booty:b"}, images: []string{"10.77.0.1:5000/booty:a", rolloutNew, "10.77.0.1:5000/booty:a"},
 				status: rolledOutDeploy}},
 			wantWorkloads: []string{"deployment tools/two"},
-			wantLagging:   []string{"deployment tools/two runs 10.77.0.1:5000/booty:a and 10.77.0.1:5000/booty:b, want 10.77.0.1:5000/booty:new"},
+			wantLagging:   []string{"deployment tools/two runs 10.77.0.1:5000/booty:a and 10.77.0.1:5000/booty:b, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent"},
 		},
 		"cronjob: only the template counts": {
 			items:         []testWorkload{prGate(rolloutNew)},
@@ -348,8 +348,8 @@ func TestInClusterRollout(t *testing.T) {
 			},
 			wantWorkloads: []string{"cronjob renovate/deploy-watchdog", "cronjob renovate/renovate-pr-gate"},
 			wantLagging: []string{
-				"cronjob renovate/deploy-watchdog runs 10.77.0.1:5000/booty, want 10.77.0.1:5000/booty:new",
-				"cronjob renovate/renovate-pr-gate runs " + rolloutDigest + ", want 10.77.0.1:5000/booty:new",
+				"cronjob renovate/deploy-watchdog runs 10.77.0.1:5000/booty, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
+				"cronjob renovate/renovate-pr-gate runs " + rolloutDigest + ", want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
 			},
 		},
 		"wanted image by digest": {
@@ -375,7 +375,7 @@ func TestInClusterRollout(t *testing.T) {
 		"old zfs agent image": {
 			items:         []testWorkload{zfsAgent(rolloutOldAgent, nil)},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent"},
-			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old-zfs-agent, want 10.77.0.1:5000/booty:new"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old-zfs-agent, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent"},
 		},
 		// :latest derives no agent image (platform.ZFSAgentImage), so a
 		// latest-zfs-agent is not current.
@@ -400,7 +400,7 @@ func TestInClusterRollout(t *testing.T) {
 			},
 			gone:          []string{"node2"},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
-			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new (node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent (node2 is shut off)"},
 		},
 		"shut-off node2, controller has not seen the new template": {
 			items: []testWorkload{
@@ -433,6 +433,7 @@ func TestInClusterRollout(t *testing.T) {
 		// pod keeps a non-terminal phase and the controller creates none.
 		// The second case is more defensive still: without surge, the
 		// controller does not create n1new while n1old is terminating.
+		// The phase of n2old does not matter: daemonSetPods never reads it.
 		"defensive: shut-off node2 with a pending replacement, node1 still old": {
 			items: []testWorkload{
 				labNode("node1", zfs), labNode("node2", zfs),
@@ -467,7 +468,7 @@ func TestInClusterRollout(t *testing.T) {
 			},
 			gone:          []string{"node2"},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
-			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has no pod on node1 running 10.77.0.1:5000/booty:new (node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has no pod on node1 running 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent (node2 is shut off)"},
 		},
 		"shut-off node2, node1's new pod not ready": {
 			items: []testWorkload{
@@ -511,7 +512,7 @@ func TestInClusterRollout(t *testing.T) {
 			},
 			gone:          []string{"node2"},
 			wantWorkloads: []string{"daemonset booty-zfs/booty-zfs-agent (up to date on node1; node2 is shut off)"},
-			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has 2 pods on node1 running 10.77.0.1:5000/booty:new (node2 is shut off)"},
+			wantLagging:   []string{"daemonset booty-zfs/booty-zfs-agent has 2 pods on node1 running 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent (node2 is shut off)"},
 		},
 		"shut-off node2, node1's old zfs agent pod": {
 			items: []testWorkload{

@@ -58,10 +58,11 @@ func upgradeScript(path, staged string) string {
 // Type=simple, so `systemctl restart` returns before Booty listens. The
 // bootstrap only commits to the GitOps repo, which Argo CD applies on its
 // own poll, so it then waits until every in-cluster workload on b.Image's
-// repository runs b.Image and has rolled out (inClusterRollout), and fails
-// otherwise: the phases must test the build the report names. A DaemonSet
-// that targets a node the checkpoint left shut off never replaces its
-// pods on the other nodes, so the wait deletes those that are stale with
+// repository runs b.Image (the agent DaemonSet its ZFS agent image) and
+// has rolled out (inClusterRollout), and fails otherwise: the phases must
+// test the build the report names. A DaemonSet that targets a node the
+// checkpoint left shut off never replaces its pods on the other nodes, so
+// the wait deletes those that are stale with
 // `kubectl delete pod --wait=false` for its controller to recreate them
 // from the new template, and checks the new pods there. A node1
 // without booty.service (the phase 0 checkpoint, before `bootyctl up`) has
@@ -112,7 +113,7 @@ func UpgradeInPlace(ctx context.Context, env labenv.Env, b Build, running []stri
 	if _, err := node1.Bootyctl(ctx, "platform", "bootstrap", "--booty-image", b.Image); err != nil {
 		return notes, fmt.Errorf("re-sync the in-cluster Booty image (start over with `lab run --fresh` if the token cache on node1 has expired): %w", err)
 	}
-	notes = append(notes, "upgrade-in-place: platform bootstrap re-synced --booty-image "+b.Image)
+	notes = append(notes, "upgrade-in-place: platform bootstrap started with --booty-image "+b.Image)
 	gone := goneNodes(running)
 	var (
 		done    rollout             // the look that found nothing lagging
@@ -210,9 +211,9 @@ func goneNodes(running []string) []string {
 }
 
 // inClusterNote is the report note of a finished wait: workloads are the
-// in-cluster workloads on image's repository, which all run image, and
-// rolled maps a workload's id to the nodes where the lab deleted its stale
-// pods.
+// in-cluster workloads on image's repository, which all run image or its
+// ZFS agent image, and rolled maps a workload's id to the nodes where the
+// lab deleted its stale pods.
 func inClusterNote(image string, workloads []rolloutWorkload, rolled map[string][]string) string {
 	if len(workloads) == 0 {
 		return "upgrade-in-place: no in-cluster workload uses " + imageRepository(image)
@@ -225,5 +226,5 @@ func inClusterNote(image string, workloads []rolloutWorkload, rolled map[string]
 	for i, w := range workloads {
 		labels[i] = w.label(rolled[w.id])
 	}
-	return fmt.Sprintf("upgrade-in-place: in-cluster workloads run %s (%d %s: %s)", image, len(workloads), noun, strings.Join(labels, ", "))
+	return fmt.Sprintf("upgrade-in-place: in-cluster workloads run %s (%d %s: %s)", wantImages(image), len(workloads), noun, strings.Join(labels, ", "))
 }

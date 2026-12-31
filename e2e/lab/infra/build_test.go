@@ -77,8 +77,8 @@ func TestLabImages(t *testing.T) {
 	}
 	// :latest derives no agent tag. Never build the agent under the Booty
 	// image's own ref.
-	if ims := labImages("10.77.0.1:5000/booty:latest"); len(ims) != 1 {
-		t.Errorf("labImages(:latest) = %+v, want only the Booty image", ims)
+	if ims, want := labImages("10.77.0.1:5000/booty:latest"), []labImage{{Ref: "10.77.0.1:5000/booty:latest"}}; !slices.Equal(ims, want) {
+		t.Errorf("labImages(:latest) = %+v, want %+v (only the Booty image)", ims, want)
 	}
 }
 

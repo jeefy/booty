@@ -142,7 +142,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 	before := cluster(rolloutOld, nil, n1old, n2old)
 	synced := cluster(rolloutNew, midRollout, agentPod("n1new", "node1", rolloutNew, true, false), n2old)
 	after := cluster(rolloutNew, nil, agentPod("n1new", "node1", rolloutNew, true, false), agentPod("n2new", "node2", rolloutNew, true, false))
-	const rolledOut = "upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent)"
+	const rolledOut = "upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent)"
 
 	// Phase 6's wave B shut node2 off for good, and its Node stays until
 	// phase 7, so its old pod is not ready. Argo CD's apply of the
@@ -199,7 +199,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 				rolledOut,
 			},
 		},
@@ -215,8 +215,8 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantDeleteAt: []int{3},
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
-				"upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent (rolled by the lab on node1; node2 is shut off))",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: in-cluster workloads run 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent (3 workloads: cronjob renovate/renovate, cronjob renovate/renovate-pr-gate, daemonset booty-zfs/booty-zfs-agent (rolled by the lab on node1; node2 is shut off))",
 			},
 		},
 		"node2 shut off, node1's new agent never becomes ready": {
@@ -230,7 +230,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantDeleteAt: []int{1},
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{
 				"daemonset booty-zfs/booty-zfs-agent has pod booty-zfs-agent-n1new on node1 not ready (node2 is shut off)",
@@ -250,7 +250,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{
 				"decode the workload list",
@@ -266,7 +266,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantKubectl: 1,
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 				"upgrade-in-place: no in-cluster workload uses 10.77.0.1:5000/booty",
 			},
 		},
@@ -280,11 +280,11 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{
 				"timed out after 200ms",
-				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new",
+				"daemonset booty-zfs/booty-zfs-agent runs 10.77.0.1:5000/booty:old, want 10.77.0.1:5000/booty:new or 10.77.0.1:5000/booty:new-zfs-agent",
 				"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old",
 				"`/var/lib/booty/bin/k0s kubectl -n argocd get applications` on node1",
 				"`/var/lib/booty/bin/k0s kubectl -n booty-zfs get pods -o wide` on node1",
@@ -302,7 +302,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{"daemonset booty-zfs/booty-zfs-agent updated 1 of 2, available 1 of 2", "argocd", "run --fresh"},
 		},
@@ -316,7 +316,7 @@ func TestUpgradeInPlaceResyncsOnceNode1BootyAnswers(t *testing.T) {
 			wantNotes: []string{
 				"upgrade-in-place: node1 got booty and bootyctl v2 (PR pr2), booty.service restarted",
 				"upgrade-in-place: node2 got booty and bootyctl v2 (PR pr2)",
-				"upgrade-in-place: platform bootstrap re-synced --booty-image 10.77.0.1:5000/booty:new",
+				"upgrade-in-place: platform bootstrap started with --booty-image 10.77.0.1:5000/booty:new",
 			},
 			wantErr: []string{"cronjob renovate/renovate-pr-gate runs 10.77.0.1:5000/booty:old", "`/var/lib/booty/bin/k0s kubectl -n <namespace> get pods -o wide` on node1"},
 		},
