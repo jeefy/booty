@@ -67,13 +67,19 @@ bootyctl platform backups --enable --provider s3 --bucket homelab-backups --endp
 bootyctl platform dns --rewrite nas.home.lan=192.168.50.5   # replaces the rewrite list
 bootyctl platform storage --enable --parent-dataset tank/k8s --default-class dataset   # democratic-csi ZFS PVs (docs/zfs.md)
 bootyctl platform addons
-bootyctl zfs list pools; bootyctl zfs job create pool.scrub --target ZFSPool/tank --confirm tank   # ZFS API/UI (/ui/zfs, docs/zfs.md)
+bootyctl zfs list pools   # ZFS API/UI (/ui/zfs, docs/zfs.md); --target takes a NAME from this list
+bootyctl zfs job create pool.scrub --target ZFSPool/<node>-tank --confirm tank
 
 # 6. Scale from Solo -> Fleet (one-way; warns before promoting) and join more Linux nodes.
 #    Promote also deploys Spegel, the peer-to-peer image mirror. It needs a peer,
 #    so until the first node joins, its Argo CD app stays Progressing and its pod
 #    restarts (PodCrashLoopBackOff alerts, or PodCrashLooping under
 #    --monitoring prometheus). A fleet back at one node does the same.
+#    To stop the restarts and alerts on a fleet that stays at one node: if the
+#    gone node's Node object still exists, run kubectl delete node <gone node>
+#    first. Then run bootyctl platform spegel --disable. Once the next join
+#    has completed and the old spegel Application is gone, run
+#    bootyctl platform spegel --enable.
 bootyctl fleet promote --endpoint 192.168.50.10 --yes
 bootyctl fleet token
 # On another Linux host:
@@ -82,16 +88,15 @@ sudo bootyctl join http://192.168.50.10:8080 --token <enrollment-token>
 
 **Backups of local-path volumes.** The `local-path` StorageClass makes `local` PersistentVolumes, which Velero's file-system backup reads. Earlier builds made `hostPath` volumes, which Velero skips: their Backup completes but holds none of their data. A new install gets the new class. On an install made before, upgrading Booty does not change the class: run `kubectl annotate storageclass local-path defaultVolumeType=local --overwrite` once (`bootyctl platform bootstrap` applies it too). Only claims made after that get `local` volumes; a volume keeps the type it was made with. List the volumes with `kubectl get pv -o custom-columns=NAME:.metadata.name,SC:.spec.storageClassName,NAMESPACE:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name,PATH:.spec.hostPath.path`: a `local-path` volume with a PATH is a `hostPath` one.
 
-`local` volumes cost something too. The kubelet changes the group and mode of every file on a `local` volume each time a pod with an `fsGroup` mounts it, so such pods start more slowly when their volume holds many files: Prometheus, for one, has `fsGroup: 2000` and up to 20Gi of TSDB. Backups grow by the volumes' data. Velero copies the files of a running database, such as Gitea's, so its copy is crash-consistent at best.
+`local` volumes cost something too. The kubelet changes the group and mode of every file on a `local` volume each time a pod with an `fsGroup` mounts it, so such pods start more slowly when their volume holds many files: Prometheus, for one, has `fsGroup: 2000` and 15 days of TSDB, which its claim sizes at 20Gi (local-path does not enforce the size). Backups grow by the volumes' data. Velero copies the files of a running database, such as Gitea's, so its copy is crash-consistent at best.
 
 To convert a `hostPath` volume in place:
 
-1. Set the PV's reclaim policy to `Retain`, so that no step below deletes its data: `kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`. Then stop what uses its claim. If Argo CD deploys it, first turn off automated sync of `homelab-apps` and of the app, or self-heal undoes the steps below. Scale a Deployment or StatefulSet to 0 replicas, set a Prometheus resource's `spec.replicas` to 0, or hibernate a CloudNativePG cluster with `kubectl annotate clusters.postgresql.cnpg.io <name> -n <namespace> cnpg.io/hibernation=on`. Wait until no pod mounts the claim.
-2. Save the PV and its claim: `kubectl get pv <pv> -o yaml > pv.yaml` and `kubectl get pvc <claim> -n <namespace> -o yaml > pvc.yaml`.
-3. Delete the claim, then the PV. The PV's `Retain` policy keeps the data on the node.
-4. In `pv.yaml`, rename `hostPath:` to `local:`, keep its `path` and delete its `type` (a `local` volume has none). Keep `spec.nodeAffinity`: a `local` volume needs it, and it pins the volume to the node that holds the data. Delete `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp`, `status`, `spec.claimRef.uid`, `spec.claimRef.resourceVersion` and, if it is there, the `pv.kubernetes.io/bound-by-controller` annotation. The `claimRef` then reserves the PV for the new claim by its namespace and name; with the old claim's `uid` left in, Kubernetes would release the PV instead. Keep `persistentVolumeReclaimPolicy: Retain` and the other annotations, and create the PV with `kubectl create -f pv.yaml`.
-5. In `pvc.yaml`, delete `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp`, `status`, and the annotations `pv.kubernetes.io/bind-completed` and `pv.kubernetes.io/bound-by-controller`: with them, Kubernetes treats the new claim as already bound and marks it `Lost`. Keep `spec.volumeName` and every other label and annotation: `spec.volumeName` binds the claim to the PV, and an operator such as CloudNativePG finds its claim by its labels and annotations. Create the claim with `kubectl create -f pvc.yaml`, and wait until `kubectl get pvc <claim> -n <namespace>` shows `Bound`.
-6. Start the workload again (for CloudNativePG, the same `kubectl annotate` with `cnpg.io/hibernation=off --overwrite`), and turn sync back on. Once it runs with its data, set the PV's reclaim policy back to `Delete`, as the class gives every `local-path` volume: `kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'`.
+1. Set the PV's reclaim policy to `Retain`, so that no step below deletes its data: `kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`. Then save the PV and its claim, before anything stops: `kubectl get pv <pv> -o yaml > pv.yaml` and `kubectl get pvc <claim> -n <namespace> -o yaml > pvc.yaml`. A StatefulSet with `persistentVolumeClaimRetentionPolicy.whenScaled: Delete` deletes the claim when it scales down. Then stop what uses its claim. If Argo CD deploys it, first turn off automated sync of `homelab-apps` and of the app, or self-heal undoes the steps below. Scale a Deployment or StatefulSet to 0 replicas, set a Prometheus resource's `spec.replicas` to 0, or hibernate a CloudNativePG cluster with `kubectl annotate clusters.postgresql.cnpg.io <name> -n <namespace> cnpg.io/hibernation=on`. Wait until no pod mounts the claim.
+2. Delete the claim, if it is still there, then the PV. The PV's `Retain` policy keeps the data on the node.
+3. In `pv.yaml`, rename `hostPath:` to `local:`, keep its `path` and delete its `type` (a `local` volume has none). Keep `spec.nodeAffinity`: a `local` volume needs it, and it pins the volume to the node that holds the data. Delete `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp`, `status`, `spec.claimRef.uid`, `spec.claimRef.resourceVersion` and, if it is there, the `pv.kubernetes.io/bound-by-controller` annotation. The `claimRef` then reserves the PV for the new claim by its namespace and name; with the old claim's `uid` left in, Kubernetes would release the PV instead. Keep `persistentVolumeReclaimPolicy: Retain` and the other annotations, and create the PV with `kubectl create -f pv.yaml`.
+4. In `pvc.yaml`, delete `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp`, `status`, and the annotations `pv.kubernetes.io/bind-completed` and `pv.kubernetes.io/bound-by-controller`: with them, Kubernetes treats the new claim as already bound and marks it `Lost`. Keep `spec.volumeName` and every other label and annotation: `spec.volumeName` binds the claim to the PV, and an operator such as CloudNativePG finds its claim by its labels and annotations. Create the claim with `kubectl create -f pvc.yaml`, and wait until `kubectl get pvc <claim> -n <namespace>` shows `Bound`.
+5. Start the workload again (for CloudNativePG, the same `kubectl annotate` with `cnpg.io/hibernation=off --overwrite`), and turn sync back on. Once it runs with its data, set the PV's reclaim policy back to `Delete`, as the class gives every `local-path` volume: `kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'`.
 
 Or copy the data into a new claim, made after the class change, with a pod on the same node.
 
@@ -139,6 +144,10 @@ COSIGN_EXPERIMENTAL=1 cosign verify-attestation --new-bundle-format=false \
   --certificate-identity-regexp='^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v' \
   --type slsaprovenance ghcr.io/jeefy/booty@<digest>
 ```
+
+Each tag also has a `<tag>-zfs-agent` image (the ZFS agent with
+smartmontools), signed and attested the same way; verify it with the same
+commands and its own digest.
 
 The `:main` tag tracks the default branch. Release-candidate tags
 (`-rc.N`) do **not** move `:latest`. Base images are pinned by digest.
