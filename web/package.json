@@ -21,7 +21,7 @@
     "@xterm/xterm": "^5.5.0",
     "bootstrap": "^5.3.9",
     "vue": "^3.5.48",
-    "vue-router": "^5.7.6"
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -37,8 +37,8 @@
     "prettier": "^3.10.3",
     "sass": "^1.109.0",
     "typescript": "~5.9.3",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.0.3",
-    "vue-tsc": "^3.4.4"
+    "vue-tsc": "^3.4.5"
   }
 }
