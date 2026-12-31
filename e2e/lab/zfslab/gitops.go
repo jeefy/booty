@@ -96,3 +96,8 @@ func CheckCommit(ci gitea.CommitInfo, subject, file string) error {
 	}
 	return fmt.Errorf("commit %s does not touch %s; it changes %v", ci.SHA, file, files)
 }
+
+// GiteaBranch is the branch bootstrap syncs the GitOps repo on
+// (syncManagedGitOps in pkg/platform/bootstrap.go passes it to
+// gitea.Client.SyncManagedFiles) and Argo CD follows.
+const GiteaBranch = "main"

@@ -62,7 +62,7 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	l.Item(t, "enable-telemetry", 35*time.Minute, func(c *labtest.C) {
+	l.Item(t, "enable-telemetry", 30*time.Minute, func(c *labtest.C) {
 		p7DropGoneNode(c, labenv.Node2)
 		out, err := l.Node1.Bootyctl(c.Ctx(), "platform", "fleet", "--telemetry")
 		if err != nil {
@@ -75,19 +75,30 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		// commit when it next polls Git, about every 3 minutes per app, and
 		// until then the app is Synced at the previous commit, so
 		// p1WaitApps alone can pass before the objects exist. Wait for the
-		// objects first. They and the apps share the item's 20 minutes for
-		// Argo CD, and the apps get at least 5.
+		// objects first, and for the gateway's Deployment to carry the
+		// forward env: its Service exists before telemetry is on, so only
+		// the env proves that the flightctl app synced the telemetry commit.
+		// They and the apps share the item's 20 minutes for Argo CD, and the
+		// apps get at least 5.
 		deadline := time.Now().Add(20 * time.Minute)
 		err = labenv.Eventually(c.Ctx(), 20*time.Minute, p1Poll, func(ctx context.Context) error {
 			var missing []error
 			for _, obj := range [][]string{
 				{"-n", telemetrylab.RuleNamespace, "get", "prometheusrules.monitoring.coreos.com", telemetrylab.RuleName, "-o", "name"},
 				{"-n", "flightctl", "get", "tlsroutes.gateway.networking.k8s.io", "flightctl-telemetry", "-o", "name"},
-				{"-n", "flightctl", "get", "service", "flightctl-telemetry-gateway", "-o", "name"},
 			} {
 				if _, err := l.Node1.Kubectl(ctx, obj...); err != nil {
 					missing = append(missing, err)
 				}
+			}
+			fwd, err := l.Node1.Kubectl(ctx, "-n", platform.FleetNamespace, "get", "deploy", telemetrylab.TelemetryGateway,
+				"-o", "jsonpath={.spec.template.spec.containers[*].env[?(@.name==\""+platform.TelemetryForwardEnv+"\")].value}")
+			switch {
+			case err != nil:
+				missing = append(missing, err)
+			case strings.TrimSpace(fwd) != platform.TelemetryCollectorOTLP:
+				missing = append(missing, fmt.Errorf("deployment %s/%s has %s=%q, want %q",
+					platform.FleetNamespace, telemetrylab.TelemetryGateway, platform.TelemetryForwardEnv, strings.TrimSpace(fwd), platform.TelemetryCollectorOTLP))
 			}
 			return errors.Join(missing...)
 		})
@@ -157,8 +168,10 @@ func phase7Telemetry(t *testing.T, l *labtest.Lab) {
 		}
 		// Port 443: homelab-gateway's fleet-tls listener (F20).
 		endpoint := "telemetry.fleet." + labenv.LabDomain + ":443"
-		if got, err := telemetrylab.OTLPEndpoint(want); err != nil || got != endpoint {
-			c.Errorf("bootyctl fleet telemetry sends to %q (%v), want %s:\n%s", got, err, endpoint, want)
+		if got, err := telemetrylab.OTLPEndpoint(want); err != nil {
+			c.Errorf("bootyctl fleet telemetry: no OTLP endpoint: %v\n%s", err, want)
+		} else if got != endpoint {
+			c.Errorf("bootyctl fleet telemetry sends to %q, want %s:\n%s", got, endpoint, want)
 		}
 		out, err := l.Node1.Bootyctl(c.Ctx(), "fleet", "telemetry", p7Fleet)
 		if err != nil {

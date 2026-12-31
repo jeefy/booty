@@ -20,7 +20,6 @@ import (
 	"github.com/jeefy/booty/e2e/lab/imagelab"
 	"github.com/jeefy/booty/e2e/lab/labenv"
 	"github.com/jeefy/booty/e2e/lab/labtest"
-	"github.com/jeefy/booty/e2e/lab/telemetrylab"
 	"github.com/jeefy/booty/e2e/lab/zfslab"
 	"github.com/jeefy/booty/pkg/auth"
 	"github.com/jeefy/booty/pkg/fleet"
@@ -637,7 +636,7 @@ func phase8ImageChecks(t *testing.T, l *labtest.Lab) {
 // Gitea error, so that a poll retries it.
 func p8RepoTop(ctx context.Context, l *labtest.Lab, repo string) ([]string, error) {
 	var es []gitea.ContentEntry
-	if err := p5GiteaGet(ctx, l, "/api/v1/repos/"+repo+"/contents?ref="+telemetrylab.GiteaBranch, &es); err != nil {
+	if err := p5GiteaGet(ctx, l, "/api/v1/repos/"+repo+"/contents?ref="+zfslab.GiteaBranch, &es); err != nil {
 		return nil, err
 	}
 	names := make([]string, 0, len(es))
