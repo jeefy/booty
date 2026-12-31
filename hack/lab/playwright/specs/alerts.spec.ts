@@ -1,14 +1,15 @@
 import { env } from '../lib/env';
 import { expect, test } from '../lib/test';
 
-// Checklist §1 line 34, the web half: the Alerts view lists Alertmanager's
-// active alerts, and its "Silence 2h" and "Remove" buttons create and
-// delete a silence. node1's Booty runs without auth in phase 1, so the UI
-// acts as admin. Each click only starts the request, and a reload cancels
-// it while Booty still waits on Alertmanager (pkg/server/alerts.go:166,187
-// use the request's context), so the spec waits for each answer before it
-// reloads. Alertmanager may take a moment to report a new silence as
-// active, so the checks reload the page until they hold.
+// Checklist §1, the web half of the Alertmanager proxy item: the Alerts
+// view lists Alertmanager's active alerts, and its "Silence 2h" and
+// "Remove" buttons create and delete a silence. node1's Booty runs without
+// auth in phase 1, so the UI acts as admin. Each click only starts the
+// request, and a reload cancels it while Booty still waits on Alertmanager
+// (pkg/server/alerts.go:166,187 use the request's context), so the spec
+// waits for each answer before it reloads. Alertmanager may take a moment
+// to report a new silence as active, so the checks reload the page until
+// they hold.
 test('the Alerts view silences Watchdog and removes the silence', async ({ page }) => {
   test.setTimeout(5 * 60_000);
   await page.goto(new URL('/ui/#/alerts', env('LAB_BOOTY_URL')).toString());

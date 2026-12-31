@@ -70,7 +70,7 @@ func TestCINotes(t *testing.T) {
 	}
 	want := []string{
 		"phase9 CI: #104 has 3 checks: 1 FAILURE, 2 SUCCESS",
-		"phase9 CI: zfs-integration: MISSING; checklist line 114 is not met",
+		"phase9 CI: zfs-integration: MISSING; checklist section 9 (CI) is not met",
 		"phase9 CI: test: SUCCESS https://github.com/jeefy/booty/actions/runs/1/job/2",
 		"phase9 CI: lint: FAILURE https://github.com/jeefy/booty/actions/runs/1/job/3",
 		"phase9 CI: e2e: SUCCESS https://github.com/jeefy/booty/actions/runs/1/job/4",
@@ -82,11 +82,11 @@ func TestCINotes(t *testing.T) {
 		t.Error("ciNotes accepted non-JSON output")
 	}
 
-	// Checklist line 114: a zfs-integration check that did not succeed gets
+	// Checklist section 9: a zfs-integration check that did not succeed gets
 	// its own note; a successful one only its per-check line.
 	for state, wantNote := range map[string]string{
-		"FAILURE": "phase9 CI: zfs-integration is FAILURE, not SUCCESS; checklist line 114 is not met",
-		"PENDING": "phase9 CI: zfs-integration is PENDING, not SUCCESS; checklist line 114 is not met",
+		"FAILURE": "phase9 CI: zfs-integration is FAILURE, not SUCCESS; checklist section 9 (CI) is not met",
+		"PENDING": "phase9 CI: zfs-integration is PENDING, not SUCCESS; checklist section 9 (CI) is not met",
 		"SUCCESS": "",
 	} {
 		got, err := ciNotes([]byte(`[{"link":"https://github.com/jeefy/booty/actions/runs/1/job/5","name":"zfs-integration","state":"` + state + `"}]`))
@@ -101,6 +101,24 @@ func TestCINotes(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("ciNotes with zfs-integration %s =\n%q\nwant\n%q", state, got, want)
 		}
+	}
+}
+
+// TestZFSChecklistItem: the section zfsChecklistItem names exists in the
+// checklist and holds the zfs-integration item, so the phase 9 note points
+// at the right place after any checklist edit.
+func TestZFSChecklistItem(t *testing.T) {
+	b, err := os.ReadFile("../../../../docs/verification-checklist.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(b), "\n## 9. CI\n")
+	if !ok {
+		t.Fatalf("docs/verification-checklist.md has no \"## 9. CI\" section; %s names it", zfsChecklistItem)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	if !strings.Contains(section, "- [ ] The `"+zfsCheck+"` job") {
+		t.Errorf("checklist section 9 has no item for the %s job:\n%s", zfsCheck, section)
 	}
 }
 

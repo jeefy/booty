@@ -27,8 +27,12 @@ const (
 	readyTimeout = 15 * time.Minute
 	// prNumber is #104, whose CI status `run` records as phase 9.
 	prNumber = "104"
-	// zfsCheck is the CI job of checklist line 114.
+	// zfsCheck is the CI job of the checklist item zfsChecklistItem names.
 	zfsCheck = "zfs-integration"
+	// zfsChecklistItem is where the checklist asks for zfsCheck. It names
+	// the section, not a line, so checklist edits do not make it stale
+	// (TestZFSChecklistItem).
+	zfsChecklistItem = "checklist section 9 (CI)"
 )
 
 // runPlan is what `lab run` was asked to do.
@@ -282,8 +286,8 @@ func headNote(out []byte, built string) (string, error) {
 }
 
 // ciNotes turns gh's JSON into one summary note, a note when the
-// zfs-integration check (checklist line 114) is missing or did not
-// succeed, and one note per check.
+// zfs-integration check (zfsChecklistItem) is missing or did not succeed,
+// and one note per check.
 func ciNotes(out []byte) ([]string, error) {
 	var checks []check
 	if err := json.Unmarshal(out, &checks); err != nil {
@@ -302,9 +306,9 @@ func ciNotes(out []byte) ([]string, error) {
 	zfs := slices.IndexFunc(checks, func(c check) bool { return c.Name == zfsCheck })
 	switch {
 	case zfs < 0:
-		notes = append(notes, fmt.Sprintf("phase9 CI: %s: MISSING; checklist line 114 is not met", zfsCheck))
+		notes = append(notes, fmt.Sprintf("phase9 CI: %s: MISSING; %s is not met", zfsCheck, zfsChecklistItem))
 	case checks[zfs].State != "SUCCESS":
-		notes = append(notes, fmt.Sprintf("phase9 CI: %s is %s, not SUCCESS; checklist line 114 is not met", zfsCheck, checks[zfs].State))
+		notes = append(notes, fmt.Sprintf("phase9 CI: %s is %s, not SUCCESS; %s is not met", zfsCheck, checks[zfs].State, zfsChecklistItem))
 	}
 	for _, c := range checks {
 		notes = append(notes, fmt.Sprintf("phase9 CI: %s: %s %s", c.Name, c.State, c.Link))

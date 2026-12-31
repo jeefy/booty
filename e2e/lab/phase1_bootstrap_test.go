@@ -599,9 +599,9 @@ func phase1Bootstrap(t *testing.T, l *labtest.Lab) {
 		}
 	})
 
-	// Checklist line 34, the web half: the Alerts view lists Watchdog and
-	// silences and unsilences it. bootyctl has no silence command at HEAD,
-	// which docs/lab.md records against the line.
+	// Checklist §1, the web half of the Alertmanager proxy item: the Alerts
+	// view lists Watchdog and silences and unsilences it. bootyctl has no
+	// silence command, and the item does not ask for one.
 	l.Item(t, "ui-alerts", 10*time.Minute, func(c *labtest.C) {
 		need(c, "alertmanager-proxy")
 		c.Playwright("specs/alerts.spec.ts", map[string]string{"LAB_BOOTY_URL": labenv.Node1Booty})
