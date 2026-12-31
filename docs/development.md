@@ -43,9 +43,11 @@ make lint-go    # golangci-lint
 make lint-web   # eslint + prettier --check + vue-tsc
 make fmt-check  # fails when any Go file is not gofmt-clean (for CI)
 make image      # multi-stage container build (VERSION/TIMESTAMP stamped into /info)
-make image-zfs-agent # the ZFS agent image (the agent plus smartmontools), $(IMAGE):dev-zfs-agent, which the DaemonSet runs for --booty-image $(IMAGE):dev, so also run docker tag $(IMAGE) $(IMAGE):dev
+make image-zfs-agent # the ZFS agent image (agent + smartmontools) as $(IMAGE):dev-zfs-agent
 make ipxe       # rebuild boot/*.kpxe|*.efi from the pinned iPXE release in a container (only when bumping iPXE or editing boot/embed.ipxe)
 ```
+
+The ZFS agent DaemonSet runs `$(IMAGE):dev-zfs-agent` for `bootyctl platform bootstrap --booty-image $(IMAGE):dev`, so also tag the Booty image (`docker tag $(IMAGE) $(IMAGE):dev`), and push both images to a registry the cluster can pull from.
 
 Builds require **Go >= 1.27.5** (the `go` directive in `go.mod`, kept equal to the `golang` image in the `Dockerfile` so CI tests the toolchain that ships; earlier releases carry standard-library CVEs). The Web UI's Node version is single-sourced in [`web/.nvmrc`](../web/.nvmrc) (Node 26), which both CI and local builds read.
 

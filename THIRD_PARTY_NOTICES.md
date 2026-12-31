@@ -62,8 +62,9 @@ plus Alpine's **smartmontools** package and the libraries it needs
 `apk add`. The Booty image does not contain them.
 
 * smartmontools: <https://www.smartmontools.org>, GNU General Public License
-  v2.0 or later. `libstdc++` and `libgcc` are GPL-2.0-or-later AND
-  LGPL-2.1-or-later, with GCC's runtime library exception.
+  v2.0 or later. Alpine's package metadata lists `libstdc++` and `libgcc` as
+  GPL-2.0-or-later AND LGPL-2.1-or-later; upstream GCC licenses these
+  runtime libraries as GPL-3.0-or-later WITH GCC-exception-3.1.
 * Every package in the image, the Alpine base included, records its version
   and license in `/lib/apk/db/installed` (the `V:` and `L:` lines).
 

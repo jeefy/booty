@@ -4,7 +4,7 @@ export type SettingSource = 'flag' | 'env' | 'default'
 
 export interface ConfigSetting {
   key: string
-  /** Rendered value; "" when redacted (the server never sends secrets). */
+  /** Rendered value; "••••" when a set secret (or, below admin, a set role list) is redacted, "" when unset. */
   value: string
   source: SettingSource
   redacted: boolean
