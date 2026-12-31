@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// exitCode is a stand-in for *testing.M whose Run returns a fixed code.
-type exitCode int
+// fakeM is a stand-in for *testing.M whose Run calls the func.
+type fakeM func() int
 
-func (c exitCode) Run() int { return int(c) }
+func (f fakeM) Run() int { return f() }
 
 // TestRunRemovesBinDir: run removes the binaries' temp dir on every
 // return path, because TestMain calls os.Exit only after run has
@@ -21,7 +21,7 @@ func (c exitCode) Run() int { return int(c) }
 func TestRunRemovesBinDir(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		tests    exitCode
+		code     int
 		buildErr error
 		want     int
 	}{
@@ -32,7 +32,13 @@ func TestRunRemovesBinDir(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			var dir string
-			got := run(tc.tests, func(d string) error {
+			m := fakeM(func() int {
+				if _, err := os.Stat(filepath.Join(dir, "booty")); err != nil {
+					t.Errorf("bin dir gone while the tests run: %v", err)
+				}
+				return tc.code
+			})
+			got := run(m, func(d string) error {
 				dir = d
 				if err := os.WriteFile(filepath.Join(d, "booty"), []byte("bin"), 0o755); err != nil {
 					return err

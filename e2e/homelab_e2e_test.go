@@ -30,8 +30,9 @@ func TestMain(m *testing.M) { os.Exit(run(m, buildBins)) }
 
 // run builds the binaries into a fresh temp dir, runs the tests and
 // returns their exit code. TestMain calls os.Exit only after run has
-// returned, so the deferred RemoveAll always runs (os.Exit skips deferred
-// calls, which leaked one booty-e2e-bins-* dir per run).
+// returned, so the deferred RemoveAll runs on every return path (os.Exit
+// skips deferred calls, which leaked one booty-e2e-bins-* dir per run; a
+// panic or a -timeout still exits without it).
 func run(m interface{ Run() int }, build func(dir string) error) int {
 	tmp, err := os.MkdirTemp("", "booty-e2e-bins-*")
 	if err != nil {
