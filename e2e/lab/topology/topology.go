@@ -26,7 +26,7 @@ const installedMsg = "host is installed; set doInstall to reinstall it"
 // installClearedMsg is what Booty logs when it marks a Bluefin host
 // installed, and installReportedTrigger the trigger it names when
 // booty-install.service's success report did it (pkg/server/bluefin.go
-// markBluefinInstalled, pkg/server/bluefin_installed.go
+// markBluefinInstalledIf, pkg/server/bluefin_installed.go
 // bluefinInstallReport).
 const (
 	installClearedMsg      = "Cleared doInstall; Bluefin host now boots from disk"

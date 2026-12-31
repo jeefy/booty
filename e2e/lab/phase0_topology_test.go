@@ -127,13 +127,19 @@ func phase0Topology(t *testing.T, l *labtest.Lab) {
 			// Ignition config and fetches the zfs sysext) before the power
 			// cycle that puts the disk first for good.
 			r := l.Env.Remote(m)
+			// A known_hosts failure is no slow disk boot: it ends the poll.
+			var forgetErr error
 			err := labenv.Eventually(c.Ctx(), p0SSHTimeout, p0Poll, func(ctx context.Context) error {
 				if err := infra.ForgetHost(ctx, l.Env, m.IP); err != nil {
-					return err
+					forgetErr = err
+					return nil
 				}
 				_, err := r.Run(ctx, "true")
 				return err
 			})
+			if forgetErr != nil {
+				c.Fatalf("%s: forget its host key in the lab's known_hosts: %v", m.Name, forgetErr)
+			}
 			if err != nil {
 				c.Fatalf("%s did not come up from its disk: %v", m.Name, err)
 			}

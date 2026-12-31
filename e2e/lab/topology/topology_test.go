@@ -88,6 +88,8 @@ func TestCheckInstallReported(t *testing.T) {
 		{name: "timing rule", journal: []string{served, timing}, err: `P9: the lab Booty marked 52:54:00:77:00:11 installed with trigger ["next boot after install"], want "install reported success"`},
 		{name: "ignition fetch", journal: []string{served, ignition}, err: `trigger ["ignition fetch"]`},
 		{name: "only another host reported", journal: []string{served, node2}, err: `logged no "Cleared doInstall; Bluefin host now boots from disk" for 52:54:00:77:00:11`},
+		{name: "unquoted trigger", journal: []string{served, `time=2026-12-29T03:39:28.518Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:11 trigger=manual`}, err: `trigger ["manual"]`},
+		{name: "no trigger", journal: []string{served, `time=2026-12-29T03:39:28.518Z level=INFO msg="Cleared doInstall; Bluefin host now boots from disk" mac=52:54:00:77:00:11 `}, err: `trigger [""]`},
 		{name: "empty journal", err: "logged no"},
 	} {
 		err := CheckInstallReported(strings.Join(tc.journal, "\n")+"\n", mac)
