@@ -31,6 +31,21 @@ the cleanup Job.
   `flightctl`, with values in `flightctl/values.yaml`. `remoteAccess.enabled`
   (the console relay, chart default on) is pinned to `true`. The UI, CLI artifacts,
   image builder and alerting components are off.
+- `flightctl/extra/ca-bundle-hook.yaml`, the Application's directory source
+  `flightctl/extra`: an Argo CD Sync hook Job `booty-ca-bundle` that runs on
+  every sync. It builds Flight Control's CA bundle, the Secret
+  `flightctl-ca-bundle`, from the `flightctl-ca` and
+  `flightctl-client-signer-ca` certificates that cert-manager issues. The
+  chart makes that Secret only in a post-install hook, and Argo CD runs such
+  a hook only once the sync is healthy. But the API, the console relay and
+  the telemetry gateway mount the Secret and cannot start without it. The
+  Job runs the chart's `clusterCli` image
+  (`quay.io/openshift/origin-cli:4.20.0`) as the ServiceAccount
+  `booty-ca-bundle`. Its Role may get the Secrets `flightctl-ca` and
+  `flightctl-client-signer-ca`, get and patch `flightctl-ca-bundle`, and
+  create Secrets in `flightctl` (Kubernetes cannot limit create to one
+  name). `flightctl/values.yaml` also turns off two chart hooks under
+  `upgradeHooks`: the database migration dry run and the scale-down.
 - `envoy-gateway/routes/flightctl.yaml`: TLS passthrough `TLSRoute`s for
   `api.<domain>` (port 3443), `agent-api.<domain>` (port 7443, mTLS from
   devices) and `agent-remote-access.<domain>` (port 7444, the device side
@@ -44,16 +59,28 @@ the cleanup Job.
 
 ## Authentication
 
-flightctl uses OIDC. Group names `flightctl-admin|operator|viewer|installer`
-in the `groups` claim become roles, and everything goes into the `default` organization.
+flightctl uses OIDC. The group names `flightctl-org-admin`, `flightctl-admin`,
+`flightctl-operator`, `flightctl-viewer` and `flightctl-installer` in the `groups`
+claim become roles, and everything goes into the `default` organization.
 
 - **Bundled Dex** (default when `addons.dex` is on). Booty adds a `flightctl` static
   client to Dex. The client has the `client_credentials` grant (Dex ≥ 2.46, chart 0.26.0),
-  and its service tokens carry the group `flightctl-operator`. The secret is generated,
+  and its service tokens carry the groups `flightctl-org-admin`, `flightctl-operator`
+  and `flightctl-installer`. Resuming and decommissioning a device and denying
+  an enrollment request need `flightctl-org-admin`. The secret is generated,
   then stored as `flightctl/booty-fleet-client` and `dex/flightctl-oidc-client`. Booty records the local CA in
   `addons.fleet.issuerCA`, so flightctl can verify Dex.
 - **External issuer**. Pass `--issuer https://idp... --client-id ...
-  --client-secret ...`. The client must allow `client_credentials`.
+  --client-secret ...`. The client must allow `client_credentials`, and its
+  tokens must carry `flightctl-org-admin` (or `flightctl-admin`) in `groups`,
+  or those three actions get 403.
+
+An install made before Booty added `flightctl-org-admin` gets the group the
+next time Booty writes `dex/values.yaml` to Gitea, on the next
+`bootyctl platform` config change. If that file was edited in Git, the sync
+leaves it alone: add `flightctl-org-admin` to the groups of the `flightctl`
+client there by hand. Booty drops a cached Flight Control token that is
+refused and retries the call with a new token, which carries the group.
 
 ## Status
 
@@ -62,9 +89,9 @@ device count, as seen by Booty's service identity. The home page shows the resul
 
 ## Enrolling devices
 
-Booty's flightctl identity is in the `flightctl-operator` and
-`flightctl-installer` groups, so it can approve enrollment requests and
-sign enrollment certificates (CSR signer `flightctl.io/enrollment`).
+Booty's flightctl identity is in the `flightctl-org-admin`, `flightctl-operator`
+and `flightctl-installer` groups, so it can approve and deny enrollment requests
+and sign enrollment certificates (CSR signer `flightctl.io/enrollment`).
 
 1. Create a bundle: web **Fleet → Enroll a device**, or
    `bootyctl fleet bundle --ttl 7d -l site=home [--format config|ignition|shell|install|qr]`.
@@ -72,13 +99,27 @@ sign enrollment certificates (CSR signer `flightctl.io/enrollment`).
    valid for the TTL (default 7d, 1h–365d). The `install` form and the QR
    code are a single-use `curl -fsSL <booty>/fleet/bundle/<id> | sudo sh`
    valid 15 minutes (ids are in memory; a Booty restart drops them).
+   The `ignition`, `shell` and `install` forms enable and start
+   `flightctl-agent`. With the `config` form, install the file as
+   `/etc/flightctl/config.yaml` (mode 0600) and run
+   `systemctl enable --now flightctl-agent` yourself.
 2. The agent starts, sends an enrollment request, and it appears in the
    queue (live over `/api/fleet/stream`).
 3. Approve with labels and an optional fleet:
    `bootyctl fleet enrollments approve <name> --fleet bluefin --ring canary --gpu nvidia`.
    `--fleet` adds the fleet's selector labels and `fleet=<name>`; a label
-   that conflicts with the selector is refused. Deny with
-   `bootyctl fleet enrollments deny <name>`.
+   that conflicts with the selector is refused. Create the fleet first, so
+   the device gets its template as soon as it is approved.
+4. Or deny with `bootyctl fleet enrollments deny <name>`. Booty sets the
+   request's `Denied` condition (reason `DeniedByBooty`), so it never
+   becomes a device. A denied request is final for the agent's key. To
+   enroll that machine again, stop `flightctl-agent`, delete its state under
+   `/var/lib/flightctl` (the agent then makes a new key), and enroll it with
+   a new bundle. Flight Control does not check the condition itself, so
+   `flightctl approve` can still approve a denied request.
+
+Booty's bundle does not turn on the agent's TPM attestation, so a device's
+`status.integrity` is not verified. Attestation is not supported yet.
 
 ### Agent on Bluefin / bootc hosts
 
@@ -94,23 +135,23 @@ upstream install guide documents the rpm.flightctl.io repo files.
 is image-based; the supported way to add a system package is a derived
 image (Universal Blue's image template / your own Containerfile), not local
 `rpm-ostree install` layering, which slows every update and is lost on a
-rebase. Install the agent with its weak dependencies on image-mode hosts so
-`flightctl-greenboot` comes along:
+rebase. On image-mode hosts install the agent with `flightctl-selinux` and
+`flightctl-greenboot`:
 
 ```Dockerfile
 FROM ghcr.io/ublue-os/bluefin:stable
 RUN curl -fsSLo /etc/yum.repos.d/flightctl.repo \
       https://rpm.flightctl.io/flightctl-fedora.repo && \
-    dnf -y install flightctl-agent && \
-    dnf clean all && \
-    systemctl enable flightctl-agent.service
+    dnf -y install flightctl-agent flightctl-selinux flightctl-greenboot && \
+    dnf clean all
 ```
 
-For a CentOS Stream / EL bootc base use `flightctl-epel.repo` instead. Do
+Leave `flightctl-agent.service` disabled in the image: the `ignition`,
+`shell` and `install` bundles write the config and enable the agent. For a
+CentOS Stream / EL bootc base use `flightctl-epel.repo` instead. Do
 not bake the enrollment config into a shared image (it is a per-host
-enrollment credential); drop the bundle's `config.yaml`
-into `/etc/flightctl/` at first boot (Ignition, the install command or by
-hand, mode 0600) and restart `flightctl-agent`. Once the agent manages the
+enrollment credential); apply the bundle at first boot (Ignition, the
+`shell` or `install` command, or by hand as in step 1 above). Once the agent manages the
 host, `spec.template.spec.os.image` on its fleet moves it to new image
 builds (`bootc switch` on the device).
 
@@ -122,6 +163,47 @@ On package-mode Fedora/EL hosts add the repo file and run
 `dnf install --setopt=install_weak_deps=False flightctl-agent` yourself;
 Booty's install command only writes the config and enables the service.
 Booty does not build images.
+
+## Device prerequisites
+
+A Flight Control device needs the agent: `flightctl-agent`,
+`flightctl-selinux` and `flightctl-greenboot`, with the agent service left
+disabled in the image until the bundle is applied
+([above](#agent-on-bluefin--bootc-hosts)).
+
+[Workstation telemetry](#workstation-telemetry) also needs, in the image:
+
+- An OpenTelemetry Collector with the `hostmetrics` and `prometheus`
+  receivers, the `resourcedetection` and `batch` processors and the `otlp`
+  exporter. Fedora has no package for it; the static `otelcol-contrib`
+  binary of the contrib distribution has all of them.
+- An enabled systemd unit that runs it with
+  `--config=/etc/otelcol/config.yaml`, with
+  `ConditionPathExists=/etc/otelcol/config.yaml` (the fleet writes the config
+  after enrollment). Give it `Restart=always` and `RestartSec=30`, and
+  `StartLimitIntervalSec=0` in `[Unit]`, so systemd keeps retrying until the
+  client certificate arrives after the config. With systemd's default restart
+  delay and start limit the unit gives up within a second and stays failed.
+- A Flight Control `afterupdating` hook that restarts that unit when the fleet
+  changes `/etc/otelcol/`. Without it the collector never starts, because the
+  unit's condition failed at boot. For a unit `otelcol.service`, put this in
+  `/usr/lib/flightctl/hooks.d/afterupdating/50-otelcol.yaml`:
+
+  ```yaml
+  - if:
+    - path: /etc/otelcol/
+      op: [created, updated, removed]
+    run: systemctl restart otelcol.service
+  ```
+
+- For temperature, battery and bootc status: a node_exporter on
+  `127.0.0.1:9101` with the `hwmon`, `powersupplyclass` and `textfile`
+  collectors (`node_hwmon_temp_celsius`, `node_power_supply_capacity`), and a
+  timer that writes `booty_bootc_staged_failed` (1 when the booted deployment
+  failed its greenboot health check, else 0) into the textfile directory.
+
+The lab's workstation image (`hack/lab/ws`) is built this way. It is a test
+fixture, not a supported image.
 
 ## API
 
@@ -140,14 +222,14 @@ Booty does not build images.
 | GET | `/api/fleet/devices/<name>/rendered` (rendered spec, drift from the fleet template) | viewer |
 | GET | `/api/fleet/devices/<name>/console?reason=&tty=&cols=&rows=&term=` (WebSocket) | operator |
 | GET | `/api/fleet/fleets` (adds `managedBy`, `osImage`) | viewer |
-| POST | `/api/fleet/fleets` `{fleet}` | operator |
+| POST | `/api/fleet/fleets` `{fleet, imageCheckOverride}` | operator |
 | GET | `/api/fleet/fleets/<name>` (`{fleet, managedBy, rollout}`) | viewer |
-| PUT | `/api/fleet/fleets/<name>` `{fleet}` | operator |
+| PUT | `/api/fleet/fleets/<name>` `{fleet, imageCheckOverride}` | operator |
 | DELETE | `/api/fleet/fleets/<name>?confirm=<name>` | operator |
 | GET | `/api/fleet/fleets/<name>/templateversions[/<version>]` | viewer |
 | GET | `/api/fleet/fleets/<name>/rollout` | viewer |
-| POST | `/api/fleet/fleets/<name>/resume` `{confirm, successThreshold}` | operator |
-| POST | `/api/fleet/fleets/<name>/rollback` `{confirm, templateVersion}` | operator |
+| POST | `/api/fleet/fleets/<name>/resume` `{confirm, successThreshold, imageCheckOverride}` | operator |
+| POST | `/api/fleet/fleets/<name>/rollback` `{confirm, templateVersion, imageCheckOverride}` | operator |
 | POST | `/api/fleet/fleets/<name>/pause` (always 501, see below) | operator |
 | GET | `/api/fleet/gitsources` (ResourceSyncs and Repositories) | viewer |
 | GET | `/api/fleet/events?device=&fleet=&reason=&since=&limit=` | viewer |
@@ -159,7 +241,8 @@ written to the audit log with the logged-in user.
 
 ## Device actions
 
-- **Resume** clears flightctl's conflict pause on one device.
+- **Resume** clears flightctl's conflict pause on one device. On a device
+  that is not paused it does nothing and prints `<name>: resumed 0 device(s)`.
 - **Decommission** is irreversible: the body must repeat the device name in
   `confirm` (412 otherwise). `target` is `Unenroll` (default) or
   `FactoryReset`, flightctl's two decommission targets.
@@ -167,7 +250,9 @@ written to the audit log with the logged-in user.
   version it was rendered from (`base: templateVersion`), else the fleet's
   current template, else the device spec. `outdated` means the fleet has a
   newer template version; `parameterized` diff entries come from `{{ }}`
-  placeholders and are expected.
+  placeholders and are expected. Both specs are read from the server, so a
+  local change on the device does not show. Flight Control fills in empty
+  `applications`, `config` and `consoles` lists, which show as `added`.
 
 CLI: `bootyctl fleet devices resume|rendered <name>`,
 `bootyctl fleet devices decommission <name> --confirm <name> [--target FactoryReset]`.
@@ -188,6 +273,11 @@ never get flightctl credentials. Rules:
 - audited: `console.start` and `console.stop` entries with user, reason,
   session id, duration, stdin/stdout bytes and why it ended. Keystrokes and
   output are not recorded.
+- without a terminal (`--notty`, or when stdin is not a terminal) there is no
+  remote pseudo-terminal: the session runs `/bin/sh -l` and reads commands
+  from stdin, for example
+  `printf 'uptime\nexit\n' | bootyctl fleet console ws1 --reason check`.
+  The audit entry records `tty` and the command.
 
 `~.` at the start of a line disconnects the CLI; the remote exit code is
 bootyctl's exit code.
@@ -203,7 +293,7 @@ bootyctl fleet fleets                      # list
 bootyctl fleet fleets apply -f bluefin.yaml
 bootyctl fleet fleets versions bluefin
 bootyctl fleet fleets rollout bluefin      # per-batch progress
-bootyctl fleet fleets rollback bluefin --to v3 --confirm bluefin
+bootyctl fleet fleets rollback bluefin --to v3 --confirm bluefin [--override-image-check <image>]
 bootyctl fleet fleets resume bluefin --confirm bluefin [--success-threshold 50%]
 ```
 
@@ -232,6 +322,8 @@ spec:
 
 The next batch starts automatically once a batch meets its threshold
 (default 90%). Changing the batch sequence restarts an in-progress rollout.
+Set the threshold at the fleet level (`spec.rolloutPolicy.successThreshold`),
+as above: Booty's resume can only lower that one.
 
 ### Pause, resume, rollback
 
@@ -245,7 +337,9 @@ them:
   Resume lowers the fleet-level `successThreshold` to at most the last
   batch's success (not part of the batch digest, so the rollout continues
   rather than restarting). It stays lowered until you edit it back. A
-  batch with its own threshold can't be resumed this way.
+  batch with its own threshold can't be resumed this way. Resume never
+  changes the OS image, so the image check does not gate it; `fleets resume`
+  takes `--override-image-check` only to match apply and rollback.
 - **Rollback** copies an earlier template version's spec into the fleet;
   that creates a new version that rolls out under the same policy.
 
@@ -283,9 +377,9 @@ Add the config provider to a fleet with `bootyctl fleet telemetry <fleet>`
   reloads the agent when an update changes certs.d. Otherwise the agent reads
   the request only at start, on reload and hourly.
 
-Temperature, battery and bootc status need a node_exporter in the OS image on
-`127.0.0.1:9101` exposing `node_hwmon_temp_celsius`,
-`node_power_supply_capacity` and `booty_bootc_staged_failed`.
+The collector itself, and the node_exporter behind temperature, battery and
+bootc status, must be in the OS image: see
+[Device prerequisites](#device-prerequisites).
 
 Alerts: WorkstationStale (72h), DiskFull, MemoryPressure, Hot, BatteryLow,
 BootcUpdateFailing. `bootyctl fleet health <device>` and the device panel show
@@ -293,15 +387,32 @@ the latest values.
 
 ## Image checks
 
-`bootyctl platform fleet --image-checks [--image-severity CRITICAL]
-[--image-public-key key.pub] [--image-keyless-identity RE --image-keyless-issuer URL]`
+`bootyctl platform fleet --image-checks [--image-severity CRITICAL] [--image-ignore-unfixed]
+[--image-public-key cosign.pub ...] [--image-keyless-identity RE --image-keyless-issuer URL]`
 deploys a Trivy server; each scan runs a pod in the `trivy` namespace
-(Trivy client + one Cosign container per signer). Configuring any signer makes
-a valid signature mandatory. Results are cached for 6h.
+(Trivy client + one Cosign container per signer). Every call that passes an
+image flag replaces the whole policy: the flags you leave out go back to their
+defaults, so repeat each one you want to keep. `--image-public-key` takes a
+Cosign public key PEM file and can be repeated. Configuring any signer makes
+a valid signature mandatory. Without one the signature is not checked, and
+each report warns `no signer configured: the signature was not checked`.
 
-When a fleet's `os.image` changes, the write is refused (409) while the check
-runs or if it blocks/fails. To roll out anyway, type the image:
-`bootyctl fleet fleets apply -f f.yaml --override-image-check <image>`; the
-override is recorded as an `imagecheck.override` event. GitOps-managed fleets
-are never blocked; the report is shown next to the patch.
-`bootyctl fleet image-check <image> -w` runs a check by hand.
+A finished check is cached for 6h, a failed one for 5 minutes.
+`bootyctl fleet image-check <image> -w` runs a check by hand and waits for it;
+`--force` runs it again before the cache expires. The web UI has no forced
+re-check.
+
+When a fleet's `os.image` changes (apply or rollback), the write is refused
+(409) while the check runs, if it blocks or fails, or if it passed without
+resolving the image's digest. A check that passes pins the image to the
+digest it scanned, so a tag that moves later does not reach the devices. To
+roll out anyway, type the image:
+`bootyctl fleet fleets apply -f f.yaml --override-image-check <image>`,
+or `bootyctl fleet fleets rollback <fleet> --to <v> --confirm <fleet> --override-image-check <image>`.
+The override goes through in every check state. Once the write succeeds,
+Booty records an `imagecheck.override` audit event whose reason is the
+check's state when the override was accepted, as the check said it:
+`image check still running`, `image check failed: <error>`, the reasons
+it blocked the image, `image check did not resolve a digest` or
+`image check passed`. GitOps-managed fleets are never blocked; the report is
+shown next to the patch.
