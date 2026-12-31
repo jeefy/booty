@@ -317,9 +317,9 @@ func newZFSJobCmd(opts *cliOptions) *cobra.Command {
 			return nil
 		},
 	}
-	create.Flags().StringVar(&target, "target", "", "Target <Kind>/<name> (ZFSPool, ZFSDataset, ZFSBlockDevice)")
+	create.Flags().StringVar(&target, "target", "", "Target <Kind>/<object name> (ZFSPool, ZFSDataset, ZFSBlockDevice); the object name is the NAME column of bootyctl zfs list")
 	create.Flags().StringArrayVar(&params, "param", nil, "Action parameter key=value (repeatable)")
-	create.Flags().StringVar(&req.Confirm, "confirm", "", "Typed confirmation: the pool name, dataset path or device")
+	create.Flags().StringVar(&req.Confirm, "confirm", "", "Typed confirmation: the pool name, the dataset path, or a device's /dev/disk/by-id base name")
 	create.Flags().BoolVar(&req.DryRun, "dry-run", false, "Create a dry-run job: the agent only plans and reports")
 	create.Flags().StringVarP(&req.Namespace, "namespace", "n", "", "Job namespace (default booty-zfs)")
 	create.Flags().StringVar(&req.NodeName, "node", "", "Node (default: the target's node)")

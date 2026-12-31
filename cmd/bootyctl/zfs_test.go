@@ -83,3 +83,19 @@ func TestZFSStatusProgressPct(t *testing.T) {
 		}
 	}
 }
+
+// TestZFSJobCreateFlagHelp: --target takes the object name that
+// `bootyctl zfs list` prints, and a device's typed confirmation is the base
+// name of its /dev/disk/by-id path (Z6).
+func TestZFSJobCreateFlagHelp(t *testing.T) {
+	create, _, err := newZFSJobCmd(&cliOptions{}).Find([]string{"create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := create.Flags().Lookup("target").Usage; !strings.Contains(u, "object name") || !strings.Contains(u, "bootyctl zfs list") {
+		t.Errorf("--target help %q does not say it takes the object name from bootyctl zfs list", u)
+	}
+	if u := create.Flags().Lookup("confirm").Usage; !strings.Contains(u, "/dev/disk/by-id base name") {
+		t.Errorf("--confirm help %q does not name a device's /dev/disk/by-id base name", u)
+	}
+}
