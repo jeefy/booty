@@ -306,8 +306,8 @@ func renderDexValues(st State) string {
 		fleetClient = renderDexFleetClient(st)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `# Rendered by Booty (addons.dex). Edits are overwritten on the next sync.
-envVars:
+	b.WriteString(renderedHeader("addons.dex"))
+	fmt.Fprintf(&b, `envVars:
   - name: BOOTY_OIDC_CLIENT_SECRET
     valueFrom:
       secretKeyRef:

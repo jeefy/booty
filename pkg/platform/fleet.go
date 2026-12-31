@@ -194,8 +194,8 @@ func renderFleetValues(st State) string {
 		size = FleetDefaultDBSize
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `# Rendered by Booty (addons.fleet). Edits are overwritten on the next sync.
-global:
+	b.WriteString(renderedHeader("addons.fleet"))
+	fmt.Fprintf(&b, `global:
   baseDomain: %s
   enableOpenShiftExtensions: "false"
   enableMulticlusterExtensions: "false"
@@ -382,8 +382,7 @@ const (
 // the chart's PostSync hook later applies identical data, and renewals
 // still go through cert-manager.
 func renderFleetCABundleHook() string {
-	return fmt.Sprintf(`# Rendered by Booty (addons.fleet). Edits are overwritten on the next sync.
-apiVersion: v1
+	return renderedHeader("addons.fleet") + fmt.Sprintf(`apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: %[1]s

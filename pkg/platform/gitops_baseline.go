@@ -45,3 +45,15 @@ func (m *Manager) SaveGitOpsBaseline(b map[string]string) error {
 	}
 	return config.WriteFileAtomic(filepath.Join(m.dir, GitOpsBaselineFileName), append(data, '\n'), 0o600)
 }
+
+// renderedHeader is the comment block at the top of a file Booty renders
+// into the GitOps repo. syncManagedGitOps never reverts an edit made in Git
+// (see gitea.SyncManagedFiles), so the header says what happens instead:
+// once the file is edited in Git, Booty stops updating it. Disabling the
+// addon still deletes the file (DisabledAddonDeletePaths).
+func renderedHeader(section string) string {
+	return "# Rendered by Booty (" + section + "). Booty updates this file on every sync\n" +
+		"# until it is edited in Git; after that the sync leaves it alone and new\n" +
+		"# Booty defaults for it stop applying. Disabling the addon deletes this\n" +
+		"# file, edited or not.\n"
+}

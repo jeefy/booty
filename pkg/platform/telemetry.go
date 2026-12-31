@@ -12,8 +12,7 @@ import (
 // Prometheus. There is no log store on the platform, so only metrics are
 // exported.
 func renderTelemetryValues() string {
-	return fmt.Sprintf(`# Rendered by Booty (addons.fleet.telemetry). Edits are overwritten on the next sync.
-mode: deployment
+	return renderedHeader("addons.fleet.telemetry") + fmt.Sprintf(`mode: deployment
 replicaCount: 1
 image:
   repository: %s
@@ -167,8 +166,7 @@ spec:
 }
 
 func renderTrivyValues() string {
-	return `# Rendered by Booty (addons.fleet.imageChecks). Edits are overwritten on the next sync.
-# Trivy in client/server mode: the server keeps the vulnerability DB,
+	return renderedHeader("addons.fleet.imageChecks") + `# Trivy in client/server mode: the server keeps the vulnerability DB,
 # Booty's scan pods (booty-imagecheck) are the clients.
 trivy:
   # Cluster-internal only; the Service is ClusterIP.
