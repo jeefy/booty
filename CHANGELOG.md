@@ -193,6 +193,34 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   credential, so nothing needs to be rotated, but if a build from before
   this fix ran with OIDC, treat the names in them as known to everyone who
   held the viewer or operator role.
+- **The deny list now compares names in any letter case.**
+  Case-insensitive filesystems, and those that normalize names, give a
+  file more than one name: for example vfat, exFAT, ZFS with
+  `casesensitivity=insensitive`, ext4 with casefolding, or a folder shared
+  from macOS or Windows. On a data directory there, the deny list that
+  keeps `/data/`, TFTP, the template editor and Ignition template paths
+  away from the hardware map, the pin file, temp files and the
+  `registry/`, `cluster/`, `platform/`, `auth/`, `bin/`, `libexec/` and
+  `local-path/` trees compared names byte for byte, so a name that
+  differed only in letter case or form reached the denied file, and
+  `/data/` and TFTP served it to anyone on the network. On any filesystem,
+  so did a path through a symbolic link in the data directory that leads
+  to a denied file; making one takes write access to the data directory.
+  The deny list now also refuses a path that reaches the hardware map, the
+  pin file or a denied tree under a name that differs in letter case or
+  form, or through a relative symbolic link that stays inside the data
+  directory. v1.0.0 to v1.1.1 have the same gap in `/data/` and the
+  template editor, and v1.1.1 in TFTP: keep their data directory on a
+  case-sensitive filesystem that does not normalize names, with no link to
+  those files. If a release or a build from before this fix had its data
+  directory on any other filesystem, or had such a link, treat those files
+  as disclosed. With `--oidcIssuer`, whoever read `auth/session.key` could
+  sign in as an admin: delete it and `auth/notify.token` and restart Booty
+  to replace both ([docs/auth.md](docs/auth.md)).
+  [v1.1.1](docs/releases/v1.1.1.md#rotating-credentials) says how to
+  replace the cluster CA and the bootstrap tokens. Change the Dex secrets
+  in `platform/` as the entries above say, and the other tokens there at
+  their source.
 - **TFTP now applies the `/data/` deny list** (#140). In v1.1.0, TFTP served
   every file in the data directory to anyone on the boot network:
   `cluster/pki/ca.key` and the rest of `cluster/` (the cluster CA and
