@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,8 +127,12 @@ func TestRollbackProbe(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("RollbackProbe = %v, want %v", got, want)
 	}
-	if _, err := RollbackProbe(t.TempDir()); err == nil {
-		t.Fatal("RollbackProbe accepted a data dir without hardware.json")
+	empty := t.TempDir()
+	if _, err := RollbackProbe(empty); err == nil || !strings.Contains(err.Error(), "hardware.json") {
+		t.Fatalf("RollbackProbe(no hardware.json) = %v, want an error naming hardware.json", err)
+	}
+	if files, err := FilesUnder(empty, rollbackTrees...); err != nil || len(files) != 0 {
+		t.Errorf("RollbackProbe wrote %v (%v) into a clone without hardware.json", files, err)
 	}
 }
 

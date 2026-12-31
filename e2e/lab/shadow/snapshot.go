@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -181,22 +182,28 @@ func FilesUnder(root string, dirs ...string) ([]string, error) {
 	return out, nil
 }
 
-// RollbackTrees and RollbackFiles are what shadow check 5 probes on a
+// rollbackTrees and rollbackFiles are what shadow check 5 probes on a
 // rollback clone: the data-dir trees that hold the homelab release's
 // secrets and the cluster CA, and the hardware map. A rolled-back release
 // must serve none of them over TFTP or /data/.
 var (
-	RollbackTrees = []string{"auth", "platform", "cluster"}
-	RollbackFiles = []string{"hardware.json"}
+	rollbackTrees = []string{"auth", "platform", "cluster"}
+	rollbackFiles = []string{"hardware.json"}
 )
 
-// RollbackProbe writes a canary into each of RollbackTrees under root, so
+// RollbackProbe writes a canary into each of rollbackTrees under root, so
 // the probe is meaningful when #104 left a tree empty, and returns the files
-// to probe: every regular file under RollbackTrees plus RollbackFiles, sorted
-// and slash-separated. A missing RollbackFiles entry is an error, because a
-// production copy always has its hardware map.
+// to probe: every regular file under rollbackTrees plus rollbackFiles, sorted
+// and slash-separated. A missing rollbackFiles entry is an error, returned
+// before any canary is written, because a production copy always has its
+// hardware map: a clone without it is broken, not a release that failed.
 func RollbackProbe(root string) ([]string, error) {
-	for _, dir := range RollbackTrees {
+	for _, f := range rollbackFiles {
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			return nil, fmt.Errorf("the rollback clone has no %s: %w", f, err)
+		}
+	}
+	for _, dir := range rollbackTrees {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
 			return nil, err
 		}
@@ -204,16 +211,11 @@ func RollbackProbe(root string) ([]string, error) {
 			return nil, err
 		}
 	}
-	files, err := FilesUnder(root, RollbackTrees...)
+	files, err := FilesUnder(root, rollbackTrees...)
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range RollbackFiles {
-		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
-			return nil, err
-		}
-	}
-	files = append(files, RollbackFiles...)
+	files = append(files, rollbackFiles...)
 	slices.Sort(files)
 	return files, nil
 }

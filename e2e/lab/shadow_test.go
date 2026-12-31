@@ -380,11 +380,14 @@ func (s *shadowSuite) runBooty(spec shadow.Spec, renders []string) *bootyRun {
 // rollback is check 5 for one release: start it on a copy of the clone
 // #104 used, then probe every file under auth/, platform/ and cluster/, and
 // hardware.json, over TFTP and /data/ (shadow.RollbackProbe). Canary files
-// make the probe meaningful when #104 left a tree empty.
+// make the probe meaningful when #104 left a tree empty. prepErr is a check
+// that could not be set up (the clone, its probe list or the netns), and
+// startErr a release that did not start or stay up: both fail the check.
 func (s *shadowSuite) rollback(t *testing.T, rel shadow.Release, bin string, pr *bootyRun) {
 	short := strings.ReplaceAll(strings.TrimPrefix(rel.Version, "v"), ".", "")
 	name := "rollback-v" + short
 	var (
+		prepErr  error
 		startErr error
 		files    []string
 		served   []string
@@ -395,17 +398,17 @@ func (s *shadowSuite) rollback(t *testing.T, rel shadow.Release, bin string, pr 
 		clone, err := s.clone(pr.spec.DataDir, name)
 		defer s.drop(clone)
 		if err != nil {
-			startErr = err
+			prepErr = err
 			return
 		}
 		if files, err = shadow.RollbackProbe(clone); err != nil {
-			startErr = err
+			prepErr = err
 			return
 		}
 		ctx := context.Background()
 		ns, err := shadow.NewNetns(ctx, s.env)
 		if err != nil {
-			startErr = err
+			prepErr = err
 			return
 		}
 		defer ns.Close()
@@ -437,22 +440,30 @@ func (s *shadowSuite) rollback(t *testing.T, rel shadow.Release, bin string, pr 
 	if rel.Version == "v1.1.0" {
 		s.item(t, name+"-starts", took, func(o *shadow.Outcome) {
 			o.Artifacts = []string{logRel}
+			if prepErr != nil {
+				o.Failf("could not prepare the rollback check: %v", prepErr)
+			}
 			if startErr != nil {
 				o.Failf("%s on the #104 clone: %v", rel.Version, startErr)
 			}
 			o.Notef("%s starts and stays healthy on the data dir #104 used", rel.Version)
 		})
-		s.item(t, name+"-denies", 0, func(o *shadow.Outcome) { denies(o, rel, startErr, files, served, probeErr) })
+		s.item(t, name+"-denies", 0, func(o *shadow.Outcome) { denies(o, rel, prepErr, startErr, files, served, probeErr) })
 		return
 	}
 	s.item(t, name, took, func(o *shadow.Outcome) {
 		o.Artifacts = []string{logRel}
-		denies(o, rel, startErr, files, served, probeErr)
+		denies(o, rel, prepErr, startErr, files, served, probeErr)
 	})
 }
 
-// denies judges the probes of one rollback run.
-func denies(o *shadow.Outcome, rel shadow.Release, startErr error, files, served []string, probeErr []error) {
+// denies judges the probes of one rollback run. prepErr and startErr are
+// rollback's: a check that could not be set up, and a release that did not
+// start or stay up.
+func denies(o *shadow.Outcome, rel shadow.Release, prepErr, startErr error, files, served []string, probeErr []error) {
+	if prepErr != nil {
+		o.Failf("could not prepare the rollback check: %v", prepErr)
+	}
 	if startErr != nil {
 		o.Failf("%s did not start and stay up on the #104 clone: %v", rel.Version, startErr)
 	}

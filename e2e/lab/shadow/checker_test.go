@@ -35,7 +35,7 @@ func TestChecker(t *testing.T) {
 		{"known", broken, report.ExpectedFail, "S1", "auth/notify.token created"},
 		{"healed", pass, report.UnexpectedPass, "S3", "passed, but xfail.yaml expects defect S3 to break it; delete the entry"},
 		{"bad", broken, report.Fail, "", "auth/notify.token created"},
-		{"later", Outcome{Skip: "no v1.1.1 pinned"}, report.Skip, "", "no v1.1.1 pinned"},
+		{"later", Outcome{Skip: "netns unavailable"}, report.Skip, "", "netns unavailable"},
 	}
 	for _, c := range cases {
 		it, err := ck.Record(c.name, time.Second, c.o)

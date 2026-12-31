@@ -20,7 +20,8 @@ import (
 
 // versions.env keys of the released binaries. Both are required: check 5
 // starts v1.1.0 (shadow/rollback-v110-*) and v1.1.1, the M0b backport of
-// the data-dir deny list (shadow/rollback-v111).
+// the data-dir deny list (shadow/rollback-v111). v1.1.0 is also the
+// baseline that checks 1-4 compare #104 with.
 const (
 	V110ImageKey  = "SHADOW_V110_IMAGE"
 	V110SHA256Key = "SHADOW_V110_SHA256"
