@@ -331,4 +331,4 @@ Tests 1–2 go with the pin commit, and tests 3–5 with the metallb commit. `e2
 
 **Corrected on 2026-12-23.** The B16 entry now quotes the node-agent's error from the diagnostic run and its likely cause, and the kured-uncordon line says how its runs tripped `phase1/argo-adoption`.
 
-**Corrected on 2026-12-26.** The kured-uncordon note (B17) and the deploy-watchdog/descheduler note (B20) are gone from §8: both defects are fixed. The references to §8 at §6.5 and §7 are kept as history.
+**Corrected on 2026-12-26.** The kured-uncordon note (B17) and the deploy-watchdog/descheduler note (B20) are gone from §8: B17 and B20 are fixed, and no captured run showed a deploy-watchdog failure. The references to §8 at §6.5 and §7 are kept as history.
