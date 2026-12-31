@@ -84,9 +84,37 @@ namespace through `nsenter -t 1 -m --`, the host's own under
 - `GET /metrics` exposes pool health/capacity/fragmentation, vdev errors,
   scan progress, ARC/L2ARC and disk SMART data. A ServiceMonitor scrapes it.
 - `zed` events become Kubernetes Events on the matching resource.
-- Alerts: `ZFSPoolDegraded`, `ZFSPoolNearlyFull` (>80%),
-  `ZFSDiskSMARTFailing`, `ZFSScrubOverdue` (35 days),
-  `ZFSAgentReconcileFailing`.
+- Alerts: see [Alerts](#alerts).
+
+### Alerts
+
+With the `prometheus` monitoring profile (`--monitoring prometheus`), Booty
+renders the PrometheusRule `booty-zfs` (namespace `booty-zfs`, file
+`zfs/monitoring.yaml`), and Alertmanager routes these alerts like any other.
+The web Alerts view cannot turn them off: they are not one of its Alert Rule
+Packs.
+
+An alert fires once its condition has held for the `for` time. Detection
+adds up to about three minutes on top of that: the agent refreshes its
+metrics every `--interval` (1m), Prometheus scrapes them every 60 s, and
+then evaluates the rule. So `ZFSPoolDegraded` fires 5 to 8 minutes after a
+pool leaves `ONLINE`. SMART data is slower: the agent reads it at most once
+per `--smart-interval` (30m) for each disk, so `ZFSDiskSMARTFailing` can
+take up to 30 minutes longer to fire.
+
+| Alert | Condition | For | Severity |
+|---|---|---|---|
+| `ZFSPoolDegraded` | a pool is not `ONLINE` | 5m | critical |
+| `ZFSPoolNearlyFull` | pool capacity above 80% | 30m | warning |
+| `ZFSDiskSMARTFailing` | a disk's SMART health check failed | 5m | critical |
+| `ZFSScrubOverdue` | the pool's last scrub finished over 35 days ago | 1h | warning |
+| `ZFSAgentReconcileFailing` | the node's agent fails to reconcile | 30m | warning |
+| `ZFSSnapshotPolicyFailing` | a snapshot policy's last run failed | 30m | warning |
+| `ZFSReplicationRPOBreached` | a replication pipeline is behind its `rpoTargetSeconds` | 10m | critical |
+
+`ZFSScrubOverdue` reads the last scan that `zpool status` reports. A pool
+that was never scrubbed, or whose last scan was a resilver, has no scrub
+time, so the alert cannot fire for it.
 
 ## Z3: Jobs and guardrails
 
@@ -269,9 +297,8 @@ Snapshot policy metrics: `booty_zfs_snapshot_policy_{success,failures_total,crea
 
 Replication metrics: `booty_zfs_replication_{lag_seconds,rpo_breached,resume_token_present,last_transfer_bytes,throughput_mbps,failures_total,successes_total}`.
 
-Alerts:
-- `ZFSSnapshotPolicyFailing`: failing for 30m.
-- `ZFSReplicationRPOBreached`: breached for 10m, critical.
+Their alerts, `ZFSSnapshotPolicyFailing` and `ZFSReplicationRPOBreached`,
+are in the [Alerts](#alerts) table.
 
 ## Z5: democratic-csi storage addon
 
