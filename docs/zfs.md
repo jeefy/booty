@@ -49,7 +49,9 @@ label off. kubelet applies a node's labels only when the node first
 registers, so a re-run of `up` patches the Node: it adds the label, or with
 `--zfs=false` removes it. A re-run of `join` on a node that has registered
 changes no label; use `kubectl label node <name> booty.dev/zfs=true`. A
-netbooted host with the `zfs` extension gets the label from its k0s unit.
+netbooted host with the `zfs` extension gets the label from the node
+configuration Booty serves it (kubelet `--node-labels` or the k0s flags),
+when it first registers.
 
 ## API and agent
 
@@ -186,6 +188,10 @@ so a pool exported on purpose stays exported. Bluefin Server's zfs sysext
 enables only `zfs-import-scan.service`, which is skipped once the cachefile
 is not empty, so without `zfs-import-cache.service` a pool the agent
 created is not imported again after a reboot.
+
+A diskless (netbooted) host starts every boot with an empty `/etc`, so its
+cachefile is empty and `zfs-import-scan.service` imports the pools instead.
+The links below matter on the installed disk, where the cachefile persists.
 
 For a Bluefin host with the `zfs` extension, Booty's Ignition config writes
 the two links `systemctl enable zfs-import-cache.service zfs-import.target`
@@ -358,7 +364,7 @@ The web UI has the same form under Platform addons.
 | `enabled` | `false` | |
 | `parentDataset` | none | Required when enabled; a child dataset, not a pool root. Filesystems go under `<parent>/datasets`, zvols under `<parent>/zvols`. |
 | `snapshotParentDataset` | `<parent>-snapshots` | Detached snapshots/clones; must not equal or nest with `parentDataset`. |
-| `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. Every zfs class carries `is-default-class` `"true"` or `"false"`. A change recreates the StorageClasses. |
+| `defaultClass` | none | `dataset` or `zvol` (needs `zvol`): marks that StorageClass as the cluster default. Every zfs class carries `is-default-class` `"true"` or `"false"`. Booty owns that annotation: Argo CD reverts a `kubectl annotate` of a zfs class by recreating the class, so make a zfs class the default only through `defaultClass`. A change recreates each zfs class whose `is-default-class` value changes. |
 | `zvol` | `false` | Adds the `zfs-local-zvol` release and the `zfs-zvol` class (ext4). |
 | `reclaimPolicy` | `Delete` | `Delete` or `Retain`, for new volumes. A change recreates the StorageClasses; existing PVs keep their own policy (`kubectl patch pv <pv> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'` changes one). |
 
@@ -374,9 +380,9 @@ chart versions and `helm-values` tracks the driver image):
   piraeus `snapshot-controller` chart in `kube-system` with the
   VolumeSnapshot CRDs (neither k0s nor kubeadm ships them). CRDs are kept
   on uninstall. The controller runs with
-  `--enable-distributed-snapshotting`: both drivers run their
-  csi-snapshotter on each node, and that sidecar acts only on the
-  VolumeSnapshotContents the controller labels
+  `--enable-distributed-snapshotting`: each democratic-csi driver runs its
+  csi-snapshotter on every `booty.dev/zfs=true` node, and that sidecar
+  acts only on the VolumeSnapshotContents the controller labels
   `snapshot.storage.kubernetes.io/managed-by=<node>`. If the cluster
   already runs a snapshot-controller, do not enable the addon alongside
   it; a snapshot-controller that serves node-deployed csi-snapshotters
@@ -388,12 +394,16 @@ chart versions and `helm-values` tracks the driver image):
   `storage/values-zvol.yaml` (`org.democratic-csi.zfs-local-zvol`,
   `zfs-zvol`).
 
-A StorageClass's reclaimPolicy cannot be changed in place, so both classes
-carry `argocd.argoproj.io/sync-options: Force=true,Replace=true` and both
-Apps sync with `ApplyOutOfSyncOnly=true`: Argo CD deletes and recreates a
-class when it changes, and leaves it alone on every other sync. Both Apps
-also carry `argocd.argoproj.io/compare-options: ServerSideDiff=false`.
-Without it Argo CD 3.6 diffs them with a server-side apply dry run, which
+A StorageClass's reclaimPolicy cannot be changed in place, so each zfs
+class (`zfs-dataset`, and with `zvol` also `zfs-zvol`) carries
+`argocd.argoproj.io/sync-options: Force=true,Replace=true`, and its App
+syncs with `ApplyOutOfSyncOnly=true`: Argo CD deletes and recreates a
+class when it changes (any change, a Renovate chart bump included), and
+leaves it alone on every other sync that uses the App's own sync options.
+A manual sync that sends its own option list without
+`ApplyOutOfSyncOnly=true` recreates the class too. Each App also carries
+`argocd.argoproj.io/compare-options: ServerSideDiff=false`. Without it
+Argo CD 3.6 diffs the App with a server-side apply dry run, which
 the API server rejects for a changed reclaimPolicy: the comparison fails,
 the App shows `Unknown`, and Argo CD never syncs the change
 ([argo-cd#29348](https://github.com/argoproj/argo-cd/issues/29348)). The
@@ -402,10 +412,10 @@ Apps still apply server-side.
 Because of `Replace=true`, Argo CD creates each class with
 `kubectl create`, not an apply, so neither Argo CD diff knows which
 annotations it set: either one sees a changed value but not an annotation
-that disappears. The chart marks only the default class, so every class
-carries `storageclass.kubernetes.io/is-default-class`, `"true"` or
-`"false"`: a `defaultClass` change is a changed value, and Argo CD
-recreates the classes.
+that disappears. The chart marks only the default class, so Booty's
+values set `storageclass.kubernetes.io/is-default-class` on every class,
+`"true"` or `"false"`: a `defaultClass` change is a changed value, and
+Argo CD recreates each class whose value changed.
 
 Both drivers run node-local (controller `strategy: node`,
 `WaitForFirstConsumer`, storage capacity tracking) in namespace
@@ -430,7 +440,12 @@ objects. Delete such leftovers by hand. That destroys nothing on the node,
 because the agent never destroys datasets:
 
 ```sh
-kubectl get zfsdatasets
+kubectl get zfsdatasets -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,PATH:.spec.path,READY:.status.conditions[?(@.type=="Ready")].reason'
+```
+
+Delete only the objects whose READY column says `NotFound`:
+
+```sh
 kubectl delete zfsdataset <name>
 ```
 
@@ -439,38 +454,44 @@ Upgrading a cluster where an older Booty build enabled the addon:
 - That build's snapshot-controller ran without
   `--enable-distributed-snapshotting`, so the VolumeSnapshotContents it
   made lack the `managed-by` label: their VolumeSnapshots stay not ready,
-  and deleting one never finishes. Label each such content with the node
-  that holds its volume (the node in the PV's node affinity), and that
-  node's csi-snapshotter takes it over:
+  and deleting one never finishes. Booty renders the flag into
+  `snapshot-controller/values.yaml` at the next platform settings change
+  (a `bootyctl platform` command or the web UI), like the democratic-csi
+  files below; until then the old controller keeps running. Label each
+  such content with the node that holds its volume (the node in the PV's
+  node affinity), and that node's csi-snapshotter takes it over:
 
   ```sh
   kubectl label volumesnapshotcontent <content> \
     snapshot.storage.kubernetes.io/managed-by=<node>
   ```
 - The next platform settings change (a `bootyctl platform` command or the
-  web UI) re-renders the democratic-csi files. Both Applications gain
-  `argocd.argoproj.io/compare-options: ServerSideDiff=false`, and both
-  StorageClasses gain `argocd.argoproj.io/sync-options: Force=true,Replace=true`
-  and `storageclass.kubernetes.io/is-default-class` set to `"true"` or
+  web UI) re-renders the democratic-csi files. Each democratic-csi
+  Application gains `argocd.argoproj.io/compare-options: ServerSideDiff=false`,
+  and each zfs StorageClass gains
+  `argocd.argoproj.io/sync-options: Force=true,Replace=true` and
+  `storageclass.kubernetes.io/is-default-class` set to `"true"` or
   `"false"`. The first sync then deletes and recreates each class once.
   PersistentVolumes and bound claims are not affected. While a class is
   briefly missing, a new claim that names it waits for it, and a new claim
-  without a class gets `local-path`, the other default class.
+  without a class gets `local-path`, which is also a default class, and
+  stays on it: a claim's class is set when it is created. Name the class
+  in claims created during the upgrade.
 
   If that first change is a `reclaimPolicy` change, an Application can
   show `Unknown`, with a ComparisonError that ends in `field is immutable`:
   Argo CD compared it server-side before the annotation reached it. It
   recovers at the first periodic refresh after `homelab-apps` has applied
   the annotation to the Application, usually within a few minutes. To see
-  whether both Applications carry it:
+  whether the democratic-csi Applications carry it (without `zvol`, leave
+  `democratic-csi-zvol` out of this command and the next):
 
   ```sh
   kubectl -n argocd get applications.argoproj.io democratic-csi-dataset democratic-csi-zvol \
     -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.annotations.argocd\.argoproj\.io/compare-options}{"\n"}{end}'
   ```
 
-  Once each line ends in `ServerSideDiff=false`, you can refresh both at
-  once:
+  Once every line ends in `ServerSideDiff=false`, refresh them at once:
 
   ```sh
   kubectl -n argocd annotate applications.argoproj.io democratic-csi-dataset democratic-csi-zvol \
@@ -480,8 +501,16 @@ Upgrading a cluster where an older Booty build enabled the addon:
   Booty does not overwrite a GitOps file that changed in Git since it last
   wrote it, such as a Renovate chart bump; its log then says
   `GitOps sync left externally modified files untouched`. If that names
-  `argocd-apps/democratic-csi-*.yaml` or `storage/values-*.yaml`, add the
-  annotations above to those files by hand.
+  `snapshot-controller/values.yaml`, set
+  `controller.args.enableDistributedSnapshotting: true` in it. If it names
+  `argocd-apps/democratic-csi-*.yaml`, add
+  `argocd.argoproj.io/compare-options: ServerSideDiff=false` under
+  `metadata.annotations` and `ApplyOutOfSyncOnly=true` under
+  `spec.syncPolicy.syncOptions`. If it names `storage/values-*.yaml`, add
+  `argocd.argoproj.io/sync-options: Force=true,Replace=true` and
+  `storageclass.kubernetes.io/is-default-class` under
+  `storageClasses[0].annotations`; the latter is a quoted `"true"` or
+  `"false"` that matches that class's `defaultClass:`.
 
 ## Booty API, UI and CLI
 
