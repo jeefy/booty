@@ -163,7 +163,11 @@ func phase6Fleet(t *testing.T, l *labtest.Lab) {
 				return err
 			}
 			if s := app.State(); s != "Synced/Healthy" {
-				return fmt.Errorf("argocd application flightctl is %s (%s: %s), want Synced/Healthy", s, app.OpPhase, app.OpMessage)
+				op := ""
+				if app.OpPhase != "" {
+					op = fmt.Sprintf(" (%s: %s)", app.OpPhase, app.OpMessage)
+				}
+				return fmt.Errorf("argocd application flightctl is %s%s, want Synced/Healthy", s, op)
 			}
 			pods, err := l.Node1.Kubectl(ctx, "-n", "flightctl", "get", "pods", "-o", "json")
 			if err != nil {
@@ -186,20 +190,30 @@ func phase6Fleet(t *testing.T, l *labtest.Lab) {
 			c.Errorf("GET /api/fleet/status without a token: status %d, %v; want 401", code, err)
 		}
 		tok, id := run.token(c)
-		var st fleetlab.Status
+		var (
+			st    fleetlab.Status
+			tries int   // the polls the wait made
+			last  error // the last poll that failed, logged on a slow pass
+		)
 		err := labenv.Eventually(c.Ctx(), 8*time.Minute, p6Poll, func(ctx context.Context) error {
+			tries++
 			body, code, err := run.api(ctx, "/api/fleet/status", tok)
+			if err == nil && code != http.StatusOK {
+				err = fmt.Errorf("GET /api/fleet/status: status %d: %.200s", code, body)
+			}
+			if err == nil {
+				st, err = fleetlab.CheckStatus(body, p6Domain)
+			}
 			if err != nil {
-				return err
+				last = err
 			}
-			if code != http.StatusOK {
-				return fmt.Errorf("GET /api/fleet/status: status %d: %.200s", code, body)
-			}
-			st, err = fleetlab.CheckStatus(body, p6Domain)
 			return err
 		})
 		if err != nil {
 			c.Fatalf("Flight Control status through Booty: %v", err)
+		}
+		if tries > 1 {
+			c.Logf("status needed %d tries; last error: %v", tries, last)
 		}
 		c.Logf("%s sees flightctl %s with %d devices", id.Username, st.Version, *st.Devices)
 		out := run.bootyctl(c, "fleet", "devices", "list", "--json")

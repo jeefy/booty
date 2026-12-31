@@ -8,7 +8,8 @@ import (
 
 // --- Argo CD ----------------------------------------------------------
 
-// App is what phase 6 reads of an Argo CD Application.
+// App is what the lab reads of an Argo CD Application (phase 4's
+// p4Resync, phase 6's fleet-enable wait and phase 8's fleet-disable).
 type App struct {
 	Sync, Health string
 	// OpPhase, OpMessage, OpUser and OpStarted are the last or running

@@ -1,7 +1,9 @@
-// Package fleetlab holds the pure helpers of the lab's Flight Control phase
-// (phase 6): the fleet fixture, rollout progress, bundles, devices, bootc
-// status and the audit log. The phase file drives the lab; everything here
-// is unit tested.
+// Package fleetlab holds the pure helpers of the lab's Flight Control
+// items: phase 6's fleet fixture, rollout progress, bundles, devices, bootc
+// status and audit log, and phase 8's fleet-disable checks (the Argo CD
+// Application and the cleanup Job). Phase 4's p4Resync reads its Argo CD
+// Applications through App too. The phase files drive the lab; everything
+// here is unit tested.
 package fleetlab
 
 import (
